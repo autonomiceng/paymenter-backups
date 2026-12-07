@@ -41,6 +41,7 @@ try {
         throw new RuntimeException('Fixture containment metadata does not match');
     }
     require $base . '/vendor/autoload.php';
+    require __DIR__ . '/notifications.php';
     $app = require $base . '/bootstrap/app.php';
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
     $class = Paymenter\Extensions\Others\Backups\Admin\Pages\Backups::class;
@@ -511,13 +512,13 @@ PHP;
         $page = Livewire\Livewire::test($class);
         $beforeRefusal = rowValues($record);
         testCheck(!is_file($root . '/config-save.json'), 'Unreadable-store scenario started with an earlier save guard');
-        session()->forget(['filament.notifications', 'filament.claimed_notifications']);
+        takeFixtureNotifications();
         $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: [
             'settings.retention_keep_full' => ((int) $beforeRefusal['retention_keep_full']) + 1,
             's3Keys' => $keys,
         ]);
         testSecretReset($page);
-        $refusalNotices = array_merge(session()->pull('filament.claimed_notifications') ?? [], session()->pull('filament.notifications') ?? []);
+        $refusalNotices = takeFixtureNotifications();
         testCheck($page->instance()->getErrorBag()->isEmpty(), 'Unreadable-store scenario stopped at form validation');
         testCheck(array_filter($refusalNotices, static fn ($n) => ($n['status'] ?? null) === 'danger'
             && ($n['title'] ?? null) === 'Settings not saved'
@@ -559,23 +560,23 @@ PHP;
         $runCount = count(glob($root . '/runs/*'));
         foreach (['retention_keep_full' => 'invalid-integer', 'automatic_retention' => 'invalid-boolean',
                   'full_weekdays' => 'invalid-json', 'job_lock_paths' => 'invalid-json'] as $key => $malformed) {
-            session()->forget(['filament.notifications', 'filament.claimed_notifications']);
+            takeFixtureNotifications();
             $record->settings()->where('key', $key)->update(['value' => $malformed]);
             $page = Livewire\Livewire::test($class);
             $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: []);
             testCheck($page->instance()->getErrorBag()->isEmpty(), json_encode($page->instance()->getErrorBag()->toArray()) . " " . 'Visible default could not repair malformed native row: ' . $key);
             $expected = is_array($defaults[$key]) ? json_encode($defaults[$key])
                 : (is_bool($defaults[$key]) ? ($defaults[$key] ? '1' : '0') : (string) $defaults[$key]);
+            $notifications = takeFixtureNotifications();
             if ($record->settings()->where('key', $key)->value('value') !== $expected) {
-                $notifications = array_map(static fn ($item) => array_intersect_key($item, array_flip(['title', 'body', 'status'])),
-                    session()->get('filament.notifications', []));
-                file_put_contents($work . '/test-repair-effects.json', json_encode(['notifications' => $notifications], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+                $safeNotifications = array_map(static fn ($item) => array_intersect_key($item, array_flip(['title', 'body', 'status'])),
+                    $notifications);
+                file_put_contents($work . '/test-repair-effects.json', json_encode(['notifications' => $safeNotifications], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
             }
             testCheck($record->settings()->where('key', $key)->value('value') === $expected,
                         'Unchanged visible default left malformed native row persisted: ' . $key
                         . '; actual=' . json_encode($record->settings()->where('key', $key)->value('value'))
                         . '; expected=' . json_encode($expected));
-            $notifications = session()->pull('filament.claimed_notifications') ?? session()->pull('filament.notifications') ?? [];
             testCheck(array_filter($notifications, static fn ($item) => ($item['status'] ?? null) === 'warning'
                 && str_contains($item['body'] ?? '', Paymenter\Extensions\Others\Backups\Settings::LABELS[$key][0])) !== [],
                 'Repair silently replaced the saved value without warning about its field: ' . $key);
@@ -654,10 +655,10 @@ PHP;
         $expectedRepair = Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record);
         $record->settings()->where('key', 'extra_docroots')->update(['value' => '["/tmp"]']);
         $staleRows = rowValues($record);
-        session()->forget(['filament.notifications', 'filament.claimed_notifications']);
+        takeFixtureNotifications();
         $stalePage->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: [
             'settings.extra_docroots' => '', 'settings.confirm_public_directories' => true]);
-        $refusals = array_merge(session()->pull('filament.claimed_notifications') ?? [], session()->pull('filament.notifications') ?? []);
+        $refusals = takeFixtureNotifications();
         testCheck(rowValues($record) === $staleRows
             && array_filter($refusals, static fn ($notice) => str_contains((string) ($notice['body'] ?? ''),
                 Paymenter\Extensions\Others\Backups\Messages::error('config-changed'))) !== [],

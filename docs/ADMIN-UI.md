@@ -2,7 +2,7 @@
 
 The Backups page is where a Paymenter administrator sets up private backups,
 checks that they are working, and downloads or deletes individual backups.
-It is a native Filament 5 page in Paymenter 1.5.9. It uses Paymenter's compiled
+It is a native Filament 5 page in Paymenter 1.6.0. It uses Paymenter's compiled
 admin theme and Filament components. An optional shared admin skin styles the
 existing sheet and row classes; without it, the same page stays plain Filament.
 The extension loads no fonts, CDN assets or JavaScript frameworks.

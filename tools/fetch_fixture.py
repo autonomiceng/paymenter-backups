@@ -6,15 +6,15 @@ import pathlib
 import tarfile
 import urllib.request
 
-URL = 'https://github.com/Paymenter/Paymenter/releases/download/v1.5.9/paymenter.tar.gz'
-SHA256 = 'ed69a689338f112f163f8fff3254fd3a1fc6a947f5bdca15fa4a1d86b4344125'
+URL = 'https://github.com/Paymenter/Paymenter/releases/download/v1.6.0/paymenter.tar.gz'
+SHA256 = '90582cd9f0811c0d7f0cd0719a41191474da9ae6422e8b581f0742cb03a34873'
 
 
 def fetch(destination, archive=None):
     destination = pathlib.Path(destination).resolve()
     if destination.exists():
         raise RuntimeError('fixture destination must be new')
-    archive = pathlib.Path(archive) if archive else destination.parent / 'paymenter-v1.5.9.tar.gz'
+    archive = pathlib.Path(archive) if archive else destination.parent / 'paymenter-v1.6.0.tar.gz'
     if not archive.exists():
         destination.parent.mkdir(parents=True, exist_ok=True)
         with urllib.request.urlopen(URL, timeout=120) as response, archive.open('wb') as out:
