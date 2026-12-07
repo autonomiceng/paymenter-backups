@@ -50,7 +50,7 @@ def build(output, wheelhouse=None):
                 shutil.copy2(source, stage / name)
         sdk = stage / 'runtime' / 'sdk'
         sdk.mkdir()
-        lock = (ROOT / 'requirements-s3.lock').read_text().replace('\\\n', ' ')
+        lock = (ROOT / 'requirements-s3.txt').read_text().replace('\\\n', ' ')
         for line in lock.splitlines():
             if not line.strip() or line.startswith('#'):
                 continue
@@ -90,7 +90,7 @@ def build(output, wheelhouse=None):
             for index, source in enumerate(sorted(candidates)):
                 shutil.copy2(source, target / (str(index) + '-' + source.name))
             records.append(distribution.name)
-        (stage / 'SDK-MANIFEST.json').write_text(json.dumps({'schema_version': 1, 'distributions': records, 'service_scope': ['s3'], 'removed_service_count': len(removed_services), 'requirements_sha256': hashlib.sha256((ROOT / 'requirements-s3.lock').read_bytes()).hexdigest()}, indent=2) + '\n')
+        (stage / 'SDK-MANIFEST.json').write_text(json.dumps({'schema_version': 1, 'distributions': records, 'service_scope': ['s3'], 'removed_service_count': len(removed_services), 'requirements_sha256': hashlib.sha256((ROOT / 'requirements-s3.txt').read_bytes()).hexdigest()}, indent=2) + '\n')
         output = pathlib.Path(output).resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:

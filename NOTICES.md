@@ -7,7 +7,7 @@ uses Paymenter's installed Laravel and Filament APIs without changing its
 Composer dependencies.
 
 Release builds include isolated Python SDK distributions pinned with wheel
-SHA256 hashes in `requirements-s3.lock`. `SDK-MANIFEST.json` lists the exact
+SHA256 hashes in `requirements-s3.txt`. `SDK-MANIFEST.json` lists the exact
 bundled distributions and lock digest. Their original license and notice files
 are copied into `Backups/THIRD_PARTY_LICENSES/`, and the wheel metadata remains
 in `Backups/runtime/sdk/`. Boto3 and Botocore use Apache-2.0; s3transfer uses
