@@ -16,7 +16,7 @@ SDK into a development virtual environment:
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --require-hashes -r requirements-s3.lock
+python -m pip install --require-hashes -r requirements-s3.txt
 PYTHONPATH=src python -W error::ResourceWarning -m unittest discover -s tests -v
 python -m compileall -q src tools
 python tools/build_release.py --output dist/first.zip

@@ -49,7 +49,7 @@ class LocalAdmissionTests(unittest.TestCase):
         self.assertFalse((fixture.state.run_path(failed["run_id"]) / "payload").exists())
 
 
-@unittest.skipUnless(boto3, "Install requirements-s3.lock SDK for protocol tests")
+@unittest.skipUnless(boto3, "Install requirements-s3.txt SDK for protocol tests")
 class S3ProtocolTests(unittest.TestCase):
     def setUp(self):
         self.objects = {}

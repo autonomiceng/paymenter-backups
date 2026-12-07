@@ -19,7 +19,7 @@ Do not add extension-specific branding or theme overrides.
 
 Paymenter must stay upgradable without extension releases. Follow [Keeping Paymenter upgradable](docs/ARCHITECTURE.md#keeping-paymenter-upgradable): no container rebinding, native route remaps, global hooks or version gates.
 
-Set up a Python virtual environment and install `requirements-s3.lock` with
+Set up a Python virtual environment and install `requirements-s3.txt` with
 `pip install --require-hashes`. Run
 `PYTHONPATH=src python -W error::ResourceWarning -m unittest discover -s tests -v`,
 then `python -m compileall -q src tools`. Lint PHP on 8.3 and 8.4. Build the native
