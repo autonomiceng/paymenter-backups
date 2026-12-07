@@ -133,7 +133,7 @@ def resume(args):
             raise RuntimeError('resume owner-private paths required')
     # Compare immutable native source directly to the pinned official archive.
     from fetch_fixture import SHA256
-    archive = work.parent / 'paymenter-v1.5.9.tar.gz'
+    archive = work.parent / 'paymenter-v1.6.0.tar.gz'
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
         raise RuntimeError('resume official release pin')
     original = hashes(app)
@@ -290,7 +290,7 @@ def serve(args):
     workbase = private_work_directory('paymenter-backups-ui-')
     work = private_work_directory('ui-', workbase)
     print(json.dumps({'preparing': str(work)}), flush=True)
-    app = fetch(work / 'app', workbase / 'paymenter-v1.5.9.tar.gz')
+    app = fetch(work / 'app', workbase / 'paymenter-v1.6.0.tar.gz')
     original = hashes(app)
     private = work / 'private'
     private.mkdir(mode=0o700)

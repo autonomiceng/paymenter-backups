@@ -3,6 +3,7 @@
 try {
 $base = $argv[1];
 require $base . '/vendor/autoload.php';
+require __DIR__ . '/notifications.php';
 $mode = $argv[2];
 if ($mode === 'sheet-rows') {
     require __DIR__ . '/sheet_rows.php';
@@ -166,13 +167,13 @@ if ($mode === 'upload') {
         return $livewire;
     };
     $notices = function () {
-        $items = array_merge(session()->pull('filament.claimed_notifications') ?? [], session()->pull('filament.notifications') ?? []);
+        $items = takeFixtureNotifications();
         return array_map(static fn ($item) => ['status' => $item['status'] ?? null, 'title' => $item['title'] ?? '', 'body' => (string) ($item['body'] ?? '')], $items);
     };
     $partials = fn ($livewire) => html_entity_decode(implode("\n", $livewire->effects['partials'] ?? []));
     $text = fn ($livewire) => html_entity_decode($livewire->html());
     $bridgeRead = function () use ($process) { $process->mustRun(); return json_decode($process->getOutput(), true, 32, JSON_THROW_ON_ERROR); };
-    session()->forget(['filament.notifications', 'filament.claimed_notifications']);
+    takeFixtureNotifications();
 
     // The web request still holds the authorized role, but the cold native
     // writer reloads the actor after a permission change and must report why it refused.
@@ -749,7 +750,7 @@ if ($mode === 'upload') {
         $response = (new Paymenter\Extensions\Others\Backups\Http\DownloadController)($argv[4]);
         if (!$response instanceof Symfony\Component\HttpFoundation\StreamedResponse) {
             check($response->getStatusCode() === 302, 'refused download did not redirect');
-            echo json_encode(['download' => 'refused', 'notice' => session('filament.notifications')[0]['body'] ?? null]) . "\n";
+            echo json_encode(['download' => 'refused', 'notice' => takeFixtureNotifications()[0]['body'] ?? null]) . "\n";
         } else {
             $output = fopen($argv[5], 'xb');
             ob_start(static function ($buffer) use ($output) { fwrite($output, $buffer); return ''; }, 65536);

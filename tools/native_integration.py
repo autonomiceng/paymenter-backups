@@ -435,7 +435,7 @@ def main():
     previous_environment = {key: os.environ.get(key) for key in hostile}
     os.environ.update(hostile)
     try:
-        app = fetch(work / 'app', args.archive or workbase / 'paymenter-v1.5.9.tar.gz')
+        app = fetch(work / 'app', args.archive or workbase / 'paymenter-v1.6.0.tar.gz')
         original = hashes(app)
         panel_regressions(app, args.php, work)
         private = work / 'private'
@@ -490,8 +490,9 @@ def main():
             nonexecutable.write_text('#!/usr/bin/python3\n')
             nonexecutable.chmod(0o600)
             restricted_policy = str(work) + ':' + str(checker.parent) + ':/tmp'
+            # Laravel 13 detects Node package managers in the current directory during Artisan boot.
             open_basedir_results = json.loads(execute([args.php, '-d', 'open_basedir=' + restricted_policy,
-                                                     checker, app, 'open-basedir', php_alias, nonexecutable]))
+                                                     checker, app, 'open-basedir', php_alias, nonexecutable], cwd=app))
             schedule = execute([args.php, 'artisan', 'schedule:list'], cwd=app)
             if b'paymenter-backups-tick' not in schedule:
                 raise RuntimeError('native lazy tick not discovered')
