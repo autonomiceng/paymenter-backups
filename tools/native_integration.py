@@ -435,7 +435,7 @@ def main():
     previous_environment = {key: os.environ.get(key) for key in hostile}
     os.environ.update(hostile)
     try:
-        app = fetch(work / 'app', args.archive or workbase / 'paymenter-v1.6.0.tar.gz')
+        app = fetch(work / 'app', args.archive or workbase / 'paymenter-v1.6.1.tar.gz')
         original = hashes(app)
         panel_regressions(app, args.php, work)
         private = work / 'private'

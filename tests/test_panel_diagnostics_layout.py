@@ -55,7 +55,7 @@ class DiagnosticsLayout(unittest.TestCase):
         # The native fixture is the unpacked release, not a Git checkout; the lock pins its Filament build.
         source = Path(os.environ['PAYMENTER_TEST_APP'])
         self.assertEqual(hashlib.sha256((source / 'composer.lock').read_bytes()).hexdigest(),
-                         '06e59e631900956324a88072c642250811abd424b3d301d9e3b0b1d259fc2391')
+                         '89c94866efab3e702f619098d8fc172d8279a577bba5077fd31e3921d880e6a4')
         output = Path(os.environ['BACKUPS_RENDER_DIR']) if os.environ.get('BACKUPS_RENDER_DIR') else Path(tempfile.mkdtemp(prefix='backups-diagnostics-'))
         output.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='backups-diagnostics-native-') as scratch:

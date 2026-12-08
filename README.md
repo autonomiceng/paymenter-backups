@@ -18,7 +18,7 @@ narrower recovery scope. Read [recovery](docs/RECOVERY.md) before relying on eit
 ## Requirements
 
 - Linux, Python 3.10+, and the application's PHP CLI 8.3+.
-- Paymenter 1.6.0, the release pinned by the native integration tests.
+- Paymenter 1.6.1, the release pinned by the native integration tests.
   Paymenter 1.5.9 was previously tested but is no longer covered by CI;
   compatibility with that release has not been revalidated.
 - GNU tar, GNU gzip, and a supported MariaDB/MySQL dump client.
