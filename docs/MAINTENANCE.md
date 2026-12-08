@@ -38,7 +38,7 @@ Run the exact ZIP with each supported PHP version:
 python tools/native_integration.py --release dist/first.zip --php /path/to/php --composer /path/to/composer
 ```
 
-The fixture fetches and verifies the official Paymenter v1.6.0 archive, creates
+The fixture fetches and verifies the official Paymenter v1.6.1 archive, creates
 its own MariaDB datadir/socket, uses fake credentials, and restores into a second
 application/schema. It checks extension discovery, native settings, authentication,
 secret handling, encrypted transfer, recovery verification, preserved `APP_KEY`,
