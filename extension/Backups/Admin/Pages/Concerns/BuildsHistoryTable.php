@@ -282,7 +282,7 @@ trait BuildsHistoryTable
             ])
             ->emptyStateIcon('ri-save-line')
             ->emptyStateHeading(fn () => filled($this->getTableSearch()) ? 'No matching backups' : 'No backups yet')
-            ->emptyStateDescription(fn () => filled($this->getTableSearch()) ? 'Try another backup ID, type, status or location.' : ($this->setupOpen() && $this->nothingCanStart() ? 'Finish setup above to create your first backup.' : 'Create a backup or turn on a schedule.'))
+            ->emptyStateDescription(fn () => filled($this->getTableSearch()) ? 'Try another backup ID, type, status or location.' : ($this->setupOpen() && $this->nothingCanStart() ? 'Finish setup above to create your first backup.' : null))
             ->emptyStateActions([$this->backupAction('createFirstBackup')->visible(fn () => !filled($this->getTableSearch()) && !$this->nothingCanStart())]);
     }
 
