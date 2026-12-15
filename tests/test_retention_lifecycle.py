@@ -186,6 +186,11 @@ class RetentionLifecycle(unittest.TestCase):
         # A shorter S3 policy can expire the remote copy several runs before the local one.
         self.backup("third", time.time() + 1)
         self.backup("fourth", time.time() + 2)
+        upload = requests.create(self.state, "deliver", {"run_id": "older"})
+        self.assertNotIn("older", retention.retention(self.state, self.envelope)["local_delete"])
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(older.read_bytes(), expected)
+        requests.cancel(self.state, upload["request_id"])
         retention.retention(self.state, self.envelope, execute=True)
         self.assertFalse(older.exists())
         self.assertTrue(self.item("newer")["local_complete"])

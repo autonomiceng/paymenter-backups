@@ -9,7 +9,7 @@ import hashlib
 import json
 import time
 
-from . import artifacts, encryption, remote_artifacts, storage
+from . import artifacts, encryption, remote_artifacts, requests, storage
 from .common import BackupError, atomic_json
 from .engine import verify
 
@@ -351,6 +351,11 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
                             and (item.get("remote_delivered") or
                                  (not item.get("delivery_required") and
                                   (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))]
+        if local_candidates:
+            # A queued upload owns its source before the worker writes delivery_intent.
+            uploads = {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
+                       if job.get("action") == "deliver" and job.get("status") in requests.ACTIVE}
+            local_candidates = [item for item in local_candidates if item["run_id"] not in uploads]
         remote_candidates = [item for item in remote if (item in remote_old or item.get("remote_delete_intent"))
                              and item is not remote[0] and storage.scope_matches(state, envelope, item)] if remote else []
         if local_only:
@@ -493,11 +498,7 @@ def retention(state, envelope, execute=False, locked=False, local_only=False, en
         return result
 
 
-ACTIVE_REQUESTS = ("pending", "deferred", "launching", "running")
-
-
 def delete_plan(state, envelope, run_id, request_id=None, location="all"):
-    from .requests import list_requests
     if location not in ("local", "s3", "all"):
         raise BackupError("delete-location-invalid")
     item = artifacts.journal(state, run_id)
@@ -527,8 +528,8 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
     if not refusal and target_remote and run_id == latest_remote_run(state, envelope, items):
         refusal = "delete-latest-remote-copy"
     if not refusal:
-        for request in list_requests(state, history=False):
-            if request.get("request_id") != request_id and request.get("status") in ACTIVE_REQUESTS and request.get("arguments", {}).get("run_id") == run_id:
+        for request in requests.list_requests(state, history=False):
+            if request.get("request_id") != request_id and request.get("status") in requests.ACTIVE and request.get("arguments", {}).get("run_id") == run_id:
                 refusal = "delete-conflict"
                 break
     return {"run_id": run_id, "location": location, "local_copy": target_local, "remote_copy": remote,
