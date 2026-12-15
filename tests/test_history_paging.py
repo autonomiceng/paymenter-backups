@@ -321,14 +321,14 @@ class HistoryPaging(PrivateFixture):
 
     @unittest.skipUnless(PHP, 'PHP CLI required')
     def test_native_table_fetches_only_selected_deleted_records(self):
-        from paymenter_backups import storage
+        from paymenter_backups import retention, storage
         from paymenter_backups.presentation import run_entry
         self.backup('survivor', created_at=fixture.NOW)
         for index in range(8):
             run_id = 'deleted-' + str(index)
             self.backup(run_id, created_at=fixture.NOW - (index + 1) * 86400)
             with patch.object(storage.time, 'time', return_value=fixture.NOW - 86400):
-                storage.delete_run(self.state, self.envelope, run_id, location='local')
+                retention.delete_run(self.state, self.envelope, run_id, location='local')
         self.sweep()
         view = overview(self.state)
         rows = history.recent_page(self.state, 'runs', limit=100)['items']

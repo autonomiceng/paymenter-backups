@@ -24,7 +24,8 @@ except ImportError:
 
 from paymenter_backups.common import BackupError, read_json
 from paymenter_backups.config import DEFAULTS
-from paymenter_backups.storage import clean_environment, client, deliver, destination_test, prefix, retention, upload, whole_hash
+from paymenter_backups.retention import retention
+from paymenter_backups.storage import clean_environment, client, deliver, destination_test, prefix, upload, whole_hash
 
 
 class LocalAdmissionTests(unittest.TestCase):
@@ -300,7 +301,7 @@ class S3ProtocolTests(unittest.TestCase):
         self.assertNotIn("retention_delete_intent", repaired)
 
     def test_retrieval_resumes_after_publication_without_refetching_or_overwriting(self):
-        from paymenter_backups import storage, artifacts
+        from paymenter_backups import artifacts, retrieval
         from paymenter_backups.engine import capture
         fixture, first = self.capture_fixture()
         fixture.settings["destination"] = "local"
@@ -310,20 +311,20 @@ class S3ProtocolTests(unittest.TestCase):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])
             retention(fixture.state, fixture.envelope, True)
-            with patch("paymenter_backups.storage.complete_retrieval", side_effect=BackupError("simulated-publish-crash")):
+            with patch("paymenter_backups.retrieval.complete_retrieval", side_effect=BackupError("simulated-publish-crash")):
                 with self.assertRaisesRegex(BackupError, "simulated-publish-crash"):
-                    storage.retrieve(fixture.state, fixture.envelope, first["run_id"])
+                    retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])
             pending = artifacts.journal(fixture.state, first["run_id"])
             self.assertFalse(pending["local_complete"])
             self.assertIn("retrieve_intent", pending)
             self.trace.clear()
-            result = storage.retrieve(fixture.state, fixture.envelope, first["run_id"])
+            result = retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])
             self.assertFalse(any(verb == "GET" for verb, _, _, _ in self.trace))
         self.assertTrue(result["retrieved"])
         self.assertNotIn("retrieve_intent", artifacts.journal(fixture.state, first["run_id"]))
 
     def test_retrieval_retry_reclaims_only_its_recorded_abandoned_spool(self):
-        from paymenter_backups import storage, artifacts
+        from paymenter_backups import artifacts, retrieval
         from paymenter_backups.engine import capture
         fixture, first = self.capture_fixture()
         fixture.settings["destination"] = "local"
@@ -342,7 +343,7 @@ class S3ProtocolTests(unittest.TestCase):
             item["retrieve_work"] = {"temporary": spool.name, "scope": item["remote"]["scope"],
                                      "identity": artifacts.identity(spool.stat())}
             fixture.state.save(item)
-            self.assertTrue(storage.retrieve(fixture.state, fixture.envelope, first["run_id"])["retrieved"])
+            self.assertTrue(retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])["retrieved"])
         self.assertFalse(spool.exists())
         self.assertEqual(unrelated.read_bytes(), b"preserve unrelated work")
 

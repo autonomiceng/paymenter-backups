@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import test_storage
 
-from paymenter_backups import artifacts, encryption, remote_artifacts, storage
+from paymenter_backups import artifacts, encryption, remote_artifacts, retention, retrieval, storage
 from paymenter_backups.common import BackupError, State, atomic_json
 from paymenter_backups.config import DEFAULTS, redact
 
@@ -144,7 +144,7 @@ class Encryption(unittest.TestCase):
         item = artifacts.journal(self.state, item['run_id'])
         item['local_complete'] = False
         self.state.save(item)
-        storage.retrieve(self.state, self.envelope, item['run_id'])
+        retrieval.retrieve(self.state, self.envelope, item['run_id'])
         self.assertEqual(pathlib.Path(item['archive_path']).read_bytes(), original)
         current = artifacts.journal(self.state, item['run_id'])
         self.assertGreater(current['local_download_until'], time.time() + 86000)
@@ -214,10 +214,10 @@ class Encryption(unittest.TestCase):
         original = dict(self.s3.objects)
         self.envelope['archive_encryption_credentials']['keys'].clear()
         with self.assertRaisesRegex(BackupError, 'archive-key-unavailable'):
-            storage.remove_copy(self.state, self.envelope, current, 's3', 'delete')
+            retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
         self.assertEqual(self.s3.objects, original)
         with self.assertRaisesRegex(BackupError, 'delete-no-verified-s3-survivor'):
-            storage.remote_survivor(self.state, self.envelope, [current], set())
+            retention.remote_survivor(self.state, self.envelope, [current], set())
         self.assertEqual(self.s3.objects, original)
 
     def test_rotation_pending_retry_uses_original_key(self):
@@ -269,12 +269,12 @@ class Encryption(unittest.TestCase):
                 remote = current['remote']
                 self.s3.fail = suffix
                 with self.assertRaisesRegex(BackupError, 'delete-remote-delete-failed'):
-                    storage.remove_copy(self.state, self.envelope, current, 's3', 'delete')
+                    retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
                 current = artifacts.journal(self.state, item['run_id'])
                 self.assertEqual(current['remote_delete_intent']['verification_level'], 'restore')
                 self.assertTrue(pathlib.Path(current['archive_path']).exists())
                 self.s3.fail = None
-                storage.remove_copy(self.state, self.envelope, current, 's3', 'delete')
+                retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
                 for field in ('manifest_key', 'recovery_key', 'archive_key'):
                     self.assertNotIn(remote[field], self.s3.objects)
                 deleted = [name for verb, name in self.s3.trace if verb == 'delete' and name in remote_artifacts.inventory(remote['scope']['prefix'], item['run_id'], encryption.FORMAT).values()]
@@ -308,7 +308,7 @@ class Encryption(unittest.TestCase):
         item['local_complete'] = False
         self.state.save(item)
         with self.assertRaisesRegex(BackupError, 'archive-integrity-failed'):
-            storage.retrieve(self.state, self.envelope, item['run_id'])
+            retrieval.retrieve(self.state, self.envelope, item['run_id'])
         self.assertFalse(pathlib.Path(item['archive_path']).exists())
         self.assertFalse(pathlib.Path(item['manifest_path']).exists())
         self.assertFalse(list(pathlib.Path(item['archive_path']).parent.glob('.remote-*')))
@@ -383,7 +383,7 @@ class Encryption(unittest.TestCase):
         pathlib.Path(item['manifest_path']).unlink()
         item['local_complete'] = False
         self.state.save(item)
-        storage.retrieve(self.state, self.envelope, item['run_id'])
+        retrieval.retrieve(self.state, self.envelope, item['run_id'])
         self.assertEqual(pathlib.Path(item['archive_path']).read_bytes(), original)
 
     @unittest.skipUnless(test_storage.boto3, "isolated S3 SDK unavailable")
@@ -432,7 +432,7 @@ class Encryption(unittest.TestCase):
         pathlib.Path(item['manifest_path']).unlink()
         current['local_complete'] = False
         self.state.save(current)
-        storage.retrieve(self.state, self.envelope, item['run_id'])
+        retrieval.retrieve(self.state, self.envelope, item['run_id'])
         self.assertEqual(pathlib.Path(item['archive_path']).read_bytes(), original)
         self.assertEqual(artifacts.journal(self.state, item['run_id'])['remote_verification']['level'], 'restore')
 
@@ -444,7 +444,7 @@ class Encryption(unittest.TestCase):
         second = self.archive('new-encrypted')
         storage.deliver(self.state, self.envelope, second['run_id'])
         self.envelope['settings'].update(retention_keep=1, s3_retention_policy='count', s3_retention_keep=1)
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertIn(first['run_id'], result['removed']['s3'])
         self.assertIn(first['run_id'], result['removed']['local'])
         pointer = json.loads(self.s3.objects[storage.prefix(self.state, self.envelope) + 'lastmanifest.json'])
@@ -460,7 +460,7 @@ class Encryption(unittest.TestCase):
         self.envelope['archive_encryption_credentials']['keys'].clear()
         self.envelope['settings'].update(retention_keep=1, s3_retention_policy='count', s3_retention_keep=1)
         before = dict(self.s3.objects)
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertIn('archive-key-unavailable', [item['code'] for item in result['skipped']])
         self.assertTrue(pathlib.Path(first['archive_path']).exists())
         for field in ('archive_key', 'recovery_key', 'manifest_key'):
@@ -536,8 +536,8 @@ time.sleep(30)
         self.s3.fail = None
         second = self.archive('newer-survivor')
         storage.deliver(self.state, self.envelope, second['run_id'])
-        self.assertIsNone(storage.delete_plan(self.state, self.envelope, first['run_id'], location='s3')['refusal'])
-        storage.delete_run(self.state, self.envelope, first['run_id'], location='s3')
+        self.assertIsNone(retention.delete_plan(self.state, self.envelope, first['run_id'], location='s3')['refusal'])
+        retention.delete_run(self.state, self.envelope, first['run_id'], location='s3')
         self.assertNotIn(pending['archive_key'], self.s3.objects)
         self.assertTrue(pathlib.Path(first['archive_path']).exists())
         self.assertFalse((self.state.run_path(first['run_id']) / pending['spools']['archive']['name']).exists())

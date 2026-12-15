@@ -19,7 +19,7 @@ from paymenter_backups.config import billing_fingerprint, normalize, redact
 from paymenter_backups.engine import capture, verify
 from paymenter_backups.presentation import overview
 from paymenter_backups.requests import create, next_slot, worker
-from paymenter_backups.storage import delete_plan, delete_run, retention
+from paymenter_backups.retention import delete_plan, delete_run, retention
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 

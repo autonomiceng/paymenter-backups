@@ -500,7 +500,9 @@ def _reconcile_coverage(state, envelope, cheap_only):
 
 def worker(state, envelope, request_id, envelope_loader=None, database_context=None):
     from .engine import capture, verify
-    from .storage import delete_run, deliver, destination_test, retention, retrieve
+    from .retention import delete_run, retention
+    from .retrieval import retrieve
+    from .storage import deliver, destination_test
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
         if item["status"] != "launching":

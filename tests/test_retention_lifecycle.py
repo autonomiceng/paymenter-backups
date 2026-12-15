@@ -22,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 import test_admin_contracts as archive_fixture
 import test_engine as capture_fixture
-from paymenter_backups import artifacts, storage, requests
+from paymenter_backups import artifacts, requests, retention, retrieval, storage
 from paymenter_backups import engine
 from paymenter_backups import cli
 from paymenter_backups.common import BackupError, State, atomic_json, read_json
@@ -157,7 +157,7 @@ class RetentionLifecycle(unittest.TestCase):
         older, _ = self.backup("older", 10)
         newer, _ = self.backup("newer", 20)
         objects = copy.deepcopy(self.store.objects)
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertFalse(older.exists())
         self.assertTrue(newer.exists())
         self.assertEqual(self.store.objects, objects)
@@ -173,7 +173,7 @@ class RetentionLifecycle(unittest.TestCase):
         older, _ = self.backup("older", time.time() - 60 * 86400)
         self.backup("newer", time.time())
         expected = older.read_bytes()
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertNotIn(self.object("older"), self.store.objects)
         self.assertIn(self.object("newer"), self.store.objects)
         self.assertEqual(older.read_bytes(), expected)
@@ -190,7 +190,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.envelope["settings"]["s3_endpoint"] = "https://second.invalid"
         self.store.trace.clear()
         with self.assertRaises(BackupError):
-            storage.delete_run(self.state, self.envelope, "older", location="s3")
+            retention.delete_run(self.state, self.envelope, "older", location="s3")
         with self.assertRaises(BackupError):
             storage.deliver(self.state, self.envelope, "older")
         self.assertEqual(self.store.objects, before)
@@ -201,7 +201,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.backup("newer", 20)
         remote = copy.deepcopy(self.store.objects)
         self.envelope["settings"]["s3_endpoint"] = "https://second.invalid"
-        storage.delete_run(self.state, self.envelope, "older", location="local")
+        retention.delete_run(self.state, self.envelope, "older", location="local")
         self.assertFalse(older.exists())
         self.assertEqual(self.store.objects, remote)
         self.assertTrue(self.item("older")["remote_delivered"])
@@ -214,7 +214,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.state.save(item)
         self.store.trace.clear()
         with self.assertRaises(BackupError):
-            storage.delete_run(self.state, self.envelope, "older", location="s3")
+            retention.delete_run(self.state, self.envelope, "older", location="s3")
         self.assertEqual(self.store.trace, [])
 
     def test_failed_upload_source_survives_independent_local_retention(self):
@@ -224,7 +224,7 @@ class RetentionLifecycle(unittest.TestCase):
             storage.deliver(self.state, self.envelope, "failed")
         self.store.fail_put = False
         self.backup("newer", 20)
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertTrue(older.exists())
         self.assertTrue(self.item("failed")["local_complete"])
 
@@ -233,7 +233,7 @@ class RetentionLifecycle(unittest.TestCase):
         survivor, _ = self.backup("survivor", 20)
         survivor.write_bytes(b"damaged local copy; its S3 copy is still valid")
         with self.assertRaises(BackupError):
-            storage.delete_run(self.state, self.envelope, "target", location="local")
+            retention.delete_run(self.state, self.envelope, "target", location="local")
         self.assertTrue(target.exists())
         self.assertIn(self.object("survivor"), self.store.objects)
 
@@ -244,7 +244,7 @@ class RetentionLifecycle(unittest.TestCase):
         damaged[len(damaged) // 2] ^= 1
         self.store.objects[self.object("survivor")] = bytes(damaged)
         with self.assertRaises(BackupError):
-            storage.delete_run(self.state, self.envelope, "target", location="s3")
+            retention.delete_run(self.state, self.envelope, "target", location="s3")
         self.assertIn(self.object("target"), self.store.objects)
         self.assertTrue(self.item("target")["local_complete"])
 
@@ -254,7 +254,7 @@ class RetentionLifecycle(unittest.TestCase):
         expected = target.read_bytes()
         self.store.fail_delete_key = self.object("target")[1]
         with self.assertRaises(BackupError):
-            storage.delete_run(self.state, self.envelope, "target", location="s3")
+            retention.delete_run(self.state, self.envelope, "target", location="s3")
         self.assertEqual(target.read_bytes(), expected)
         with tempfile.TemporaryFile() as output:
             artifacts.stream(self.state, "target", output.fileno())
@@ -267,7 +267,7 @@ class RetentionLifecycle(unittest.TestCase):
         good, _ = self.backup("good", 20)
         damaged, _ = self.backup("damaged", 30)
         damaged.write_bytes(b"damaged latest local archive")
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertFalse(oldest.exists())
         self.assertTrue(good.exists())
         self.assertTrue(damaged.exists())
@@ -282,7 +282,7 @@ class RetentionLifecycle(unittest.TestCase):
         expected = missing.read_bytes()
         del self.store.objects[self.object("missing")]
         del self.store.objects[self.object("missing", ".manifest.json")]
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertNotIn(self.object("old"), self.store.objects)
         self.assertIn(self.object("good"), self.store.objects)
         self.assertEqual(self.item("missing")["remote_observation"]["status"], "missing")
@@ -294,28 +294,28 @@ class RetentionLifecycle(unittest.TestCase):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)
         expected = older.read_bytes()
-        storage.retention(self.state, self.envelope, execute=True)
-        storage.retrieve(self.state, self.envelope, "older")
+        retention.retention(self.state, self.envelope, execute=True)
+        retrieval.retrieve(self.state, self.envelope, "older")
         self.assertEqual(older.read_bytes(), expected)
         self.assertEqual(older.stat().st_mode & 0o777, 0o600)
         self.assertGreaterEqual(self.item("older")["local_download_until"], time.time() + 23 * 3600)
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertTrue(older.exists())
 
     def test_retrieval_never_overwrites_an_unrecorded_local_replacement(self):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         older.write_bytes(b"operator replacement to preserve")
         older.chmod(0o600)
         with self.assertRaises(BackupError):
-            storage.retrieve(self.state, self.envelope, "older")
+            retrieval.retrieve(self.state, self.envelope, "older")
         self.assertEqual(older.read_bytes(), b"operator replacement to preserve")
 
     def test_retrieval_cannot_follow_replaced_directory_into_document_root(self):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         original_directory = older.parent
         exposed = self.state.app / "public" / "replaced-backups"
         exposed.mkdir(mode=0o700)
@@ -332,19 +332,19 @@ class RetentionLifecycle(unittest.TestCase):
 
         with patch.object(storage, "client", side_effect=replace_after_location_check):
             with self.assertRaises(BackupError):
-                storage.retrieve(self.state, self.envelope, "older")
+                retrieval.retrieve(self.state, self.envelope, "older")
         self.assertTrue(replaced)
         self.assertEqual(list(exposed.iterdir()), [], "Retrieval wrote archive bytes through a replaced parent into the document root")
 
     def test_retrieval_bounds_oversized_remote_manifest_before_publication(self):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         manifest_key = self.object("older", ".manifest.json")
         self.store.objects[manifest_key] = b"x" * (4 * 1024**2)
         self.store.bytes_read.clear()
         with self.assertRaises(BackupError):
-            storage.retrieve(self.state, self.envelope, "older")
+            retrieval.retrieve(self.state, self.envelope, "older")
         self.assertLessEqual(self.store.bytes_read[manifest_key[1]], 2 * 1024**2)
         self.assertFalse(older.exists())
         self.assertFalse(self.item("older")["local_complete"])
@@ -353,9 +353,9 @@ class RetentionLifecycle(unittest.TestCase):
         self.backup("older", 10)
         self.backup("newer", 20)
         self.store.trace.clear()
-        storage.retention(self.state, self.envelope)
-        storage.delete_plan(self.state, self.envelope, "older", location="s3")
-        storage.retrieve_plan(self.state, self.envelope, "older")
+        retention.retention(self.state, self.envelope)
+        retention.delete_plan(self.state, self.envelope, "older", location="s3")
+        retrieval.retrieve_plan(self.state, self.envelope, "older")
         self.assertEqual(self.store.trace, [])
 
     def test_enabling_schedule_does_not_backfill_earlier_slots(self):
@@ -558,7 +558,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.backup("older", 10)
         self.backup("newer", 20)
         self.store.bytes_read.clear()
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         archive_bytes = sum(count for key, count in self.store.bytes_read.items() if key.endswith(".tar.gz"))
         self.assertEqual(archive_bytes, 0)
 
@@ -568,7 +568,7 @@ class RetentionLifecycle(unittest.TestCase):
             self.backup(run_id, index * 10)
         sizes = {key: len(data) for (bucket, key), data in self.store.objects.items() if key.endswith(".tar.gz")}
         self.store.bytes_read.clear()
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         for key, size in sizes.items():
             self.assertGreater(self.store.bytes_read.get(key, 0), 0)
             self.assertLessEqual(self.store.bytes_read[key], size, "Retention downloaded the same archive repeatedly")
@@ -579,7 +579,7 @@ class RetentionLifecycle(unittest.TestCase):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)
         expected = older.read_bytes()
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         item = requests.create(self.state, "retrieve", {"run_id": "older", "actor": 7})
         self.assertFalse(older.exists())
         self.assertEqual(item["status"], "pending")

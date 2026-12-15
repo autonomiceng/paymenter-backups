@@ -4,7 +4,7 @@ import json
 import os
 from unittest.mock import MagicMock, patch
 
-from paymenter_backups import config, encryption, engine, presentation, storage
+from paymenter_backups import config, encryption, engine, presentation, retention
 from paymenter_backups.common import BackupError
 from test_encryption import key_record
 from test_engine_schedules import PrivateFixture
@@ -68,7 +68,7 @@ class IntegratedOverview(PrivateFixture):
         with archive.open('r+b') as output:
             output.seek(-1, 2)
             output.write(b'!')
-        preview = storage.retention(self.state, self.envelope)
+        preview = retention.retention(self.state, self.envelope)
         self.assertIn({'run_id': 'changed', 'code': 'archive-checksum-mismatch'}, preview['damaged'])
         self.assertTrue(archive.exists())
 
@@ -77,7 +77,7 @@ class IntegratedOverview(PrivateFixture):
         older, _ = self.backup('older', created_at=1)
         newer, _ = self.backup('newer', created_at=2)
         with patch.object(engine, 'check_archive', side_effect=BackupError('archive-payload-mismatch')) as checked:
-            result = storage.retention(self.state, self.envelope, execute=True)
+            result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(checked.call_count, 2)
         self.assertEqual({item['run_id'] for item in result['damaged']}, {'older', 'newer'})
         self.assertTrue(older.exists() and newer.exists())
