@@ -183,6 +183,13 @@ class RetentionLifecycle(unittest.TestCase):
             output.readline()
             self.assertEqual(output.read(), expected)
 
+        # A shorter S3 policy can expire the remote copy several runs before the local one.
+        self.backup("third", time.time() + 1)
+        self.backup("fourth", time.time() + 2)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertFalse(older.exists())
+        self.assertTrue(self.item("newer")["local_complete"])
+
     def test_changed_endpoint_refuses_remote_operations_with_same_bucket_and_keys(self):
         self.backup("older", 10)
         self.backup("newer", 20)

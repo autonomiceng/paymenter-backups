@@ -343,11 +343,14 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
         remote_keep = keep if policy == "local-count" else settings.get("s3_retention_keep", 30)
         remote_old = remote[remote_keep:] if policy in ("local-count", "count") else ([item for item in remote if item["created_at"] < time.time() - settings.get("s3_retention_days", 90) * 86400] if policy == "age" else [])
         # Previews rely on durable observations and perform no provider reads.
+        # S3 can expire before the local count does. Only completed automatic
+        # pruning proves that a missing remote copy was deliberately retired.
         local_candidates = [item for item in local if (item in local[keep:] or item.get("local_delete_intent"))
                             and item.get("local_download_until", 0) <= time.time()
                             and not item.get("delivery_intent")
-                            and not ((settings["destination"] == "s3" or item.get("delivery_required"))
-                                     and not item.get("remote_delivered"))]
+                            and (item.get("remote_delivered") or
+                                 (not item.get("delivery_required") and
+                                  (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))]
         remote_candidates = [item for item in remote if (item in remote_old or item.get("remote_delete_intent"))
                              and item is not remote[0] and storage.scope_matches(state, envelope, item)] if remote else []
         if local_only:
@@ -513,8 +516,10 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
         remote = {"bucket": (item.get("remote") or item.get("delivery_intent") or {}).get("bucket"), "in_configured_scope": storage.scope_matches(state, envelope, item)}
         if not refusal and not remote["in_configured_scope"]:
             refusal = "delete-remote-scope-changed" if (item.get("remote") or item.get("delivery_intent") or {}).get("scope") else "delete-remote-location-unbound"
-    locals_ = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("local_complete") and not other.get("verification_error") and not artifacts.deleting(other)]
-    remotes = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("remote_delivered") and storage.scope_matches(state, envelope, other) and not artifacts.deleting(other)]
+    locals_ = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("local_complete")
+               and not other.get("local_delete_intent") and not other.get("verification_error") and not artifacts.deleting(other)]
+    remotes = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("remote_delivered")
+               and not other.get("remote_delete_intent") and storage.scope_matches(state, envelope, other) and not artifacts.deleting(other)]
     if not refusal and target_local and not locals_:
         refusal = "delete-last-backup"
     if not refusal and target_remote and not remotes:
