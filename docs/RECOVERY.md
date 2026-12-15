@@ -222,7 +222,10 @@ Failed payloads and journals remain for investigation and quota accounting.
 
 Full restore into an isolated new host/path:
 
-1. Stop outgoing provider operations, cron, queue workers and webhook delivery.
+1. Isolate the destination before importing data or booting the application.
+   Block outbound network access, capture or disable mail, omit scheduler
+   entries, stop queue workers and prevent webhook delivery independently.
+   Keep these controls in place throughout the drill.
    Preserve the destination's pre-restore files and DB. Do not overwrite the
    only working copy. Confirm this is a full-quiesced artifact; database-online
    artifacts contain only SQL and cannot supply an atomic app/files restore.
@@ -266,26 +269,24 @@ Full restore into an isolated new host/path:
    Native database TLS configuration is presently unsupported and refuses
    capture explicitly; use a supported host/socket fixture for this restore
    drill, and configure any restored host TLS deliberately.
-5. Change only environment values required by the new host: database connection,
-   APP_URL, local mail/queue/cache endpoints and provider sandbox settings. Keep
-   the restored APP_KEY to decrypt native settings and user MFA values; keep
-   Passport keys. Validate DB content, encrypted-value decryption, key loading,
-   no pending native migrations and native login before opening the site.
-   Update native global `app_url` as well as `.env`, because native settings
-   override environment configuration. Clear native application/config/route
-   caches for the new host. Before any scheduler or worker starts, set the copied
-   Backups `full_schedule` and `database_schedule` to `off` and `upload_s3` to
-   false. Set native `private_root` and `local_path` to new private directories
-   outside web roots, separate from the source installation.
-6. Establish the host's native document-root symlink to app/public, scheduler,
-   PHP runtime and verified cooperative locks. The archive does not restore
-   Plesk/host configuration, cron, Redis, remote object storage or provider state.
-   Reconcile provider state before reenabling automation.
-7. Give the restored/new host a new owner-private root and installation UUID.
-   Run the explicit CLI `init` before enabling the new scheduler; keep S3 off
-   during the isolated check. Never copy the old UUID into an independently live
-   installation: retention would share a remote prefix. Adoption of old identity
-   is permitted only after the old installation is fully decommissioned.
+5. Before first boot, record invoice balances, provider references, job rows,
+   mail counts and each installed extension's pending work. Use the deployment
+   runbook to identify the records. Keep the restored APP_KEY for encrypted
+   settings and user MFA values, and retain Passport keys. Set the isolated
+   database, APP_URL and local mail, queue and cache endpoints. Use only TEST
+   provider identities and detach the copied webhook identity. Update the
+   native global `app_url`, which overrides the environment value.
+6. Prepare the document-root symlink to app/public and the PHP runtime.
+   Set both copied schedules (`full_schedule` and `database_schedule`) to
+   `off` and `upload_s3` to false. Point `private_root` and `local_path` at
+   new private directories outside web roots. Correct any copied lock path
+   overrides. The archive excludes host configuration, cron, Redis, remote
+   object storage and provider state.
+7. Boot in isolation, clear application, configuration and route caches, and
+   check database contents, decryption, key loading, pending migrations and
+   native login. Run the Backups CLI `init` for a new installation UUID.
+   Sharing the old UUID would share the retention prefix. Adopt the old
+   identity only after fully decommissioning its former installation.
 8. Leave the restored database in place. Do not move, delete or edit queued
    jobs or any extension's work records. Paymenter and its extensions can keep
    pending work outside the job queue, such as payment attempts, renewals,
@@ -293,19 +294,16 @@ Full restore into an isolated new host/path:
    on those records even while the related feature is turned off. The backup
    cannot tell whether a provider already completed an action, and a restored
    record of a pending send never authorizes a resend.
-9. Isolate the restored host itself, with each control set separately: no
-   outbound network route, outgoing mail captured or off, no scheduler entry,
-   no queue workers and no webhook delivery to the restored host. Use only TEST
-   provider identities and detach the copied webhook identity. Record invoice
-   balances, provider references, job rows, mail counts and every installed
-   extension's work records, then boot the application and run only the Backups
-   CLI checks and a new backup. Verify the new backup. Record the same values
-   again: any change or send fails the drill. Each deployment lists its
-   installed extensions' work records in its own runbook; this extension does
-   not know them.
-10. Before opening service, reconcile every pending external outcome with its
-    provider, then start schedulers and workers. Re-enter S3 credentials, set
-    `upload_s3` back to true, turn schedules back on and run a new verified
+9. Keep S3 off. Complete launcher discovery and confirm no jobs or schema
+   changes can run. Only then set `no_concurrent_ddl_acknowledged=true`.
+   Run `run --execute --mode database-online` and `verify RUN-ID` locally.
+   The default full capture requires a discoverable scheduler. Keep the
+   scheduler absent during this check. Compare the recorded values from
+   step 5. Any unexpected change or send fails the drill.
+10. Before reopening service, reconcile each pending external outcome with
+    its provider. Restore and verify the scheduler, cooperative locks and
+    billing guard before allowing jobs to run. Re-enter S3 credentials, set
+    `upload_s3` back to true, enable schedules and run a new verified
     backup. Confirm its S3 copy.
 
 Resuming restored work or live billing was not proved.
