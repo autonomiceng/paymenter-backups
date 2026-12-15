@@ -169,19 +169,13 @@ no private files. If status cannot identify the known UUID, stop; do not run
 `config set`. That command can initialize a fresh directory, so a guessed path
 does not establish the identity of the existing installation.
 
-For outer HTTP Basic protection, privately pipe this envelope into `config set`:
-`{"maintenance_probe_credentials":{"origin":"https://billing.example.com",
-"username":"…","password":"…"}}`. The explicit HTTPS origin must match the
-configured application URL's scheme, host and effective port. Origin paths,
-userinfo, queries, fragments, control characters and ambiguous authorities refuse.
-Username/password must be nonempty UTF-8 strings up to 8192 bytes; username
-colons and control characters in either field refuse. Reconfigure the credentials
-when changing application origin. Clear only this namespace with
-`{"maintenance_probe_credentials":{"clear":true}}`; unreadable stores also
-refuse clearing. `{"credentials":{"clear":true}}` removes only the S3 keys. `config show` redacts the complete namespace including username.
-The probe uses system TLS trust, no inherited proxy/CA/keylog environment, no
-cookies and no redirects. Basic auth only passes the outer guard. Full mode
-still requires exact native 503/template bytes; 401/200/404/redirect refuse.
+Full backups never contact the web server, so they need no site password
+(HTTP Basic) and new installations should not save one. Site credentials saved
+by an earlier version stay in the private credential file and do not gate
+capture. `config show` redacts the complete namespace, including the username.
+Clear them by privately piping `{"maintenance_probe_credentials":{"clear":true}}`
+into `config set`; an unreadable store refuses clearing.
+`{"credentials":{"clear":true}}` removes only the S3 keys.
 
 Defaults and prerequisites:
 

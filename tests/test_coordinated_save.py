@@ -3,15 +3,17 @@ import copy
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import threading
 import time
 import types
+import unittest
 from unittest.mock import patch
 
 from paymenter_backups import cli, config, requests
 from paymenter_backups.common import BackupError, atomic_json, read_json
-from test_engine_schedules import PrivateFixture
+from test_engine_schedules import PHP, ROOT, PrivateFixture
 
 
 class CoordinatedSnapshotTests(PrivateFixture):
@@ -226,6 +228,62 @@ namespace {
 '''
 
 
+SEED = r'''
+namespace App\Classes\Extension { abstract class Extension {} }
+namespace App\Models {
+    class Extension {
+        public static function __callStatic($name, $arguments) { return new self; }
+        public function __call($name, $arguments) { return $this; }
+        public function first() { return $this; }
+        public function settings() { return new Rows; }
+    }
+    class Rows {
+        private ?string $key = null;
+        public function exists() { return (bool) $GLOBALS['rows']; }
+        public function where($column, $key) { $this->key = $key; return $this; }
+        public function value($column) { return $GLOBALS['rows'][$this->key] ?? null; }
+        public function firstOrCreate($match, $values) {
+            if (!array_key_exists($match['key'], $GLOBALS['rows'])) { $GLOBALS['rows'][$match['key']] = $values['value']; }
+        }
+    }
+}
+namespace {
+    require $argv[1] . '/extension/Backups/Settings.php';
+    require $argv[1] . '/extension/Backups/Backups.php';
+    $GLOBALS['rows'] = json_decode(stream_get_contents(STDIN), true);
+    (new \Paymenter\Extensions\Others\Backups\Backups)->installed();
+    echo json_encode($GLOBALS['rows'], JSON_FORCE_OBJECT);
+}
+'''
+
+
+def seed_native_rows(rows):
+    """Native rows after the extension's real install hook runs on these stored rows."""
+    result = subprocess.run([PHP, '-r', SEED, str(ROOT)], input=json.dumps(rows),
+                            capture_output=True, text=True, timeout=10, check=True)
+    return json.loads(result.stdout)
+
+
+class NativeSeedTests(unittest.TestCase):
+    def test_new_install_seeds_current_keys_and_reinstall_keeps_each_stored_version(self):
+        fresh = seed_native_rows({})
+        self.assertEqual(fresh['settings_version'], '2')
+        self.assertEqual((fresh['full_schedule'], fresh['database_schedule']), ('off', 'off'))
+        self.assertFalse(set(fresh) & config.LEGACY_KEYS, 'a new install wrote 0.3 single-schedule rows')
+        # The engine reads the seeded rows exactly as it reads every default.
+        seeded, defaults = dict(fresh), dict(config.DEFAULTS, settings_version=2)
+        config.normalize(seeded)
+        config.normalize(defaults)
+        self.assertEqual({key: seeded[key] for key in defaults}, defaults)
+        # A reinstall over 0.3 rows keeps their legacy meaning; over saved v2 rows it adds no 0.3 rows.
+        legacy = seed_native_rows({'enabled': '1', 'mode': 'database-online'})
+        self.assertEqual((legacy['settings_version'], legacy['enabled'], legacy['mode']), ('1', '1', 'database-online'))
+        self.assertTrue(config.LEGACY_KEYS <= set(legacy))
+        current = seed_native_rows({'settings_version': '2', 'full_schedule': 'daily'})
+        self.assertEqual(current['full_schedule'], 'daily')
+        self.assertEqual(set(current), set(fresh))
+
+
 class CoordinatedSaveTests(PrivateFixture):
     def setUp(self):
         super().setUp()
@@ -339,6 +397,20 @@ class CoordinatedSaveTests(PrivateFixture):
         changed['credentials']['session_token'] = 'replacement-token'
         self.assertFalse(presentation.destination_test_current(self.state, changed, item, result))
         self.assertTrue(cli.set_config(self.args, self.state, {'settings': {'database_schedule': 'hourly'}})['updated'])
+
+    def test_first_save_after_new_install_keeps_current_rows_only(self):
+        rows = {key: {'id': index, 'key': key, 'value': value, 'type': 'string', 'encrypted': 0, 'updated_at': 1}
+                for index, (key, value) in enumerate(seed_native_rows({}).items(), 1)}
+        self.rows_file.write_text(json.dumps({'rows': rows, 'next_id': len(rows), 'sequence': 1, 'audits': []}))
+        self.envelope['settings'] = {}
+        self.assertTrue(cli.set_config(self.args, self.state, {'settings': {'retention_keep_database': 9}})['updated'])
+        stored = self.rows()['rows']
+        self.assertEqual(set(stored), set(rows))
+        self.assertEqual([audit['key'] for audit in self.rows()['audits']], ['retention_keep_database'])
+        saved = self.bridge(self.args)['settings']
+        config.normalize(saved)
+        self.assertEqual((saved['settings_version'], saved['retention_keep_database']), (2, 9))
+        self.assertEqual((saved['full_schedule'], saved['database_schedule'], saved['enabled']), ('off', 'off', False))
 
     def test_legacy_upgrade_preserves_running_schedule_on_unrelated_save(self):
         self.envelope['settings'] = dict(config.DEFAULTS, settings_version='1', enabled='1',
@@ -1035,7 +1107,11 @@ proc_close($process);
                         if time.monotonic() >= deadline: self.fail('Parent-death writer did not release coordinator lock')
                         time.sleep(0.02)
                 self.assertEqual(group_members(group), [], 'Coordinator unlocked before credential grandchild stopped')
-            time.sleep(1.9)
+            # The grandchild would commit 1.8 s after it started; watch past that point.
+            commit_deadline = time.monotonic() + 1.9
+            while time.monotonic() < commit_deadline:
+                self.assertFalse(self.sentinel.exists(), 'Orphan credential grandchild committed after Python owner death')
+                time.sleep(0.02)
             self.assertFalse(self.sentinel.exists(), 'Orphan credential grandchild committed after Python owner death')
         finally:
             if owner.poll() is None: owner.kill()

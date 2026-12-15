@@ -7,9 +7,10 @@ final class Settings
     public const GIB = 1073741824;
 
     /**
-     * Native setting keys and new-install defaults. settings_version 2 keys
-     * come first, then shared keys, then 0.3 keys that stay readable for
-     * installations that have not saved settings in this version yet.
+     * Native setting keys and their defaults. settings_version 2 keys come
+     * first, then shared keys, then 0.3 keys that stay readable for
+     * installations that have not saved settings in this version yet. A new
+     * install seeds settings_version 2 and v2Keys() only.
      */
     public const DEFAULTS = [
         'settings_version' => 2,
