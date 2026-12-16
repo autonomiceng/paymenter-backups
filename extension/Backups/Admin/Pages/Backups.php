@@ -249,7 +249,7 @@ class Backups extends Page implements HasTable
                 ]),
                 $this->command(fn () => $this->queueLine()),
                 $bullets([
-                    'No Redis or other outside storage for cache, sessions, queue or files. Data held there isn\'t in the backup. The Backups tab names the .env keys to change.',
+                    'No Redis or other outside storage for cache, sessions, queue or files. Data held there isn\'t in the backup. If one is in use, the Backups tab names the .env keys to change.',
                     'Nothing else writes to Paymenter\'s database or files, such as another app, a sync script or manual SQL.',
                 ]),
             ])),
