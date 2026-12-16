@@ -277,8 +277,10 @@ Full restore into an isolated new host/path:
    provider identities and detach the copied webhook identity. Update the
    native global `app_url`, which overrides the environment value.
 6. Prepare the document-root symlink to app/public and the PHP runtime.
-   Set both copied schedules (`full_schedule` and `database_schedule`) to
-   `off` and `upload_s3` to false. Point `private_root` and `local_path` at
+   Check the restored settings version. For version 1, set `enabled` to
+   false and `destination` to `local`. For version 2, set `full_schedule` and
+   `database_schedule` to `off` and `upload_s3` to false.
+   Point `private_root` and `local_path` at
    new private directories outside web roots. Correct any copied lock path
    overrides. The archive excludes host configuration, cron, Redis, remote
    object storage and provider state.
@@ -294,7 +296,8 @@ Full restore into an isolated new host/path:
    on those records even while the related feature is turned off. The backup
    cannot tell whether a provider already completed an action, and a restored
    record of a pending send never authorizes a resend.
-9. Keep S3 off. Complete launcher discovery and confirm no jobs or schema
+9. Confirm that both schedules are off and backups will stay local.
+   Complete launcher discovery and confirm no jobs or schema
    changes can run. Only then set `no_concurrent_ddl_acknowledged=true`.
    Run `run --execute --mode database-online` and `verify RUN-ID` locally.
    The default full capture requires a discoverable scheduler. Keep the
@@ -302,9 +305,10 @@ Full restore into an isolated new host/path:
    step 5. Any unexpected change or send fails the drill.
 10. Before reopening service, reconcile each pending external outcome with
     its provider. Restore and verify the scheduler, cooperative locks and
-    billing guard before allowing jobs to run. Re-enter S3 credentials, set
-    `upload_s3` back to true, enable schedules and run a new verified
-    backup. Confirm its S3 copy.
+    billing guard before allowing jobs to run. For an S3 destination, re-enter
+    the credentials and test storage. For version 1, restore `destination`
+    and `enabled`. For version 2, restore `upload_s3` and both schedules.
+    Run and verify a new backup. Confirm its S3 copy if configured.
 
 Resuming restored work or live billing was not proved.
 

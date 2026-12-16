@@ -171,8 +171,10 @@ does not establish the identity of the existing installation.
 
 Full backups never contact the web server, so they need no site password
 (HTTP Basic) and new installations should not save one. Site credentials saved
-by an earlier version stay in the private credential file and do not gate
-capture. `config show` redacts the complete namespace, including the username.
+by an earlier version can stay in the private credential file. The file must
+still be readable. If it is unreadable, capture stops with
+`credentials-unreadable` even if it contains only old site credentials.
+`config show` redacts the complete namespace, including the username.
 Clear them by privately piping `{"maintenance_probe_credentials":{"clear":true}}`
 into `config set`; an unreadable store refuses clearing.
 `{"credentials":{"clear":true}}` removes only the S3 keys.
