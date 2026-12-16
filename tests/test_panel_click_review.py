@@ -397,7 +397,8 @@ class ClickReview(unittest.TestCase):
         command = '/usr/bin/flock -n /fixture/scheduler.lock /usr/bin/php /app/artisan schedule:run'
         result = self.page('checks', checks={'jobs': {'state': 'ok', 'items': [
             {'kind': 'scheduler', 'coordination': 'coordinated', 'command': command, 'lock': '/fixture/scheduler.lock'}]},
-            'stores': [{'kind': 'cache', 'driver': 'redis', 'supported': False, 'env': 'CACHE_STORE', 'suggest': 'file'}]})
+            'stores': [{'kind': 'cache', 'driver': 'redis', 'supported': False, 'env': 'CACHE_STORE', 'suggest': 'file'}]},
+            overview={'configuration': {'schedules': {'full': {'frequency': 'daily', 'next_at': None}}}})
         self.assertEqual(len(result['sections']), 1)
         self.assertIn({'label': 'Full backups', 'state': 'queued'}, result['backups']['steps'])
         self.assertEqual(result['backups']['link'], '/admin/backups?tab=settings#full-backup-checks')
@@ -429,11 +430,21 @@ class ClickReview(unittest.TestCase):
                 steps = result['backups']['steps']
                 matches = [step for step in steps if step['label'] == 'S3']
                 self.assertEqual([step['state'] for step in matches], [] if expected is None else [expected])
-                # Off schedules are left out of the rail and the count; the note counts what needs staff.
-                self.assertFalse({'Full backups', 'Database backups'} & {step['label'] for step in steps if step['state'] is None})
-                counts = re.search(r'(\d+) of (\d+)', result['backups']['note'])
-                self.assertEqual(int(counts.group(1)), sum(step['state'] not in (None, 'ok') for step in steps))
-                self.assertEqual(int(counts.group(2)), sum(step['state'] is not None for step in steps))
+                # The note counts what needs staff, if any, then the checks with a state.
+                need, total = sum(step['state'] not in (None, 'ok') for step in steps), sum(step['state'] is not None for step in steps)
+                self.assertEqual(re.findall(r'\d+', result['backups']['note']), [str(need), str(total)] if need else [str(total)])
+
+    def test_an_off_type_leaves_checks_whatever_its_readiness(self):
+        recovery = {'readiness': {'full-quiesced': {'state': 'needs-recovery', 'items': [{'code': 'unresolved-run'}]}},
+                    'admission': {'full-quiesced': ['unresolved-run']}}
+        blocked = {'admission': {'full-quiesced': ['config-invalid'], 'database-online': ['config-invalid']}}
+        for state, configuration in (('queued', {}), ('needs_review', blocked), ('needs_recovery', recovery)):
+            with self.subTest(full=state):
+                steps = self.page('checks', overview={'configuration': configuration})['backups']['steps']
+                self.assertFalse({'Full backups', 'Database backups'} & {step['label'] for step in steps})
+                daily = {**configuration, 'schedules': {'full': {'frequency': 'daily', 'next_at': None}}}
+                steps = self.page('checks', overview={'configuration': daily})['backups']['steps']
+                self.assertEqual([step for step in steps if step['label'].endswith(' backups')], [{'label': 'Full backups', 'state': state}])
 
     def test_diagnostics_keep_unknown_failed_and_stale_inventory_visible(self):
         for jobs, expected in ((None, 'Not checked'), ({'state': 'failed'}, 'Failed'),

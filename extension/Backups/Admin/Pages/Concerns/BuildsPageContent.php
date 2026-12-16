@@ -416,8 +416,8 @@ trait BuildsPageContent
         }];
         if ($this->overviewError !== null) { return $steps; }
         foreach (['full-quiesced', 'database-online'] as $mode) {
-            // An Off type is left out: Schedule already says Off, and the head warns when both are.
-            if (($check = $this->typeCheck($mode))['state'] !== null) { $steps[] = ['label' => self::KIND_LABELS[$mode]] + $check; }
+            // An Off type is left out whatever its readiness: Schedule already says Off, and the head warns when both are.
+            if (($this->scheduleFor($mode)['frequency'] ?? 'off') !== 'off') { $steps[] = ['label' => self::KIND_LABELS[$mode]] + $this->typeCheck($mode); }
         }
         $test = $this->latestRequest('destination-test');
         $steps[] = ['label' => 'Storage test'] + match ($this->storageTestState()) {
@@ -446,7 +446,7 @@ trait BuildsPageContent
         return $steps;
     }
 
-    /** A backup type's state for the rail. Off, with no schedule, has no state of its own. */
+    /** A scheduled backup type's state for the rail. */
     private function typeCheck(string $mode): array
     {
         [, $color] = $this->typeStatus($mode);
@@ -459,7 +459,7 @@ trait BuildsPageContent
             $waiting = array_values(array_filter($this->readiness($mode)['items'], static fn ($item) => in_array($item['code'], self::TRANSIENT, true)));
             return ['state' => State::Queued, 'reason' => $waiting ? Messages::error($waiting[0]['code']) : null];
         }
-        return ['state' => $color === 'gray' ? null : State::Ok, 'reason' => null];
+        return ['state' => State::Ok, 'reason' => null];
     }
 
     private function skippedCount(): int { return (int) ($this->configuration()['retention']['last_apply']['skipped_count'] ?? 0); }
