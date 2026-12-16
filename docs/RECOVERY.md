@@ -222,7 +222,10 @@ Failed payloads and journals remain for investigation and quota accounting.
 
 Full restore into an isolated new host/path:
 
-1. Stop outgoing provider operations, cron, queue workers and webhook delivery.
+1. Isolate the destination before importing data or booting the application.
+   Block outbound network access, capture or disable mail, omit scheduler
+   entries, stop queue workers and prevent webhook delivery independently.
+   Keep these controls in place throughout the drill.
    Preserve the destination's pre-restore files and DB. Do not overwrite the
    only working copy. Confirm this is a full-quiesced artifact; database-online
    artifacts contain only SQL and cannot supply an atomic app/files restore.
@@ -266,46 +269,50 @@ Full restore into an isolated new host/path:
    Native database TLS configuration is presently unsupported and refuses
    capture explicitly; use a supported host/socket fixture for this restore
    drill, and configure any restored host TLS deliberately.
-5. Change only environment values required by the new host: database connection,
-   APP_URL, local mail/queue/cache endpoints and provider sandbox settings. Keep
-   the restored APP_KEY to decrypt native settings and user MFA values; keep
-   Passport keys. Validate DB content, encrypted-value decryption, key loading,
-   no pending native migrations and native login before opening the site.
-   Update native global `app_url` as well as `.env`, because native settings
-   override environment configuration. Clear native application/config/route
-   caches for the new host. Before any scheduler or worker starts, set the copied
-   Backups `full_schedule` and `database_schedule` to `off` and `upload_s3` to
-   false. Set native `private_root` and `local_path` to new private directories
-   outside web roots, separate from the source installation.
-6. Establish the host's native document-root symlink to app/public, scheduler,
-   PHP runtime and verified cooperative locks. The archive does not restore
-   Plesk/host configuration, cron, Redis, remote object storage or provider state.
-   Reconcile provider state before reenabling automation.
-7. Give the restored/new host a new owner-private root and installation UUID.
-   Run the explicit CLI `init` before enabling the new scheduler; keep S3 off
-   during the isolated check. Never copy the old UUID into an independently live
-   installation: retention would share a remote prefix. Adoption of old identity
-   is permitted only after the old installation is fully decommissioned.
-8. Move copied queued jobs and Stripe work properties out of the active tables
-   into separate quarantine tables, with rows and ids unchanged so the move can
-   be reversed. Leave pending invoices unchanged. The backup
-   cannot tell whether a provider already completed an action, so copied work
-   must stay parked until provider state is reconciled.
-9. Keep the app and workers on an internal network with no default route. Turn
-   provider sends, orders, payment gateways and outgoing mail off, detach the
-   copied webhook identity, and use only TEST provider identities. Confirm these
-   checks before and after each short worker run. With the checks passing, run
-   a new backup, then bounded Stripe charge, return, fee and queue work. These
-   runs stay on the internal network and make no provider calls. Verify the new
-   backup. Compare payment and quarantine tables, pending invoices,
-   provider-send records and mail counts before and after: they must stay
-   unchanged, with the active queue empty and copied work still quarantined.
+5. Before first boot, record invoice balances, provider references, job rows,
+   mail counts and each installed extension's pending work. Use the deployment
+   runbook to identify the records. Keep the restored APP_KEY for encrypted
+   settings and user MFA values, and retain Passport keys. Set the isolated
+   database, APP_URL and local mail, queue and cache endpoints. Use only TEST
+   provider identities and detach the copied webhook identity. Update the
+   native global `app_url`, which overrides the environment value.
+6. Prepare the document-root symlink to app/public and the PHP runtime.
+   Check the restored settings version. For version 1, set `enabled` to
+   false and `destination` to `local`. For version 2, set `full_schedule` and
+   `database_schedule` to `off`, `keep_local` to true and `upload_s3` to false.
+   Point `private_root` and `local_path` at
+   new private directories outside web roots. Correct any copied lock path
+   overrides. The archive excludes host configuration, cron, Redis, remote
+   object storage and provider state.
+7. Boot in isolation, clear application, configuration and route caches, and
+   check database contents, decryption, key loading, pending migrations and
+   native login. Run the Backups CLI `init` for a new installation UUID.
+   Sharing the old UUID would share the retention prefix. Adopt the old
+   identity only after fully decommissioning its former installation.
+8. Leave the restored database in place. Do not move, delete or edit queued
+   jobs or any extension's work records. Paymenter and its extensions can keep
+   pending work outside the job queue, such as payment attempts, renewals,
+   refunds, notices and registrar requests, and a scheduler or worker can act
+   on those records even while the related feature is turned off. The backup
+   cannot tell whether a provider already completed an action, and a restored
+   record of a pending send never authorizes a resend.
+9. Confirm that both schedules are off and backups will stay local.
+   Complete launcher discovery and confirm no jobs or schema
+   changes can run. Only then set `no_concurrent_ddl_acknowledged=true`.
+   Run `run --execute --mode database-online` and `verify RUN-ID` locally.
+   The default full capture requires a discoverable scheduler. Keep the
+   scheduler absent during this check. Compare the recorded values from
+   step 5. Any unexpected change or send fails the drill.
+10. Before reopening service, reconcile each pending external outcome with
+    its provider. Restore and verify the scheduler, cooperative locks and
+    billing guard before allowing jobs to run. Leave schedules off while
+    restoring the original destination. Restore `destination` for version 1
+    or both `keep_local` and `upload_s3` for version 2. If using S3, save
+    its credentials and wait for the S3 storage test to pass.
+    Then restore `enabled` for version 1 or both schedules for version 2.
+    Run and verify a new backup. Confirm its S3 copy if configured.
 
-10. Before opening service, reconcile provider state, re-enter S3 credentials,
-    set `upload_s3` back to true, turn schedules back on and run a new verified
-    backup. Confirm its S3 copy.
-
-Replaying quarantined work or resuming live billing was not proved.
+Resuming restored work or live billing was not proved.
 
 Full mode preserves safe pre-existing maintenance files in the archive; restore
 may therefore remain in maintenance intentionally. New full captures keep the site online and create no maintenance markers.

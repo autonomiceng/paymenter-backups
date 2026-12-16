@@ -23,7 +23,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from paymenter_backups import artifacts, cli, config, discovery, engine, presentation, requests, storage, tools
+from paymenter_backups import artifacts, cli, config, discovery, engine, presentation, requests, retention, storage, tools
 from paymenter_backups.common import BackupError, State, atomic_json, read_json
 from paymenter_backups.maintenance import coordination
 from paymenter_backups.readiness import stores, state_for
@@ -421,12 +421,12 @@ class SchedulerTests(PrivateFixture):
         # Storage edits cannot let retention discard an upload still owed.
         self.backup('newer', 'full-quiesced', created_at=later)
         self.settings.update(destination='local', upload_s3=False, retention_keep_full=1)
-        self.assertNotIn('captured', storage.retention(self.state, self.envelope)['local_delete'])
+        self.assertNotIn('captured', retention.retention(self.state, self.envelope)['local_delete'])
         resumed.update(status='deferred')
         atomic_json(requests.path(self.state, request_id), resumed)
         requests.cancel(self.state, request_id)
         self.assertFalse(self.item('captured')['delivery_required'])
-        self.assertIn('captured', storage.retention(self.state, self.envelope)['local_delete'])
+        self.assertIn('captured', retention.retention(self.state, self.envelope)['local_delete'])
 
     def test_every_supported_hour_interval_is_wall_clock_anchored(self):
         at = instant('2026-10-02T23:59:00+00:00')
@@ -521,7 +521,7 @@ class SchedulerTests(PrivateFixture):
         # No tick has created the 03:00 obligation during the outage. Manual
         # deletion at 03:05 is legal because an older full generation survives.
         with patch.object(storage.time, 'time', return_value=slot + 300):
-            storage.delete_run(self.state, self.envelope, 'outage-full', location='local')
+            retention.delete_run(self.state, self.envelope, 'outage-full', location='local')
         self.assertTrue(self.item('outage-full')['retained_deleted'])
         launched = self.tick(slot + 600)['launched']
         resumed = requests.list_requests(self.state)
@@ -539,7 +539,7 @@ class SchedulerTests(PrivateFixture):
         requests.reconcile_coverage(self.state, self.envelope)
         receipt = read_json(requests.path(self.state, request['request_id']))
         self.assertEqual(receipt['status'], 'satisfied')
-        storage.delete_run(self.state, self.envelope, 'covering-full', location='local')
+        retention.delete_run(self.state, self.envelope, 'covering-full', location='local')
         requests.reconcile_coverage(State(self.app, self.state.root, initialize=False), self.envelope)
         self.assertEqual(read_json(requests.path(self.state, request['request_id'])), receipt)
 
@@ -690,7 +690,7 @@ class StorageTests(PrivateFixture):
         item = self.item('unknown')
         item['mode'] = 'unknown'
         self.state.save(item)
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(set(result['removed']['local']), {'f1', 'd1'})
         self.assertTrue(self.item('unknown')['local_complete'])
         self.assertTrue(any(item['code'] == 'retention-mode-unknown' for item in result['skipped']))
@@ -698,9 +698,9 @@ class StorageTests(PrivateFixture):
     def test_manual_delete_requires_same_type_survivor_at_selected_location(self):
         self.backup('full', 'full-quiesced')
         self.backup('database', 'database-online', 2)
-        self.assertEqual(storage.delete_plan(self.state, self.envelope, 'full', location='local')['refusal'], 'delete-last-backup')
+        self.assertEqual(retention.delete_plan(self.state, self.envelope, 'full', location='local')['refusal'], 'delete-last-backup')
         with self.assertRaisesRegex(BackupError, 'delete-last-backup'):
-            storage.delete_run(self.state, self.envelope, 'full', location='local')
+            retention.delete_run(self.state, self.envelope, 'full', location='local')
 
     def test_inconsistent_mode_cannot_authorize_deletion(self):
         self.backup('full', 'full-quiesced')
@@ -708,8 +708,8 @@ class StorageTests(PrivateFixture):
         item = self.item('fake-full')
         item['mode'] = 'full-quiesced'
         self.state.save(item)
-        self.assertEqual(storage.delete_plan(self.state, self.envelope, 'full', location='local')['refusal'], 'delete-last-backup')
-        self.assertEqual(storage.delete_plan(self.state, self.envelope, 'fake-full')['refusal'], 'delete-mode-unknown')
+        self.assertEqual(retention.delete_plan(self.state, self.envelope, 'full', location='local')['refusal'], 'delete-last-backup')
+        self.assertEqual(retention.delete_plan(self.state, self.envelope, 'fake-full')['refusal'], 'delete-mode-unknown')
 
     def test_s3_only_removes_last_local_staging_after_content_proof_and_retry(self):
         self.remote(keep_local=False)
@@ -737,14 +737,14 @@ class StorageTests(PrivateFixture):
         with patch.object(storage, 'whole_hash', return_value=('0' * 64, 0)), self.assertRaisesRegex(BackupError, 's3-readback-mismatch'):
             storage.deliver(self.state, self.envelope, 'only')
         self.assertTrue(archive.exists())
-        with patch.object(storage, 'staging_removal', side_effect=BackupError('controlled-stop')):
+        with patch.object(retention, 'staging_removal', side_effect=BackupError('controlled-stop')):
             with self.assertRaisesRegex(BackupError, 'controlled-stop'):
                 storage.deliver(self.state, self.envelope, 'only')
         key = ('fixture', storage.prefix(self.state, self.envelope) + 'only.manifest.json')
         self.store.objects[key] = b'wrong remote manifest'
         with self.assertRaises(BackupError):
             with self.state.lock():
-                storage.staging_removal(self.state, self.envelope, self.item('only'))
+                retention.staging_removal(self.state, self.envelope, self.item('only'))
         self.assertTrue(archive.exists())
 
     def delivered_with_local(self, run_id='only'):
@@ -795,7 +795,7 @@ class StorageTests(PrivateFixture):
         newest, _ = self.backup('bad-full', 'full-quiesced', 2)
         self.backup('database', 'database-online', 3)
         newest.write_bytes(b'damaged')
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(result['removed']['local'], [])
         self.assertTrue(self.item('old-full')['local_complete'])
         self.assertEqual(set(result['keep']), {'old-full', 'database'})
@@ -822,12 +822,12 @@ class StorageTests(PrivateFixture):
         item['local_download_until'] = time.time() + 1000
         self.state.save(item)
         storage.deliver(self.state, self.envelope, 'only')
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertTrue(archive.exists())
         item = self.item('only')
         item['local_download_until'] = time.time() - 1
         self.state.save(item)
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertFalse(archive.exists())
         self.assertTrue(self.item('only')['remote_delivered'])
 
@@ -840,18 +840,18 @@ class StorageTests(PrivateFixture):
         self.settings['s3_endpoint'] = 'https://fixture.invalid'
         self.store.objects.clear()
         with self.state.lock(), self.assertRaises(BackupError):
-            storage.staging_removal(self.state, self.envelope, self.item('only'))
+            retention.staging_removal(self.state, self.envelope, self.item('only'))
         self.assertTrue(archive.exists())
 
     def test_per_type_newest_remote_protection_and_local_count_without_local_kept(self):
         self.remote(keep_local=False, retention_keep_full=1, retention_keep_database=1)
         for name, mode, at in (('f1', 'full-quiesced', 1), ('d1', 'database-online', 2), ('f2', 'full-quiesced', 3), ('d2', 'database-online', 4)):
             self.backup(name, mode, at, deliver=True)
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(set(result['removed']['s3']), {'f1', 'd1'})
         self.assertTrue(self.item('f2')['remote_delivered'])
         self.assertTrue(self.item('d2')['remote_delivered'])
-        self.assertEqual(storage.delete_plan(self.state, self.envelope, 'f2', location='s3')['refusal'], 'delete-last-s3-backup')
+        self.assertEqual(retention.delete_plan(self.state, self.envelope, 'f2', location='s3')['refusal'], 'delete-last-s3-backup')
 
     def test_encrypted_policy_has_no_plaintext_fallback_without_a_key(self):
         self.remote(s3_encryption=True)

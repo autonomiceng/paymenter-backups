@@ -854,7 +854,7 @@ else: print({show!r})"""))
         self.assertEqual(cancel(self.state, first["request_id"])["status"], "cancelled")
 
     def test_recovery_and_retention_preview_create_no_lock_or_state_files(self):
-        from paymenter_backups.storage import retention
+        from paymenter_backups.retention import retention
         before = {str(path.relative_to(self.state.root)) for path in self.state.root.rglob("*")}
         self.assertEqual(recover(self.state), [])
         self.assertEqual(retention(self.state, self.envelope)["delete"], [])

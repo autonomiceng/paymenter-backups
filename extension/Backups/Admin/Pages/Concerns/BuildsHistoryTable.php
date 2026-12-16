@@ -281,9 +281,8 @@ trait BuildsHistoryTable
                 ])->label('More actions')->icon('ri-more-2-fill')->color('gray')->tooltip('More actions'),
             ])
             ->emptyStateIcon('ri-save-line')
-            ->emptyStateHeading(fn () => filled($this->getTableSearch()) ? 'No matching backups' : 'No backups yet')
-            ->emptyStateDescription(fn () => filled($this->getTableSearch()) ? 'Try another backup ID, type, status or location.' : ($this->setupOpen() && $this->nothingCanStart() ? 'Finish setup above to create your first backup.' : null))
-            ->emptyStateActions([$this->backupAction('createFirstBackup')->visible(fn () => !filled($this->getTableSearch()) && !$this->nothingCanStart())]);
+            ->emptyStateHeading(fn () => filled($this->getTableSearch()) ? 'No matching backups.' : 'No backups yet')
+            ->emptyStateDescription(fn () => filled($this->getTableSearch()) ? 'Try another backup ID, type, status or location.' : null);
     }
 
     /** Ready or damaged copies without Download or Get from S3 use row Verify. */

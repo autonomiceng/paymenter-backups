@@ -3,7 +3,7 @@ import copy
 import fcntl
 from unittest.mock import patch
 
-from paymenter_backups import cli, engine, storage
+from paymenter_backups import cli, engine, retention, retrieval, storage
 from test_engine_schedules import PrivateFixture
 
 
@@ -39,7 +39,7 @@ class CurrentStoragePolicy(PrivateFixture):
         self.backup('newer', created_at=2)
         current = copy.deepcopy(self.envelope)
         current['settings']['retention_keep_database'] = 2
-        result = storage.retention(self.state, self.envelope, execute=True, envelope_loader=lambda: current)
+        result = retention.retention(self.state, self.envelope, execute=True, envelope_loader=lambda: current)
         self.assertEqual(result['removed']['local'], [])
         self.assertTrue(first.exists())
 
@@ -53,8 +53,8 @@ class CurrentStoragePolicy(PrivateFixture):
         old = copy.deepcopy(self.envelope)
         old['settings'].update(keep_local=False, retention_keep_database=1,
                                s3_retention_policy_database='count', s3_retention_keep_database=1)
-        with patch.object(storage, 'staging_removal') as staging:
-            result = storage.retention(self.state, old, execute=True, envelope_loader=lambda: current)
+        with patch.object(retention, 'staging_removal') as staging:
+            result = retention.retention(self.state, old, execute=True, envelope_loader=lambda: current)
         staging.assert_not_called()
         self.assertEqual(result['removed'], {'local': [], 's3': []})
         self.assertTrue(first.exists())
@@ -62,7 +62,7 @@ class CurrentStoragePolicy(PrivateFixture):
 
     def test_delete_and_retrieve_refresh_before_journal_or_destination_proof(self):
         current = copy.deepcopy(self.envelope)
-        for operation, arguments in ((storage.delete_run, ('missing',)), (storage.retrieve, ('missing',))):
+        for operation, arguments in ((retention.delete_run, ('missing',)), (retrieval.retrieve, ('missing',))):
             with self.subTest(operation=operation.__name__):
                 with patch.object(storage, 'owned_manifest') as proof:
                     with self.assertRaisesRegex(RuntimeError, 'current configuration refused'):

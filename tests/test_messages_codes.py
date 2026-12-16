@@ -57,7 +57,7 @@ def emitted_codes():
     # omitted from the message check just because its codes are concatenated.
     copy_prefixes = set()
     local_prefixes = set()
-    for node in ast.walk(trees['storage']):
+    for node in ast.walk(trees['retention']):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) > 4:
             value = node.args[4]
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
@@ -66,7 +66,7 @@ def emitted_codes():
                 elif node.func.id in ('check_local', 'remove_local'):
                     local_prefixes.add(value.value)
     local_prefixes |= copy_prefixes
-    for module in ('storage', 'remote_artifacts'):
+    for module in ('retention', 'remote_artifacts'):
         for function in trees[module].body:
             if not isinstance(function, ast.FunctionDef):
                 continue

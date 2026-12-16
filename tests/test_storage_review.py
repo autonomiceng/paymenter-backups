@@ -3,7 +3,7 @@ import json
 from unittest.mock import patch
 
 from test_engine_schedules import PrivateFixture
-from paymenter_backups import storage
+from paymenter_backups import retention, storage
 from paymenter_backups.common import BackupError
 
 
@@ -48,7 +48,7 @@ class PointerTests(PrivateFixture):
         self.store.objects[('fixture', remote['manifest_key'])] = b'damaged'
         pointer = ('fixture', storage.prefix(self.state, self.envelope) + 'lastmanifest.json')
         self.assertEqual(json.loads(self.store.objects[pointer])['run_id'], 'newer')
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(self.item('newer')['remote_observation']['status'], 'damaged')
         self.assertIn({'run_id': 'newer', 'location': 's3', 'code': 'remote-copy-damaged'}, result['skipped'])
         self.assertEqual(json.loads(self.store.objects[pointer])['run_id'], 'older')
@@ -92,7 +92,7 @@ class DamagedRetentionTests(PrivateFixture):
         else:
             damaged.write_bytes(b'corrupt archive')
         before = manifest.read_bytes()
-        result = storage.retention(self.state, self.envelope, execute=execute)
+        result = retention.retention(self.state, self.envelope, execute=execute)
         self.assertEqual(result['keep'], ['good'])
         self.assertEqual(result['local_delete'], ['oldest'])
         self.assertEqual([entry['run_id'] for entry in result['damaged']], ['damaged'])
@@ -135,7 +135,7 @@ class DamagedRetentionTests(PrivateFixture):
         with patch.object(storage.artifacts, 'open_archive', side_effect=fail):
             for execute in (False, True):
                 with self.subTest(execute=execute):
-                    result = storage.retention(self.state, self.envelope, execute=execute)
+                    result = retention.retention(self.state, self.envelope, execute=execute)
                     self.assertEqual(result['damaged'], [{'run_id': 'damaged', 'code': 'retention-local-verification-failed'}])
                     self.assertEqual(result['keep'], ['good'])
         self.assertFalse(oldest.exists())
@@ -150,7 +150,7 @@ class DamagedRetentionTests(PrivateFixture):
         remote = self.item('damaged')['remote']
         for execute in (False, True):
             with self.subTest(execute=execute):
-                result = storage.retention(self.state, self.envelope, execute=execute)
+                result = retention.retention(self.state, self.envelope, execute=execute)
                 self.assertEqual([entry['run_id'] for entry in result['damaged']], ['damaged'])
                 self.assertNotIn('damaged', result['delete'])
                 self.assertIn(('fixture', remote['archive_key']), self.store.objects)
@@ -171,7 +171,7 @@ class LatestRemoteIntentTests(PrivateFixture):
             item['remote_delete_intent'] = intent
             item['copy_state_version'] = 2
         self.state.save(item)
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         kept = self.item('latest')
         self.assertNotIn('retention_delete_intent', kept)
         self.assertNotIn('remote_delete_intent', kept)

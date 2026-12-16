@@ -364,7 +364,8 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
     except (OSError, BackupError):
         pass
     if state.initialized and error is None:
-        from .storage import retention, destination_id
+        from .retention import retention
+        from .storage import destination_id
         result["destination"]["id"] = destination_id(state, envelope)
         try:
             preview = retention(state, envelope)

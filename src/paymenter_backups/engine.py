@@ -486,7 +486,7 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
         except BackupError as error:
             if error.code != "local-byte-budget-exceeded" or not settings.get("automatic_retention"):
                 raise
-            from .storage import retention
+            from .retention import retention
             retention(state, envelope, execute=True, locked=True, local_only=True)
             space(state, settings)
         output = destination(state, envelope)

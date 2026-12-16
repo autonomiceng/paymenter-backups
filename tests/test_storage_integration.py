@@ -6,7 +6,7 @@ from unittest.mock import patch
 import test_encryption
 from test_engine_schedules import PrivateFixture
 
-from paymenter_backups import artifacts, encryption, remote_artifacts, storage
+from paymenter_backups import artifacts, encryption, remote_artifacts, retention, retrieval, storage
 from paymenter_backups.common import BackupError
 
 
@@ -119,21 +119,21 @@ class EncryptedStorageTests(PrivateFixture):
 
     def test_expired_encrypted_retrieval_needs_key_and_ordinary_delete_stays_guarded(self):
         archive, _ = self.backup('only', deliver=True)
-        storage.retrieve(self.state, self.envelope, 'only')
+        retrieval.retrieve(self.state, self.envelope, 'only')
         self.assertTrue(archive.exists())
-        storage.retention(self.state, self.envelope, execute=True)
+        retention.retention(self.state, self.envelope, execute=True)
         self.assertTrue(archive.exists())
-        self.assertEqual(storage.delete_plan(self.state, self.envelope, 'only', location='local')['refusal'], 'delete-last-backup')
+        self.assertEqual(retention.delete_plan(self.state, self.envelope, 'only', location='local')['refusal'], 'delete-last-backup')
         item = self.item('only')
         item['local_download_until'] = time.time() - 1
         self.state.save(item)
         self.envelope['archive_encryption_credentials']['keys'].clear()
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertTrue(archive.exists())
         self.assertIn('archive-key-unavailable', [entry['code'] for entry in result['skipped']])
         self.envelope['archive_encryption_credentials']['keys'][self.fingerprint] = self.key
         with patch.object(encryption, 'transform', wraps=encryption.transform) as transform:
-            result = storage.retention(self.state, self.envelope, execute=True)
+            result = retention.retention(self.state, self.envelope, execute=True)
         self.assertTrue(any(call.kwargs.get('decrypt') for call in transform.call_args_list))
         self.assertEqual(result['removed']['local'], ['only'])
         self.assertFalse(archive.exists())
@@ -148,8 +148,8 @@ class EncryptedStorageTests(PrivateFixture):
 
     def test_encrypted_typed_retention_protects_each_newest_and_preserves_pointer_format(self):
         self.history()
-        self.assertEqual(storage.delete_plan(self.state, self.envelope, 'f2', location='s3')['refusal'], 'delete-latest-remote-copy')
-        result = storage.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(retention.delete_plan(self.state, self.envelope, 'f2', location='s3')['refusal'], 'delete-latest-remote-copy')
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(set(result['removed']['s3']), {'f1', 'd1'})
         self.assertTrue(self.item('f2')['remote_delivered'])
         self.assertTrue(self.item('d2')['remote_delivered'])
@@ -163,7 +163,7 @@ class EncryptedStorageTests(PrivateFixture):
         remote = self.item('f2')['remote']
         cipher = self.s3.objects[remote['archive_key']]
         self.s3.objects[remote['archive_key']] = cipher[:-1] + bytes([cipher[-1] ^ 1])
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(result['removed']['s3'], ['d1'])
         self.assertTrue(self.item('f1')['remote_delivered'])
         self.assertTrue(self.item('f2')['remote_delivered'])
@@ -179,7 +179,7 @@ class EncryptedStorageTests(PrivateFixture):
         self.backup('d2', 'database-online', 4, deliver=True)
         self.settings['s3_encryption'] = True
         self.assertTrue(storage.deliver(self.state, self.envelope, 'd2')['already_delivered'])
-        result = storage.retention(self.state, self.envelope, execute=True)
+        result = retention.retention(self.state, self.envelope, execute=True)
         self.assertEqual(set(result['removed']['s3']), {'f1', 'd1'})
         self.assertEqual(remote_artifacts.format_of(self.item('f2')['remote']), encryption.FORMAT)
         self.assertEqual(remote_artifacts.format_of(self.item('d2')['remote']), remote_artifacts.PLAINTEXT)
@@ -194,11 +194,11 @@ class EncryptedStorageTests(PrivateFixture):
         original_scope = self.settings['s3_endpoint']
         self.settings['s3_endpoint'] = 'https://different.invalid'
         with self.state.lock(), self.assertRaisesRegex(BackupError, 'staging-removal-remote-proof-required'):
-            storage.staging_removal(self.state, self.envelope, self.item('only'))
+            retention.staging_removal(self.state, self.envelope, self.item('only'))
         self.assertTrue(archive.exists())
         self.settings['s3_endpoint'] = original_scope
         self.envelope['archive_encryption_credentials']['keys'].clear()
         with self.state.lock(), self.assertRaisesRegex(BackupError, 'archive-key-unavailable'):
-            storage.staging_removal(self.state, self.envelope, self.item('only'))
+            retention.staging_removal(self.state, self.envelope, self.item('only'))
         self.assertTrue(archive.exists())
         self.assertNotIn('staging_removal_intent', self.item('only'))

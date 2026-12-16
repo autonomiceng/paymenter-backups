@@ -49,7 +49,7 @@ final class Messages
 
     private const ERRORS = [
         'scheduler-not-running' => 'Paymenter\'s scheduler has not checked in within five minutes. Check its host cron job or timer, then wait for the next minute.',
-        'observer-not-run' => 'The independent backup observer has not run. Add the separate host cron line in INSTALL.md and run artisan backups:observe once as the site user. Backups cannot manage the host\'s cron service.',
+        'observer-not-run' => 'The health check hasn\'t run. Add the separate host cron job from INSTALL.md, then run php artisan backups:observe as the site user.',
         'observer-stale' => 'The independent backup observer has not completed a healthy check within 15 minutes. Check its separate host cron job and logs, then run artisan backups:observe again.',
         'local-storage-not-ready' => 'Local backup storage is not ready. Save Settings to create its private directory, or run artisan backups:readiness --prepare. If it still fails, check the site user\'s storage permissions and quota.',
         'observer-result-invalid' => 'The backup incident check returned an invalid result. Check the installed Backups files and run backups:observe again.',
@@ -683,9 +683,7 @@ final class Messages
                     ? $item('Paymenter\'s cron job isn\'t running', 'It last ran ' . $last . '. Backups, uploads and checks wait until it runs again, once a minute.', $scheduler)
                     : $item('Add Paymenter\'s cron job', 'Backups, uploads and checks run from it, once a minute. It hasn\'t run yet.', $scheduler);
             case 'storage-untested':
-                return $item('Test your storage', ($context['cron_fresh'] ?? false)
-                    ? 'Writes, reads and deletes a small test file where backups are stored.'
-                    : 'Writes, reads and deletes a small test file where backups are stored. It runs once Paymenter\'s cron job runs.', [], ['kind' => 'test-storage', 'label' => 'Test storage', 'target' => null], 'info');
+                return $item('Storage test', 'Select Test storage beside This server before setting or changing a backup schedule. Manual backups can already upload to S3.', [], null, 'info');
             case 'job-uncoordinated':
                 $isQueue = ($job['kind'] ?? null) === 'queue-worker';
                 $fix = $isQueue ? $queueFix : $scheduler;

@@ -17,7 +17,9 @@ from .maintenance import recover
 from .presentation import overview
 from .requests import cancel, create, list_requests, tick, worker
 from .native_writer import run as run_native_writer
-from .storage import clean_environment, delete_plan, delete_run, deliver, destination_test, retention, retrieve, retrieve_plan
+from .retention import delete_plan, delete_run, retention
+from .retrieval import retrieve, retrieve_plan
+from .storage import clean_environment, deliver, destination_test
 
 
 WRITER_REFUSAL_CODES = frozenset({

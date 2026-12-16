@@ -3,7 +3,7 @@ import datetime
 import unittest
 from unittest.mock import patch
 
-from paymenter_backups import requests, storage
+from paymenter_backups import requests, retention, storage
 from paymenter_backups.common import BackupError, atomic_json, read_json
 from test_engine_schedules import PrivateFixture
 
@@ -24,7 +24,7 @@ class HistoryRetention(PrivateFixture):
         archive, manifest = self.backup(run_id, created_at=at)
         self.backup('survivor', created_at=NOW)
         with patch.object(storage.time, 'time', return_value=at):
-            storage.delete_run(self.state, self.envelope, run_id, location='local')
+            retention.delete_run(self.state, self.envelope, run_id, location='local')
         self.assertFalse(archive.exists())
         self.assertFalse(manifest.exists())
         return self.item(run_id)

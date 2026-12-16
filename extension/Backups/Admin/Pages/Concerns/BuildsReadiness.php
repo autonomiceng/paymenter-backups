@@ -109,7 +109,8 @@ trait BuildsReadiness
                 if ($rendered['code'] === 'archive-key-save-required') { $groups['all'][$id] = $rendered; unset($groups[$mode][$id]); }
             }
         }
-        if (!$engineStorageTest && $this->initialized() && ($configuration['valid'] ?? false) && $this->storageTestState() !== 'passed') {
+        // A local test is optional. S3 needs a verified destination before scheduling.
+        if (!$engineStorageTest && $this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && $this->storageTestState() !== 'passed') {
             $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
         }
         if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {

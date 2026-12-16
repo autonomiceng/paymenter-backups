@@ -48,11 +48,6 @@ trait QueuesBackupActions
         return [$this->createBackupAction()];
     }
 
-    public function createBackupAction(): Action
-    {
-        return $this->backupAction('createBackup');
-    }
-
     /** A type that can start now, database first because it never takes the site offline. */
     private function preferredMode(): string
     {
@@ -65,8 +60,7 @@ trait QueuesBackupActions
         return 'database-online';
     }
 
-    /** The same dialog serves the page header and the empty history. */
-    private function backupAction(string $name): Action
+    public function createBackupAction(): Action
     {
         $blockedTitle = fn () => match (true) {
             $this->nothingCanStart() => 'Backups aren\'t ready',
@@ -83,7 +77,7 @@ trait QueuesBackupActions
             'full-quiesced' => 'The database and all Paymenter files, except logs, cache and sessions. The site stays online.',
             'database-online' => 'The database only. The site stays online.',
         ];
-        return Action::make($name)->label('Create backup')->icon('ri-add-line')
+        return Action::make('createBackup')->label('Create backup')->icon('ri-add-line')
             ->modalHeading('Create backup')->modalWidth('lg')->modalFooterActionsAlignment(Alignment::End)
             ->fillForm(fn () => ['mode' => $this->preferredMode()])
             ->schema([
@@ -94,7 +88,7 @@ trait QueuesBackupActions
                     ->disableOptionWhen(fn (string $value) => !$this->nothingCanStart() && $this->blockers($value) !== []),
                 Callout::make($blockedTitle)->warning()
                     ->description($blockedText)
-                    ->actions([$this->link($name . 'Setup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
+                    ->actions([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
                     ->visible(fn () => $this->blockers('full-quiesced') !== [] || $this->blockers('database-online') !== []),
                 Text::make(fn (Get $get) => ($this->createInfoLine($get('mode')) ?? $this->startLine()) . ' You can leave this page.')->color('gray')
                     ->visible(fn () => !$this->nothingCanStart()),
