@@ -462,7 +462,7 @@ trait BuildsHistoryTable
             ])),
             Sheet::section('Location')->schema(Sheet::rows([
                 TextEntry::make('d_local')->label('This server')->state($run['local'] ? 'Stored' : 'Not stored')
-                    ->belowContent($below($run['local'] ? 'Not encrypted. It holds customer data, .env and APP_KEY, so keep downloads private.' : null)),
+                    ->belowContent($below($run['local'] ? 'Not encrypted. It holds customer data' . ($run['mode'] === 'full-quiesced' ? ', .env and APP_KEY' : '') . ', so keep downloads private.' : null)),
                 TextEntry::make('d_retrieved')->label('Copy from S3 kept until')->state(fn () => $this->moment($run['local_download_until'] ?? null))
                     ->visible((bool) ($run['local_download_until'] ?? null)),
                 TextEntry::make('d_s3')->label('S3')->state($s3[0])->belowContent($below($s3[1])),

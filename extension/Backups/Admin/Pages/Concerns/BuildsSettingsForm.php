@@ -52,7 +52,7 @@ trait BuildsSettingsForm
             ->rules(['array'])->nestedRecursiveRules(['in:0,1,2,3,4,5,6'])
             ->validationMessages(['required' => 'Choose at least one day.'])
             ->visibleJs("\$get('{$schedule}') === 'weekly'");
-        $keep = fn (string $key, string $label) => $integer($key, $label, 'backups', 'The newest verified backup is always kept.');
+        $keep = fn (string $key, string $label, ?string $help = null) => $integer($key, $label, 'backups', $help);
         $s3Policy = fn (string $type, string $label) => [
             Select::make('s3_retention_policy_' . $type)->label($label)->options(Settings::SELECTS['s3_retention_policy_' . $type])
                 ->required()->selectablePlaceholder(false),
@@ -129,7 +129,7 @@ trait BuildsSettingsForm
                     ]),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         $keep('retention_keep_full', 'Full backups to keep'),
-                        $keep('retention_keep_database', 'Database backups to keep'),
+                        $keep('retention_keep_database', 'Database backups to keep', 'The newest verified backup is always kept.'),
                     ]),
                 ])),
 
