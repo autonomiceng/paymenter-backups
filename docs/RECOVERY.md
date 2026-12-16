@@ -277,7 +277,9 @@ Full restore into an isolated new host/path:
    provider identities and detach the copied webhook identity. Update the
    native global `app_url`, which overrides the environment value.
 6. Prepare the document-root symlink to app/public and the PHP runtime.
-   Check the restored settings version. For version 1, set `enabled` to
+   Separately record `settings_version` and the original values of every
+   setting you change below. Keep this record apart from the step 5 checks.
+   For version 1, set `enabled` to
    false and `destination` to `local`. For version 2, set `full_schedule` and
    `database_schedule` to `off`, `keep_local` to true and `upload_s3` to false.
    Point `private_root` and `local_path` at
@@ -303,14 +305,28 @@ Full restore into an isolated new host/path:
    The default full capture requires a discoverable scheduler. Keep the
    scheduler absent during this check. Compare the recorded values from
    step 5. Any unexpected change or send fails the drill.
-10. Before reopening service, reconcile each pending external outcome with
-    its provider. Restore and verify the scheduler, cooperative locks and
-    billing guard before allowing jobs to run. Leave schedules off while
-    restoring the original destination. Restore `destination` for version 1
-    or both `keep_local` and `upload_s3` for version 2. If using S3, save
-    its credentials and wait for the S3 storage test to pass.
-    Then restore `enabled` for version 1 or both schedules for version 2.
-    Run and verify a new backup. Confirm its S3 copy if configured.
+   The drill ends here. Keep the test host isolated.
+
+Returning a restored installation to service
+
+1. Keep workers, the scheduler and provider traffic stopped. Record the
+   provider outcome for each pending action from step 5. Use the owning
+   application's recovery procedure to reconcile completed actions and verify
+   they cannot run again. If an outcome is unknown or a replay cannot be
+   prevented, keep jobs stopped and stop here.
+2. Keep the restored, reconciled database as the production database
+   connection. Before any job starts, ask the server the app actually reaches
+   which one it is, whatever mix of `DB_URL`, socket and host settings is in
+   place:
+   `php artisan tinker --execute="dump(DB::selectOne('select @@hostname h, @@port p, @@socket s, database() d'))"`.
+   The values must be the restored instance's, not the original's.
+   Then restore production identities and routing, allow provider traffic,
+   and start the workers and the scheduler.
+3. Commission Backups as in
+   [installation readiness](INSTALL.md#installation-readiness-and-installer-handoff),
+   using the settings recorded in step 6. An encrypted S3 installation first
+   imports and acknowledges its
+   [recovery key](#recovery-keys-and-encrypted-s3-copies).
 
 Resuming restored work or live billing was not proved.
 
