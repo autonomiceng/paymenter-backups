@@ -279,7 +279,7 @@ Full restore into an isolated new host/path:
 6. Prepare the document-root symlink to app/public and the PHP runtime.
    Check the restored settings version. For version 1, set `enabled` to
    false and `destination` to `local`. For version 2, set `full_schedule` and
-   `database_schedule` to `off` and `upload_s3` to false.
+   `database_schedule` to `off`, `keep_local` to true and `upload_s3` to false.
    Point `private_root` and `local_path` at
    new private directories outside web roots. Correct any copied lock path
    overrides. The archive excludes host configuration, cron, Redis, remote
@@ -305,9 +305,11 @@ Full restore into an isolated new host/path:
    step 5. Any unexpected change or send fails the drill.
 10. Before reopening service, reconcile each pending external outcome with
     its provider. Restore and verify the scheduler, cooperative locks and
-    billing guard before allowing jobs to run. For an S3 destination, re-enter
-    the credentials and test storage. For version 1, restore `destination`
-    and `enabled`. For version 2, restore `upload_s3` and both schedules.
+    billing guard before allowing jobs to run. Leave schedules off while
+    restoring the original destination. Restore `destination` for version 1
+    or both `keep_local` and `upload_s3` for version 2. If using S3, save
+    its credentials and wait for the S3 storage test to pass.
+    Then restore `enabled` for version 1 or both schedules for version 2.
     Run and verify a new backup. Confirm its S3 copy if configured.
 
 Resuming restored work or live billing was not proved.
