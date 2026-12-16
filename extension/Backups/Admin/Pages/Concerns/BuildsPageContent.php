@@ -121,6 +121,11 @@ trait BuildsPageContent
             $head->state($worst, 'backups');
             return $last === null ? $head : $head->fact('Last backup', $last);
         }
+        // With both types off nothing runs on its own, so the head never reads OK.
+        if (array_filter(array_keys(self::KINDS), fn ($mode) => ($this->scheduleFor($mode)['frequency'] ?? 'off') !== 'off') === []) {
+            $head->state(State::NoSchedule, 'backups')->link('Set a schedule', $this->settingsUrl('schedule'));
+            return $last === null ? $head : $head->fact('Last backup', $last);
+        }
         if ($last === null) { return $head; }
         return $head->state(State::Ok, 'backups')->fact('Last backup', $last);
     }
@@ -387,18 +392,20 @@ trait BuildsPageContent
     private function checksSection(): PanelSection
     {
         $trace = Trace::make(Reader::Staff);
-        $ok = 0;
         $steps = $this->checkSteps();
         foreach ($steps as $step) {
-            $ok += $step['state'] === State::Ok ? 1 : 0;
             $trace->step($step['label'], $step['state'], $step['at'] ?? null, null, $step['reason'] ?? null, 'check-' . md5($step['label']));
         }
-        return PanelSection::make(Messages::INSTALLATION_TITLE, [$trace], $ok . ' of ' . count($steps) . ' checks OK.', 'checks')
+        // Only a check with a state counts. The same sentence as a Domains registrar account.
+        $counted = count(array_filter($steps, static fn ($step) => $step['state'] !== null));
+        $need = count(array_filter($steps, static fn ($step) => !in_array($step['state'], [null, State::Ok], true)));
+        $note = $need === 0 ? 'All ' . $counted . ' checks OK.' : $need . ' of ' . $counted . ($need === 1 ? ' needs' : ' need') . ' attention.';
+        return PanelSection::make(Messages::INSTALLATION_TITLE, [$trace], $note, 'checks')
             ->link($this->link('checksFull', 'Full backup diagnostics', $this->settingsUrl('full-backup-checks')));
     }
 
-    /** The rail: each check with its state and, unless it's fine, why and what to do. A check with nothing to do (no
-     * schedule, an optional copy) has no state of its own, so it draws no mark. */
+    /** The rail: each check with its state and, unless it's fine, why and what to do. A check with nothing to do (an
+     * optional copy) has no state of its own, so it draws no mark. */
     private function checkSteps(): array
     {
         $last = $this->lastTick();
@@ -409,7 +416,8 @@ trait BuildsPageContent
         }];
         if ($this->overviewError !== null) { return $steps; }
         foreach (['full-quiesced', 'database-online'] as $mode) {
-            $steps[] = ['label' => self::KIND_LABELS[$mode]] + $this->typeCheck($mode);
+            // An Off type is left out: Schedule already says Off, and the head warns when both are.
+            if (($check = $this->typeCheck($mode))['state'] !== null) { $steps[] = ['label' => self::KIND_LABELS[$mode]] + $check; }
         }
         $test = $this->latestRequest('destination-test');
         $steps[] = ['label' => 'Storage test'] + match ($this->storageTestState()) {
@@ -451,7 +459,7 @@ trait BuildsPageContent
             $waiting = array_values(array_filter($this->readiness($mode)['items'], static fn ($item) => in_array($item['code'], self::TRANSIENT, true)));
             return ['state' => State::Queued, 'reason' => $waiting ? Messages::error($waiting[0]['code']) : null];
         }
-        return $color === 'gray' ? ['state' => null, 'reason' => 'No schedule.'] : ['state' => State::Ok, 'reason' => null];
+        return ['state' => $color === 'gray' ? null : State::Ok, 'reason' => null];
     }
 
     private function skippedCount(): int { return (int) ($this->configuration()['retention']['last_apply']['skipped_count'] ?? 0); }

@@ -333,7 +333,10 @@ class ClickReview(unittest.TestCase):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None, 'remote': 'none', 'local': True, 'size': 1}
         runs = [dict(run, run_id='fixture-good', status='ready', download='ready', created_at=1_700_000_000),
                 dict(run, run_id='fixture-running', status='running', download='none', created_at=1_700_000_100)]
-        self.assertEqual(self.page('head', runs=runs), ['ok', None])
+        daily = {'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        self.assertEqual(self.page('head', runs=runs, overview=daily), ['ok', None])
+        # Both types off: nothing runs on its own, so the head warns and links to the schedule.
+        self.assertEqual(self.page('head', runs=runs), ['no_schedule', '/admin/backups?tab=settings#schedule'])
         full = {'configuration': {'space': {'state': 'full', 'used': 10, 'budget': 10}}}
         storage_fix = '/admin/backups?tab=settings#storage'
         self.assertEqual(self.page('head', runs=runs, overview=full), ['failed', storage_fix])
@@ -356,7 +359,8 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(self.page('head', runs=runs), ['failed', None])
         self.assertEqual(self.rows(runs=runs)['schedule']['notice-running']['state'], 'running')
         runs.insert(0, dict(run, run_id='fixture-new-good', status='ready', download='ready', created_at=1_700_000_150))
-        self.assertEqual(self.page('head', runs=runs), ['ok', None])
+        daily = {'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        self.assertEqual(self.page('head', runs=runs, overview=daily), ['ok', None])
 
     def test_a_full_disk_never_hides_waiting_uploads_plain_s3_copies_or_skipped_cleanup(self):
         storage = self.rows(settings_version=1, storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={
@@ -425,9 +429,11 @@ class ClickReview(unittest.TestCase):
                 steps = result['backups']['steps']
                 matches = [step for step in steps if step['label'] == 'S3']
                 self.assertEqual([step['state'] for step in matches], [] if expected is None else [expected])
+                # Off schedules are left out of the rail and the count; the note counts what needs staff.
+                self.assertFalse({'Full backups', 'Database backups'} & {step['label'] for step in steps if step['state'] is None})
                 counts = re.search(r'(\d+) of (\d+)', result['backups']['note'])
-                self.assertEqual(int(counts.group(1)), sum(step['state'] == 'ok' for step in steps))
-                self.assertEqual(int(counts.group(2)), len(steps))
+                self.assertEqual(int(counts.group(1)), sum(step['state'] not in (None, 'ok') for step in steps))
+                self.assertEqual(int(counts.group(2)), sum(step['state'] is not None for step in steps))
 
     def test_diagnostics_keep_unknown_failed_and_stale_inventory_visible(self):
         for jobs, expected in ((None, 'Not checked'), ({'state': 'failed'}, 'Failed'),

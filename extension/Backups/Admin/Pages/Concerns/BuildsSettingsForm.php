@@ -128,8 +128,8 @@ trait BuildsSettingsForm
                         $gib('minimum_free_bytes', 'Keep free', 'Backups stop if free disk space would drop below this.', false),
                     ]),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
-                        $keep('retention_keep_full', 'Full backups to keep'),
-                        $keep('retention_keep_database', 'Database backups to keep', 'The newest verified backup is always kept.'),
+                        $keep('retention_keep_full', 'Full backups to keep', 'The newest verified backup of each type is always kept.'),
+                        $keep('retention_keep_database', 'Database backups to keep'),
                     ]),
                 ])),
 
