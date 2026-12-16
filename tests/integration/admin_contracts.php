@@ -636,8 +636,14 @@ PHP;
             $record->settings()->where('key', $key)->update(['value' => $initialRows[$key]]);
         }
         $record->settings()->where('key', 'upload_s3')->update(['value' => $uploadBefore]);
+        // A 0.3 installation stored its legacy keys beside settings_version 1. First install
+        // no longer seeds them, so write them as 0.3 did, with a non-default count.
+        foreach (Paymenter\Extensions\Others\Backups\Settings::LEGACY as $key) {
+            $legacyValue = $key === 'retention_keep' ? '3'
+                : Paymenter\Extensions\Others\Backups\SettingsWriter::stored($key, Paymenter\Extensions\Others\Backups\Settings::DEFAULTS[$key]);
+            $record->settings()->updateOrCreate(['key' => $key], ['value' => $legacyValue, 'type' => 'string', 'encrypted' => false]);
+        }
         $record->settings()->where('key', 'settings_version')->update(['value' => '1']);
-        $record->settings()->where('key', 'retention_keep')->update(['value' => '3']);
         $record->settings()->where('key', 'retention_keep_full')->update(['value' => 'damaged-adapter-field']);
         $record->settings()->where('key', 'extra_docroots')->update(['value' => 'invalid-json']);
         $legacyRepair = submitSettings($class, ['extra_docroots' => implode("\n", json_decode($initialRows['extra_docroots'], true)), 'confirm_public_directories' => true]);
@@ -647,8 +653,12 @@ PHP;
             && $record->settings()->where('key', 'retention_keep')->value('value') === '3'
             && $record->settings()->where('key', 'settings_version')->value('value') === '1',
             'Folder-only repair mistook a trusted legacy-adapter count for an explicit edit');
-        foreach (['settings_version', 'retention_keep', 'retention_keep_full'] as $key) {
-            $record->settings()->where('key', $key)->update(['value' => $initialRows[$key]]);
+        foreach (['settings_version', 'retention_keep_full', ...Paymenter\Extensions\Others\Backups\Settings::LEGACY] as $key) {
+            if (array_key_exists($key, $initialRows)) {
+                $record->settings()->where('key', $key)->update(['value' => $initialRows[$key]]);
+            } else {
+                $record->settings()->where('key', $key)->delete();
+            }
         }
         $record->settings()->where('key', 'extra_docroots')->update(['value' => 'invalid-json']);
         $stalePage = Livewire\Livewire::test($class);
