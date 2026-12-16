@@ -683,7 +683,7 @@ final class Messages
                     ? $item('Paymenter\'s cron job isn\'t running', 'It last ran ' . $last . '. Backups, uploads and checks wait until it runs again, once a minute.', $scheduler)
                     : $item('Add Paymenter\'s cron job', 'Backups, uploads and checks run from it, once a minute. It hasn\'t run yet.', $scheduler);
             case 'storage-untested':
-                return $item('Storage test', self::error($code), [], null, 'info');
+                return $item('Storage test', 'Select Test storage beside This server before turning on automatic uploads.', [], null, 'info');
             case 'job-uncoordinated':
                 $isQueue = ($job['kind'] ?? null) === 'queue-worker';
                 $fix = $isQueue ? $queueFix : $scheduler;

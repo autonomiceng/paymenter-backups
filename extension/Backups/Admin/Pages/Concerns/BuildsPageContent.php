@@ -417,7 +417,7 @@ trait BuildsPageContent
             'stale' => ['state' => State::OutOfDate, 'reason' => 'Settings changed since the last test.'],
             'failed' => ['state' => State::Failed, 'reason' => Messages::error($test['error'] ?? null)],
             'queued' => ['state' => State::Queued],
-            default => ['state' => State::NotReadYet, 'reason' => 'Use Test storage beside This server.'],
+            default => ['state' => State::NotReadYet],
         };
         $checks = $this->configuration()['installation']['checks'] ?? [];
         foreach (['observer', 'tools', 'private_state', 'local_storage', 'offsite'] as $key) {
@@ -425,6 +425,7 @@ trait BuildsPageContent
             [, , $next] = Messages::installationState($key, $checks[$key]);
             $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet), default => State::Failed };
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
+            if ($key === 'offsite' && $state === State::NotVerified) { $next = null; }
             if ($key === 'offsite' && $state === State::Ok && ($short = $this->keyInfo()['short'])) { $next = 'Uploads encrypted with recovery key ' . $short . '.'; }
             $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $state, 'reason' => $state === State::Ok && $key !== 'offsite' ? null : $next];
         }
