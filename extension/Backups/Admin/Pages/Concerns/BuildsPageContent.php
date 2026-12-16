@@ -2,7 +2,6 @@
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Filament\Infolists\Components\TextEntry;
-use Filament\Actions\Action;
 use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\EmbeddedSchema;
@@ -35,21 +34,11 @@ trait BuildsPageContent
         }
         $actions = [];
         $action = $item['action'];
-        $testing = $action && $action['kind'] === 'test-storage' && $this->activeRequest('destination-test') !== null;
-        if ($testing && $this->schedulerFresh()) {
-            $children[] = Text::make('A storage test is already queued. Wait for it to finish before testing again.')
-                ->extraAttributes(['id' => $prefix . '-storage-test-reason']);
-        }
         if ($action) {
             $name = $prefix . preg_replace('/[^A-Za-z0-9]/', '', ucwords($item['code'], '-'));
             $actions = match ($action['kind']) {
                 'settings' => [$this->link($name, $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))],
                 'help' => [$this->link($name, $action['label'], static::getUrl(['tab' => 'help']) . '#' . ($action['target'] ?? 'help'))],
-                'test-storage' => !$this->schedulerFresh() ? [] : ($testing
-                    ? [Action::make($name)->label('Test storage')->button()->size(Size::Small)->color('gray')
-                        ->alpineClickHandler('$event.preventDefault()')->livewireClickHandlerEnabled(false)
-                        ->extraAttributes(['aria-disabled' => 'true', 'aria-describedby' => $prefix . '-storage-test-reason', 'class' => 'domains-panel-blocked'])]
-                    : [$this->testStorageAction()->button()->size(Size::Small)]),
                 'recovery-key' => $this->recoveryKeyActions(),
                 default => [],
             };
@@ -112,7 +101,7 @@ trait BuildsPageContent
         $head = Head::make('Backups', Reader::Staff);
         $this->overview();
         if ($this->overviewError !== null) { return $head->state(State::Failed, 'backups'); }
-        if (!$this->initialized()) { return $head->state(State::NotSet, 'backups')->link('Open Settings', $this->settingsUrl()); }
+        if (!$this->initialized()) { return $head->state(State::NotSet, 'backups'); }
         $good = array_filter([$this->lastGood('full-quiesced'), $this->lastGood('database-online')]);
         $last = $good ? Fact::date((int) max(array_map(static fn ($run) => $run['created_at'], $good)), Reader::Staff) : null;
         // A failure outranks every amber state below, and its fix is the head's link.
@@ -132,7 +121,7 @@ trait BuildsPageContent
             $head->state($worst, 'backups');
             return $last === null ? $head : $head->fact('Last backup', $last);
         }
-        if ($last === null) { return $head->link('Turn on a schedule', $this->settingsUrl('schedule')); }
+        if ($last === null) { return $head; }
         return $head->state(State::Ok, 'backups')->fact('Last backup', $last);
     }
 
@@ -181,8 +170,16 @@ trait BuildsPageContent
                 $blocks = array_map(fn ($item) => $this->setupItem($item, 'setupAll'), $groups['all']);
                 foreach (self::KIND_LABELS as $mode => $label) {
                     if (!$groups[$mode]) { continue; }
+                    $prefix = 'setup' . ucfirst(self::KINDS[$mode]);
+                    if (count($groups[$mode]) === 1) {
+                        $item = $groups[$mode][0];
+                        $item['text'] = $item['title'] . '. ' . $item['text'];
+                        $item['title'] = $label . ' only';
+                        $blocks[] = $this->setupItem($item, $prefix);
+                        continue;
+                    }
                     $blocks[] = Group::make([Text::make($label . ' only')->weight(FontWeight::SemiBold)->extraAttributes(['class' => 'backups-group-title']),
-                        ...array_map(fn ($item) => $this->setupItem($item, 'setup' . ucfirst(self::KINDS[$mode])), $groups[$mode])]);
+                        ...array_map(fn ($item) => $this->setupItem($item, $prefix), $groups[$mode])]);
                 }
                 return $blocks;
             })
@@ -269,7 +266,7 @@ trait BuildsPageContent
             // Capture stalled for a day: the row says so, with the recovery steps, until a backup runs.
             $mode === 'database-online' && (bool) ($this->overview()['job_wait_overdue'] ?? false) => Value::state(State::NeedsReview, Reader::Staff,
                 'Database backups have waited a day for Paymenter jobs. Check scheduler and queue jobs and their lock setup on this tab. Waiting backups retry automatically. If none is waiting, queue a database backup. Backups cannot safely stop a job that may be changing data or guess which locks protect it.', 'job-wait'),
-            ($this->scheduleFor($mode)['frequency'] ?? 'off') === 'off' => Value::plain(Plain::Off, 'Create these backups by hand, or turn on a schedule.'),
+            ($this->scheduleFor($mode)['frequency'] ?? 'off') === 'off' => Value::plain(Plain::Off),
             $at === null => Value::plain(Plain::None, $recurrence . '. None in the next 8 days.'),
             default => Value::fact(Fact::date((int) $at, Reader::Staff), $recurrence . ($this->schedulerFresh() ? '.' : ', once the cron job runs.')),
         };
@@ -327,7 +324,7 @@ trait BuildsPageContent
         if ($server->state !== null && $used !== null) { $server = $server->detail($used); }
         $bucket = $this->storage()['s3_bucket'] ?? null;
         $s3 = match (true) {
-            !$this->uploadsToS3() => Value::plain(Plain::Off, 'Optional. Add a bucket to keep a copy off this server.'),
+            !$this->uploadsToS3() => Value::plain(Plain::Off),
             !filled($bucket) => Value::state(State::NotSet, Reader::Staff, 'Add a bucket in Settings. ' . $this->s3Sentence()),
             $this->plainS3() => Value::state(State::NeedsReview, Reader::Staff, 'Backups in S3 aren\'t encrypted. Save settings to turn on encryption for new uploads. Backups already in S3 stay as they are.', 's3-encryption')
                 ->detail(Fact::names([$bucket])),
@@ -350,7 +347,7 @@ trait BuildsPageContent
         $keepRow = Row::make('Keep', $keepValue)->actions($this->applyRetentionAction()->button()->outlined()->size(Size::Small));
         if (array_sum($this->retentionPending()) === 0) { $keepRow->blocked('Nothing to delete yet.'); }
         $serverRow = Row::make('This server', $server)->actions($this->testStorageAction()->button()->outlined()->size(Size::Small));
-        if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('A storage test is already queued. Wait for it to finish before testing again.'); }
+        if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('Wait for the current storage test to finish.'); }
         $s3Link = $this->plainS3() ? $this->link('alertEncryption', 'Go to S3 settings', $this->settingsUrl('s3'))
             : $this->link('storageS3', $this->uploadsToS3() ? 'Change' : 'Set up S3', $this->settingsUrl('s3'));
         return PanelSection::make('Storage', array_values(array_filter([
