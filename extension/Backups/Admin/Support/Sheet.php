@@ -76,15 +76,17 @@ final class Sheet
     }
 
     /**
-     * Marked steps, each {label, color, value?, detail?, content?}: a list to screen readers, plain lines without a skin.
-     * The trace joins steps with a line; checks stand alone.
+     * Marked checks, each {label, color, value?, detail?, content?}: a list to screen readers, plain lines without a skin.
+     * Each check stacks its line and any commands 8px apart, 12px from the next check. backups-check marks this
+     * Backups-only layout; the shared domains-trace-item gives the mark and tone.
      */
-    public static function steps(array $steps, bool $trace = true): Group
+    public static function steps(array $steps): Group
     {
-        return Group::make(array_map(static fn (array $step) => Group::make([
+        return Group::make(array_map(static fn (array $step) => Flex::make([
             Html::make(new HtmlString(view('backups::partials.step', $step)->render())),
             ...($step['content'] ?? []),
-        ])->extraAttributes(['class' => 'domains-trace-item', 'role' => 'listitem', 'data-backups-tone' => StatusTone::forColor($step['color']) ?? 'off', 'style' => 'min-width: 0']), $steps))
-            ->extraAttributes(['class' => 'domains-trace' . ($trace ? '' : ' backups-checks'), 'role' => 'list']);
+        ])->extraAttributes(['class' => 'domains-trace-item backups-check', 'role' => 'listitem', 'data-backups-tone' => StatusTone::forColor($step['color']) ?? 'off',
+            'style' => 'flex-direction: column; align-items: stretch; gap: 8px; min-width: 0']), $steps))
+            ->dense()->extraAttributes(['class' => 'backups-checks', 'role' => 'list']);
     }
 }

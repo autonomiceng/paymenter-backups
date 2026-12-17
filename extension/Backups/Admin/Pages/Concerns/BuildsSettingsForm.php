@@ -305,6 +305,6 @@ trait BuildsSettingsForm
                 default => $row('gray', $name, 'Unknown', $driver . '. Backups can\'t tell whether this keeps data outside Paymenter.'),
             };
         }
-        return [Sheet::steps($rows, false)];
+        return [Sheet::steps($rows)];
     }
 }
