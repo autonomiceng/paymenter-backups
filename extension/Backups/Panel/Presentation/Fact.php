@@ -1,12 +1,11 @@
 <?php
-// Synced from Domains da04a18ba33f05f38dd67607d36d9bfcf3510206 Domains/Presentation/Fact.php by tools/panel_sync.py. Change it in Domains and run the script again.
 // MIT, Copyright (c) 2026 Autonomic Engineering.
 declare(strict_types=1);
 namespace Paymenter\Extensions\Others\Backups\Panel\Presentation;
 use Illuminate\Database\Eloquent\Model;
 /** Data a page shows as a value: a model attribute, a date, money, a count, a list of names, a host name or a provider
  * code. No constructor takes free text, so a status word can't arrive as a fact. A constructor that reads data returns
- * null when there is nothing to show; the page then takes a state from Availability instead of printing a blank. */
+ * null when there is nothing to show; the page then shows a state instead of printing a blank. */
 final class Fact
 {
     /** How the value reads: text, code and host are names (host and code in mono), money and count are numbers. */
@@ -43,7 +42,6 @@ final class Fact
         return new self($kind, implode(', ', array_slice($names, 0, 3)).(count($names) > 3 ? ' and '.(count($names) - 3).' more' : ''));
     }
     /** TLDs, popular ones first: ".com, .net, .org and 596 more". @param list<string> $tlds without the dot */
-    public static function tlds(array $tlds): ?self { return $tlds === [] ? null : new self('text', TldNames::summary($tlds)); }
     /** A domain or nameserver name, in mono. Null for anything that isn't a host name. */
     public static function host(?string $name): ?self
     {

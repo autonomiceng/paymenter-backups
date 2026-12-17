@@ -51,6 +51,8 @@ enum State: string implements HasLabel
     case NeedsReview = 'needs_review';
     #[Entry([State::NeedsReview, State::Failed], 'Paymenter\'s cron job has not run lately, so nothing scheduled starts.', 'DESIGN.md Panels stock words, Nov 12, 2026.')]
     case NotRunning = 'not_running';
+    #[Entry([State::NotSet, State::NotRunning], 'Both backup types are off, so no backup runs on its own. Not set would read as a missing value, and the cron job is fine.', 'Ilya, Dec 16, 2026, UI decisions DB7.')]
+    case NoSchedule = 'no_schedule';
     #[Entry([State::NotReadYet, State::NeedsReview], 'A result that was true once but settings changed since, like the storage test.', 'Stale and Test again merged into it. DESIGN.md Panels, Nov 12, 2026.')]
     case OutOfDate = 'out_of_date';
     #[Entry([State::Verified, State::Damaged], 'A backup whose copy has not been checked since it changed.', 'Backups\' existing word.')]
@@ -91,7 +93,7 @@ enum State: string implements HasLabel
             self::NotReadYet => 'Not read yet', self::NotForSale => 'Not for sale', self::NotSupported => 'Not supported', self::NotRecognized => 'Not recognized',
             self::Deleted => 'Deleted', self::Skipped => 'Skipped', self::Cancelled => 'Cancelled', self::Covered => 'Covered',
             self::Checking => 'Checking', self::Queued => 'Queued', self::Running => 'Running', self::Deleting => 'Deleting',
-            self::NotSet => 'Not set', self::NeedsReview => 'Needs review', self::NotRunning => 'Not running', self::OutOfDate => 'Out of date',
+            self::NotSet => 'Not set', self::NeedsReview => 'Needs review', self::NotRunning => 'Not running', self::NoSchedule => 'No backups scheduled', self::OutOfDate => 'Out of date',
             self::NotVerified => 'Not verified', self::NeedsRecovery => 'Needs recovery', self::DeletionIncomplete => 'Deletion incomplete',
             self::S3CopyMissing => 'S3 copy missing', self::OldS3Folder => 'Old S3 folder', self::S3CopyUnchecked => 'S3 copy unchecked',
             self::CouldntRead => 'Couldn\'t read', self::Failed => 'Failed', self::UploadFailed => 'Upload failed', self::Damaged => 'Damaged',
@@ -106,7 +108,7 @@ enum State: string implements HasLabel
             self::Ok, self::Verified, self::InS3, self::Completed => Tone::Ok,
             self::NotReadYet, self::NotForSale, self::NotSupported, self::NotRecognized, self::Deleted, self::Skipped, self::Cancelled, self::Covered => Tone::Off,
             self::Checking, self::Queued, self::Running, self::Deleting => Tone::Progress,
-            self::NotSet, self::NeedsReview, self::NotRunning, self::OutOfDate, self::NotVerified, self::NeedsRecovery, self::DeletionIncomplete,
+            self::NotSet, self::NeedsReview, self::NotRunning, self::NoSchedule, self::OutOfDate, self::NotVerified, self::NeedsRecovery, self::DeletionIncomplete,
             self::S3CopyMissing, self::OldS3Folder, self::S3CopyUnchecked => Tone::Attention,
             self::CouldntRead, self::Failed, self::UploadFailed, self::Damaged, self::S3CopyDamaged, self::NotUsable, self::Expired => Tone::Failed,
         };
