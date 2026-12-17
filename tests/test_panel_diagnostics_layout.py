@@ -5,12 +5,17 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from panel_browser import browser_node
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from paymenter_pin import read
+
+PIN = read()
 PHP = r'''<?php
 $base=$argv[1];$root=$argv[2];
 $loader=require $base.'/vendor/autoload.php';
@@ -55,7 +60,7 @@ class DiagnosticsLayout(unittest.TestCase):
         # The native fixture is the unpacked release, not a Git checkout; the lock pins its Filament build.
         source = Path(os.environ['PAYMENTER_TEST_APP'])
         self.assertEqual(hashlib.sha256((source / 'composer.lock').read_bytes()).hexdigest(),
-                         '89c94866efab3e702f619098d8fc172d8279a577bba5077fd31e3921d880e6a4')
+                         PIN['PAYMENTER_LOCK_SHA256'])
         output = Path(os.environ['BACKUPS_RENDER_DIR']) if os.environ.get('BACKUPS_RENDER_DIR') else Path(tempfile.mkdtemp(prefix='backups-diagnostics-'))
         output.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='backups-diagnostics-native-') as scratch:
