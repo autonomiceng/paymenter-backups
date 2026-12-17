@@ -449,17 +449,13 @@ trait BuildsPageContent
     /** A scheduled backup type's state for the rail. */
     private function typeCheck(string $mode): array
     {
-        [, $color] = $this->typeStatus($mode);
-        $blockers = $this->blockers($mode);
-        if ($blockers) {
-            return ['state' => $color === 'danger' ? State::NeedsRecovery : State::NeedsReview,
-                'reason' => implode('. ', array_unique(array_map(static fn ($item) => rtrim($item['title'], '.'), $blockers))) . '.'];
-        }
-        if ($color === 'info') {
-            $waiting = array_values(array_filter($this->readiness($mode)['items'], static fn ($item) => in_array($item['code'], self::TRANSIENT, true)));
-            return ['state' => State::Queued, 'reason' => $waiting ? Messages::error($waiting[0]['code']) : null];
-        }
-        return ['state' => State::Ok, 'reason' => null];
+        $type = $this->typeState($mode);
+        return match ($type['state']) {
+            'needs-recovery', 'needs-setup' => ['state' => $type['state'] === 'needs-recovery' ? State::NeedsRecovery : State::NeedsReview,
+                'reason' => implode('. ', array_unique(array_map(static fn ($item) => rtrim($item['title'], '.'), $this->blockers($mode)))) . '.'],
+            'waiting' => ['state' => State::Queued, 'reason' => $type['wait']],
+            default => ['state' => State::Ok, 'reason' => null],
+        };
     }
 
     private function skippedCount(): int { return (int) ($this->configuration()['retention']['last_apply']['skipped_count'] ?? 0); }
