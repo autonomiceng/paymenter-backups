@@ -228,7 +228,7 @@ class Backups extends Page implements HasTable
         return [
             Sheet::section('What\'s in a backup')->id('backup-contents')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'Full backup: the database and every file in Paymenter\'s folder, including .env, APP_KEY, uploads and extensions. The site stays online. Cron jobs are paused for the database and file copy; page requests can still change live data.',
+                    'Full backup: the database and Paymenter\'s folder, including .env, APP_KEY, uploads and extensions, without logs, caches, sessions, compiled views or debugbar data. The site stays online. Cron jobs are paused for the database and file copy; page requests can still change live data.',
                     'Database backup: the database only. The site stays online. To restore, you also need Paymenter\'s files, from a full backup or your own copy.',
                     'Backups contain customer data and secrets (.env, APP_KEY). Keep downloads private. Saved S3 keys, site passwords and recovery keys are never included.',
                 ]),

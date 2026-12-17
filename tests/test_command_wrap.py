@@ -56,6 +56,8 @@ class CommandBlockWrap(unittest.TestCase):
         span = re.fullmatch(r'<span style="([^"]*)">(.*?)</span><span class="backups-copy" aria-hidden="true"[^>]*>Copy</span>', rendered['html'], re.S)
         self.assertIsNotNone(span, rendered['html'])
         self.assertEqual(span[2], COMMAND.replace('&', '&amp;').replace('>', '&gt;'))
+        # Consecutive spaces in a command keep their width only while the span preserves whitespace.
+        self.assertEqual(declarations(span[1]).get('white-space'), 'pre-wrap', span[1])
         attributes = rendered['attributes']
         self.assertTrue(attributes['data-backups-command'])
         # The native copyable wrapper stays reachable from the keyboard.

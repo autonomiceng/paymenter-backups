@@ -89,7 +89,7 @@ trait BuildsSettingsForm
                             Text::make('Full backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
                             // One line under each Frequency, so both fields line up; the Help tab says what each type copies.
                             Select::make('full_schedule')->label('Frequency')->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false)
-                                ->helperText('The database and Paymenter\'s files.'),
+                                ->helperText('The database and files, not logs or caches.'),
                             $days('full_weekdays', 'full_schedule'),
                             $time('full_time')->helperText(fn () => $this->billingSentence())->visibleJs("\$get('full_schedule') !== 'off'"),
                             Flex::make([
