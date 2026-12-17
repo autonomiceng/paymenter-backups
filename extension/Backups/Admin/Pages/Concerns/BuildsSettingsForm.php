@@ -83,12 +83,13 @@ trait BuildsSettingsForm
                             ->visible(fn () => !$this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                     ])),
 
-                Sheet::section('Schedule')->id('schedule')->description('A new or changed schedule starts at its next time.')->schema(Sheet::contentRows([
+                Sheet::section('Schedule')->id('schedule')->description('A new or changed schedule starts at its next time. The site stays online while backups run.')->schema(Sheet::contentRows([
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Full backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Text::make('The database and all Paymenter files, except logs, cache and sessions. Cron jobs pause while it copies. The site stays online.'),
-                            Select::make('full_schedule')->label('Frequency')->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false),
+                            // One line under each Frequency, so both fields line up; the Help tab says what each type copies.
+                            Select::make('full_schedule')->label('Frequency')->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false)
+                                ->helperText('The database and files, not logs or caches.'),
                             $days('full_weekdays', 'full_schedule'),
                             $time('full_time')->helperText(fn () => $this->billingSentence())->visibleJs("\$get('full_schedule') !== 'off'"),
                             Flex::make([
@@ -98,8 +99,8 @@ trait BuildsSettingsForm
                         ]),
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Database backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Text::make('The database only. The site stays online. To restore, you also need Paymenter\'s files.'),
-                            Select::make('database_schedule')->label('Frequency')->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false),
+                            Select::make('database_schedule')->label('Frequency')->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false)
+                                ->helperText('The database only, not Paymenter\'s files.'),
                             Grid::make(2)->schema([
                                 Select::make('database_every_hours')->label('Interval')->options(Settings::SELECTS['database_every_hours'])->required()->selectablePlaceholder(false)
                                     ->rules(['in:' . implode(',', Settings::EVERY_HOURS)]),
@@ -225,9 +226,10 @@ trait BuildsSettingsForm
                 Sheet::section('Full backup diagnostics')->id('full-backup-checks')
                     ->description('Detected commands and storage settings, for debugging full backups.')
                     ->schema(fn () => $this->detectedChecks()),
-            ])])->livewireSubmitHandler('saveSettings')->footer([
+            ], [
+                // Save ends the sheet, so on a phone it comes before the diagnostics.
                 Actions::make([Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s'])]),
-            ]),
+            ])])->livewireSubmitHandler('saveSettings'),
         ])->statePath('settings');
     }
 
