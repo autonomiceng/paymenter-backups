@@ -316,17 +316,21 @@ Returning a restored installation to service
    prevented, keep jobs stopped and stop here.
 2. Hand off, keeping workers and the scheduler stopped until the end of this
    step:
-   - Restore production identities and routing, keeping the restored,
-     reconciled database as the production database connection.
-   - Then clear cached configuration (`php artisan config:clear`, or rebuild
-     it with `config:cache`) and restart PHP-FPM, so every process reads the
+   - Restore production identities and settings, including the cache
+     endpoint, keeping the restored, reconciled database as the production
+     database connection. Leave production routing pointed away for now.
+   - Clear cached configuration (`php artisan config:clear`, or rebuild it
+     with `config:cache`) and restart PHP-FPM, so every process reads the
      production settings, not the drill's.
+   - Put the site in maintenance mode (`php artisan down`), so the marker
+     lands in the production maintenance store, then restore production
+     routing.
    - Ask the server the app actually reaches which one it is, whatever mix of
      `DB_URL`, socket and host settings is in place:
      `php artisan tinker --execute="dump(DB::selectOne('select @@hostname h, @@port p, @@socket s, database() d'))"`.
      The values must be the restored instance's, not the original's.
-   - Leave maintenance mode if the restore kept it (`php artisan up`) and
-     confirm a normal page loads. While maintenance persists the scheduler
+   - Only then leave maintenance mode (`php artisan up`) and confirm a
+     normal page loads. While maintenance persists the scheduler
      dispatches no Backups work, so step 3 cannot complete.
    - Allow provider traffic and start the workers and the scheduler.
 3. Commission Backups as in
