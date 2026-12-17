@@ -314,14 +314,21 @@ Returning a restored installation to service
    application's recovery procedure to reconcile completed actions and verify
    they cannot run again. If an outcome is unknown or a replay cannot be
    prevented, keep jobs stopped and stop here.
-2. Keep the restored, reconciled database as the production database
-   connection. Before any job starts, ask the server the app actually reaches
-   which one it is, whatever mix of `DB_URL`, socket and host settings is in
-   place:
-   `php artisan tinker --execute="dump(DB::selectOne('select @@hostname h, @@port p, @@socket s, database() d'))"`.
-   The values must be the restored instance's, not the original's.
-   Then restore production identities and routing, allow provider traffic,
-   and start the workers and the scheduler.
+2. Hand off, keeping workers and the scheduler stopped until the end of this
+   step:
+   - Restore production identities and routing, keeping the restored,
+     reconciled database as the production database connection.
+   - Then clear cached configuration (`php artisan config:clear`, or rebuild
+     it with `config:cache`) and restart PHP-FPM, so every process reads the
+     production settings, not the drill's.
+   - Ask the server the app actually reaches which one it is, whatever mix of
+     `DB_URL`, socket and host settings is in place:
+     `php artisan tinker --execute="dump(DB::selectOne('select @@hostname h, @@port p, @@socket s, database() d'))"`.
+     The values must be the restored instance's, not the original's.
+   - Leave maintenance mode if the restore kept it (`php artisan up`) and
+     confirm a normal page loads. While maintenance persists the scheduler
+     dispatches no Backups work, so step 3 cannot complete.
+   - Allow provider traffic and start the workers and the scheduler.
 3. Commission Backups as in
    [installation readiness](INSTALL.md#installation-readiness-and-installer-handoff),
    using the settings recorded in step 6. An encrypted S3 installation first
