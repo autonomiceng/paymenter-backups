@@ -32,7 +32,7 @@ field/detail diagnostics to stderr and exit 1.
 | `schedule enable`, `schedule disable` | Optional --kind; v2 unqualified disable disables both; ambiguous set/enable refuse |
 | `plan` | Admission assessment and consistency scope |
 | `run` | Plan only |
-| `run --execute` | Foreground capture using configured mode, then delivery |
+| `run --execute` | Foreground capture using configured mode, then delivery; `remote_delivered: true` follows S3 readback |
 | `run --execute --mode database-online` | Transactional SQL snapshot only |
 | `list`, `status` | Offline durable runs, recovery state and requests |
 | `overview [--offline]` | Whitelisted backups, tasks and readiness; no archive paths, manifests or results |
@@ -45,6 +45,7 @@ field/detail diagnostics to stderr and exit 1.
 | `destination-test` | Owned local/S3 probe, readback, cleanup |
 | `requests create --action ACTION` | Durable admin-style request; JSON stdin arguments, including `delete` |
 | `requests list`, `requests cancel ID` | Inspect or cancel pending/deferred requests |
+| `tick --execute` | Scheduler check-in, guarded recovery, then launch one eligible request; stops while maintenance is active; leaves the billing guard unchanged |
 | `recover` | Offline recovery preview |
 | `recover --execute`, `recover --auto` | Guarded offline recovery |
 | `recover acknowledge --run ID` | Record operator resolution, preserve every app file |
@@ -270,14 +271,16 @@ preserves strict pre-existing maintenance; scheduled captures skip it.
 
 For legacy S3 set destination, HTTPS endpoint (or AWS default), region, bucket, prefix,
 path-style selection and `plaintext_offsite_acknowledged=true`. The UUID is
-always appended to the prefix. Request/response checksum policy is
+always appended to the prefix. A blank endpoint uses the AWS S3 endpoint for
+the region. Request/response checksum policy is
 `when_required`; complete streamed GET SHA256 validates archive and manifest.
 The manifest is published after the archive; `lastmanifest.json` points to the
 newest delivered run. Failed delivery preserves local artifacts. SDK transport
 uses explicit credentials, verified TLS, bounded retry/timeouts and no inherited
 proxy, CA, profile, endpoint override or TLS key logging.
 
-Grant only the installation prefix: PutObject/GetObject/DeleteObject and
+Grant only the installation prefix, `PREFIX/INSTALLATION-UUID/`; a restored
+installation with a new UUID needs its own grant: PutObject/GetObject/DeleteObject and
 multipart create/upload/complete/abort permissions. Do not change bucket policy
 through this extension. Versioning and Object Lock are optional operator
 choices; DeleteObject under versioning creates delete markers rather than
