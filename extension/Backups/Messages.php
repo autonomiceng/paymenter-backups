@@ -63,7 +63,7 @@ final class Messages
         'config-save-incomplete' => 'Save didn\'t finish. Open Settings again and check your settings and keys.',
         'config-write-outcome-unknown' => 'A setting wasn\'t confirmed as saved, so backups are paused. Check your settings and save again.',
         'billing-guard-stale' => 'Backups need Paymenter\'s cron job to have run in the last few minutes, so they can avoid the daily billing run. Check the cron job on the Backups tab.',
-        'billing-window-protected' => 'Waiting until Paymenter\'s daily billing run is over.',
+        'billing-window-protected' => 'Starts after the daily billing run.',
         'schedule-overlaps-billing' => 'This time is too close to Paymenter\'s daily billing run. Pick a time outside the window shown under the time.',
         'schedule-field-invalid' => 'A schedule setting is invalid. Review the schedule settings and try again.',
         'schedule-kind-required' => 'Name the schedule: add --kind full or --kind database.',

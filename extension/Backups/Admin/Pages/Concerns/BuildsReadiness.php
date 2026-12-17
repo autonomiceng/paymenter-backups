@@ -186,22 +186,19 @@ trait BuildsReadiness
         return false;
     }
 
-    /** Status line for a backup type: icon and a short fact. */
-    private function typeStatus(string $mode): array
+    /**
+     * A backup type's display state, and why it waits: the engine's first
+     * wait item, worded once for Checks and Create backup.
+     */
+    private function typeState(string $mode): array
     {
         $readiness = $this->readiness($mode);
-        $frequency = $this->scheduleFor($mode)['frequency'] ?? 'off';
-        $blocked = $this->blockers($mode) !== [];
-        $state = $blocked ? ($readiness['state'] === 'needs-recovery' ? 'needs-recovery' : 'needs-setup') : ($readiness['state'] === 'waiting' ? 'waiting' : 'ready');
-        if ($blocked && !$this->initialized()) { $state = 'needs-setup'; }
-        $next = $this->scheduleFor($mode)['next_at'] ?? null;
-        return match ($state) {
-            'needs-recovery' => ['ri-alert-line', 'danger', 'Blocked until the interrupted backup is resolved.'],
-            'needs-setup' => ['ri-error-warning-line', 'warning', $frequency === 'off' ? 'Not ready. No schedule.' : 'Not ready. Scheduled backups can\'t run yet.'],
-            'waiting' => ['ri-time-line', 'info', 'Ready. Waiting before the next start.'],
-            default => $frequency === 'off'
-                ? ['ri-checkbox-blank-circle-line', 'gray', 'Ready. No schedule; create backups manually.']
-                : ['ri-checkbox-circle-line', 'success', new \Illuminate\Support\HtmlString('Ready.' . ($next ? ' Next: ' . $this->moment($next) . '.' : ''))],
+        $wait = array_values(array_filter($readiness['items'], static fn ($item) => in_array($item['code'], self::TRANSIENT, true)))[0]['code'] ?? null;
+        $state = match (true) {
+            $this->blockers($mode) === [] => $readiness['state'] === 'waiting' ? 'waiting' : 'ready',
+            $readiness['state'] === 'needs-recovery' && $this->initialized() => 'needs-recovery',
+            default => 'needs-setup',
         };
+        return ['state' => $state, 'wait' => $wait === null ? null : Messages::error($wait)];
     }
 }

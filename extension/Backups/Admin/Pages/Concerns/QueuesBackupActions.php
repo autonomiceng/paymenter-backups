@@ -115,8 +115,7 @@ trait QueuesBackupActions
         if (!$this->schedulerFresh()) {
             return $this->lastTick() ? 'It waits for Paymenter\'s cron job, which last ran ' . $this->ago($this->lastTick()) . '.' : 'It waits for Paymenter\'s cron job, which hasn\'t run yet.';
         }
-        $transient = array_filter($this->readiness($mode)['items'], static fn ($item) => in_array($item['code'], self::TRANSIENT, true));
-        return $transient ? 'May start late: it waits for Paymenter\'s daily billing run or a running cron job to finish.' : null;
+        return $this->typeState($mode)['wait'];
     }
 
     public function testStorageAction(): Action

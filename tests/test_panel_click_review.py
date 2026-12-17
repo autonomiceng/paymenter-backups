@@ -73,7 +73,7 @@ $panelRows = function (array $sections) use ($page, $part) {
     return $rows;
 };
 if ($input['case'] === 'health') {
-    echo json_encode(['setup' => $call('setupOpen'), 'full_blockers' => $call('blockers', 'full-quiesced'), 'full' => $call('typeCheck', 'full-quiesced')]);
+    echo json_encode(['setup' => $call('setupOpen'), 'full_blockers' => $call('blockers', 'full-quiesced'), 'full' => $call('typeCheck', 'full-quiesced'), 'create' => $call('createInfoLine', 'full-quiesced')]);
 } elseif ($input['case'] === 'queue') {
     echo json_encode($call('queueLine'));
 } elseif ($input['case'] === 'details') {
@@ -212,6 +212,13 @@ class ClickReview(unittest.TestCase):
         self.assertFalse(result['setup'], 'An ordinary cron tick must not open Setup needed')
         self.assertEqual(result['full_blockers'], [])
         self.assertEqual(result['full']['state'], 'queued')
+
+    def test_checks_and_create_backup_give_the_same_wait_reason(self):
+        billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},
+                   'admission': {'full-quiesced': ['billing-window-protected']}}
+        result = self.page('health', overview={'configuration': billing})
+        self.assertEqual(result['full']['state'], 'queued')
+        self.assertEqual(result['create'], result['full']['reason'])
 
     def test_help_queue_command_uses_the_detected_capture_lock(self):
         with tempfile.TemporaryDirectory(prefix='queue-help-') as scratch:
