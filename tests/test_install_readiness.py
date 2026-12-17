@@ -22,7 +22,7 @@ class InstallReadinessTests(PrivateFixture):
         scheduler = '* * * * * ' + self.envelope['tools']['php'] + ' ' + str(self.app / 'artisan') + ' schedule:run'
         self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(scheduler) + ')')
         atomic_json(self.state.root / 'discovery.json', discovery.discover(self.state, self.envelope, now=self.now))
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now, 'writer': 'scheduler'})
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1,
             'installation_uuid': self.state.uuid, 'checked_at': self.now, 'active': {}})
 
@@ -52,10 +52,22 @@ class InstallReadinessTests(PrivateFixture):
         self.assertEqual(self.check(False)['checks']['observer']['code'], 'observer-stale')
         atomic_json(self.state.root / 'incidents.json', [])
         self.assertEqual(self.check(False)['checks']['observer']['code'], 'observer-stale')
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now - 301})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now - 301, 'writer': 'scheduler'})
         self.assertEqual(self.check(False)['checks']['scheduler']['code'], 'scheduler-not-running')
         self.envelope['tools']['crontab'] = self.script('crontab', "print('# no scheduler')")
         self.assertEqual(self.check()['checks']['scheduler']['code'], 'scheduler-missing')
+
+    def test_manual_tick_does_not_count_as_the_scheduler(self):
+        # The timer stopped long ago; a manual tick must not make readiness pass.
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now - 3600, 'writer': 'scheduler'})
+        base = ['--app', str(self.app), '--private-root', str(self.state.root), 'tick', '--execute']
+        with patch('paymenter_backups.cli.load', return_value=self.envelope):
+            cli.dispatch(cli.parser().parse_args(base))
+            self.now = time.time()
+            self.assertEqual(self.check(False)['checks']['scheduler']['code'], 'scheduler-not-running')
+            cli.dispatch(cli.parser().parse_args(base + ['--scheduled']))
+        self.now = time.time()
+        self.assertIsNone(self.check(False)['checks']['scheduler']['code'])
 
     def test_unsafe_local_path_tools_and_reserve_fail_without_capture(self):
         self.settings['local_path'] = str(self.app / 'public' / 'backups')

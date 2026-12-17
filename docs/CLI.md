@@ -45,7 +45,7 @@ field/detail diagnostics to stderr and exit 1.
 | `destination-test` | Owned local/S3 probe, readback, cleanup |
 | `requests create --action ACTION` | Durable admin-style request; JSON stdin arguments, including `delete` |
 | `requests list`, `requests cancel ID` | Inspect or cancel pending/deferred requests |
-| `tick --execute` | Scheduler check-in, guarded recovery, then launch one eligible request; stops while maintenance is active; leaves the billing guard unchanged |
+| `tick --execute` | Check-in (readiness counts only the scheduled event's), guarded recovery, then launch one eligible request; stops while maintenance is active; leaves the billing guard unchanged |
 | `recover` | Offline recovery preview |
 | `recover --execute`, `recover --auto` | Guarded offline recovery |
 | `recover acknowledge --run ID` | Record operator resolution, preserve every app file |

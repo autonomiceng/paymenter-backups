@@ -296,8 +296,9 @@ Existing unsafe storage permissions are never changed automatically. The local
 check includes the configured byte budget and free-space reserve; it does not
 prove future archive capacity, hosting quota, capture or restoration.
 
-The scheduler check requires readable cron/systemd discovery and an actual tick
-within five minutes. Full readiness retains the existing cooperative-job and
+The scheduler check requires readable cron/systemd discovery and a tick from
+Paymenter's scheduled event within five minutes; a manual `tick --execute` does
+not count, so start the cron job or timer and wait for one tick. Full readiness retains the existing cooperative-job and
 host-assumption requirements. The independent observer must have checked backup
 state within 15 minutes with this installation's incident ledger; Missing means
 it has never run, while stale or blind checks need attention. A recent manual

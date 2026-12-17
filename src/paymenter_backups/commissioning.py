@@ -109,7 +109,8 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
         scheduler_code = inventory.get('error') or ('job-discovery-stale' if inventory['state'] == 'stale' else 'job-discovery-unknown')
     elif not any(job['kind'] == 'scheduler' and job['coordination'] != 'unsupported' for job in inventory['items']):
         scheduler_code = 'scheduler-missing'
-    elif not recent(state.root / 'scheduler.json', 'last_tick_at', now, 300):
+    elif not (recent(state.root / 'scheduler.json', 'last_tick_at', now, 300)
+              and read_json(state.root / 'scheduler.json').get('writer') == 'scheduler'):
         scheduler_code = 'scheduler-not-running'
     item('scheduler', scheduler_code)
     observer_path = state.root / 'incidents.json'

@@ -66,7 +66,7 @@ class GuardedWriteChecks(fixtures.PrivateFixture):
                 raise RuntimeError('fixture guard refresh failed')
             self.refresh_guard()
             return b'{}'
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now, 'writer': 'scheduler'})
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1,
             'installation_uuid': self.state.uuid, 'checked_at': self.now, 'active': {}})
         args = cli.parser().parse_args([str(value) for value in command[command.index('--app'):]])

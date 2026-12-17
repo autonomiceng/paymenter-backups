@@ -142,6 +142,7 @@ def parser():
     sub.add_argument("--output", required=True)
     sub = commands.add_parser("tick", help=argparse.SUPPRESS)
     sub.add_argument("--execute", action="store_true")
+    sub.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     sub = commands.add_parser("artifact-stream", help=argparse.SUPPRESS)
     sub.add_argument("run_id")
     sub.add_argument("--actor", type=int)
@@ -642,7 +643,9 @@ def dispatch(args):
             return {"execute_required": True}
         if not state.initialized:
             return {"initialized": False, "recovery": []}
-        atomic_json(state.root / "scheduler.json", {"schema_version": 1, "last_tick_at": time.time()})
+        # Only Paymenter's scheduled event passes --scheduled; readiness ignores manual check-ins.
+        atomic_json(state.root / "scheduler.json", {"schema_version": 1, "last_tick_at": time.time(),
+                                                    "writer": "scheduler" if args.scheduled else "manual"})
         recovery = recover(state, auto=True)
         if (state.app / "storage/framework/down").exists():
             return {"maintenance": True, "recovery": recovery}
