@@ -699,7 +699,8 @@ def main():
                 print('Fixture slow step: earlier billing guard age is ' + str(round(time.time() - earlier_guard['generated_at'], 1)) +
                       ' seconds (maximum ' + str(persisted_config['billing_guard_max_age']) + ')', file=sys.stderr, flush=True)
             # Commission only the disposable fixture: real tick/observer receipts, fake host inventory.
-            execute(capture_cli + ['tick', '--execute'])
+            # Tick as Paymenter's scheduled event does; readiness ignores manual ticks.
+            execute(capture_cli + ['tick', '--execute', '--scheduled'])
             execute([args.php, 'artisan', 'backups:observe'], cwd=app)
             for kind in ('full', 'database'):
                 guarded_write(capture_cli, ['schedule', 'set', '--kind', kind], input=json.dumps({'frequency': 'weekly', 'time': '02:30', 'weekdays': [0, 2], 'timezone': 'UTC'}).encode())
