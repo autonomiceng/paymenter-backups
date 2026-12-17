@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 # MIT, Copyright (c) 2026 Autonomic Engineering.
-"""Read paymenter.version, the one file that pins this repository's Paymenter release, and refuse copies of it.
+"""Read the one file that pins this repository's Paymenter release, paymenter.version, and refuse copies
+of it.
 
-paymenter.version holds one KEY=VALUE line per fact. Shell reads it with `. ./paymenter.version`, GitHub Actions with
-`cat paymenter.version >> "$GITHUB_ENV"`, PHP with parse_ini_file(), and Python with read() below:
+The file holds one KEY=VALUE line per fact. Shell reads a value with `sed -n 's/^KEY=//p'` or by sourcing the file,
+GitHub Actions by sourcing it, PHP with parse_ini_file(), and Python with read() below:
   PAYMENTER_VERSION         the release tag
   PAYMENTER_COMMIT          the release commit
   PAYMENTER_SOURCE_SHA256   SHA-256 of the commit's uncompressed codeload source tar
   PAYMENTER_LOCK_SHA256     SHA-256 of that source's composer.lock
   PAYMENTER_RELEASE_SHA256  SHA-256 of the official release asset paymenter.tar.gz
-To move the pin, edit that file. `python3 tools/paymenter_pin.py` lists tracked files that repeat one of its values.
+To move the pin, edit that file.
+`python3 tools/paymenter_pin.py` lists tracked paths, and lines of tracked files,
+that repeat one of its values.
 """
-import fnmatch
 from pathlib import Path
 import re
 import subprocess
@@ -19,10 +21,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT/'paymenter.version'
+SCRIPT = 'tools/paymenter_pin.py'
 FORMATS = {'PAYMENTER_VERSION': r'v\d+\.\d+\.\d+', 'PAYMENTER_COMMIT': r'[0-9a-f]{40}',
            'PAYMENTER_SOURCE_SHA256': r'[0-9a-f]{64}', 'PAYMENTER_LOCK_SHA256': r'[0-9a-f]{64}',
            'PAYMENTER_RELEASE_SHA256': r'[0-9a-f]{64}'}
-# Records of one audited release. They stay true when the pin moves, and an upgrade re-audits them.
+# Tracked records of one audited release, by exact path. They stay true when the pin moves; an upgrade re-audits them.
 ALLOW = {}
 
 
@@ -44,33 +47,34 @@ def parse(text, path='paymenter.version'):
 
 
 def copies(root=ROOT, pin_path=PIN, allow=ALLOW):
-    """Return 'path:line: message' for each tracked file line that repeats a pinned value."""
+    """Return 'place: message' for each tracked path, or line of a tracked file, that repeats a pinned value."""
     pin = read(pin_path)
     version = re.escape(pin['PAYMENTER_VERSION'][1:])
     pattern = re.compile('|'.join([rf'(?P<PAYMENTER_VERSION>(?<![\w.])v?{version}(?![\w]|\.\d))',
                                    rf'(?P<PAYMENTER_COMMIT>(?<![0-9a-f]){pin["PAYMENTER_COMMIT"][:7]}[0-9a-f]*)',
                                    *(f'(?P<{key}>{pin[key]})' for key in FORMATS if key.endswith('_SHA256'))]))
+
+    def keys(text):
+        return [match.lastgroup for match in pattern.finditer(text)
+                if match.lastgroup != 'PAYMENTER_COMMIT' or pin['PAYMENTER_COMMIT'].startswith(match.group())]
+
     names = subprocess.run(['git', '-C', str(root), 'ls-files', '-z'], check=True, capture_output=True).stdout
     pin_name = Path(pin_path).resolve().relative_to(Path(root).resolve()).as_posix()
     found = []
     for name in sorted(filter(None, names.decode().split('\0'))):
-        path = Path(root)/name
-        if name == pin_name or any(fnmatch.fnmatch(name, glob) for glob in allow) or not path.is_file():
+        if name == pin_name or name in allow:
             continue
+        found += [(name, key) for key in keys(name)]
         try:
-            text = path.read_text()
+            lines = (Path(root)/name).read_text().splitlines() if (Path(root)/name).is_file() else []
         except UnicodeDecodeError:
-            continue
-        for number, line in enumerate(text.splitlines(), 1):
-            for match in pattern.finditer(line):
-                if match.lastgroup == 'PAYMENTER_COMMIT' and not pin['PAYMENTER_COMMIT'].startswith(match.group()):
-                    continue
-                found.append(f'{name}:{number}: repeats {match.lastgroup} from {pin_name}; read it from that file, '
-                             f'or list a record of one release in ALLOW in tools/paymenter_pin.py.')
-    return found
+            lines = []
+        found += [(f'{name}:{number}', key) for number, line in enumerate(lines, 1) for key in keys(line)]
+    return [f'{place}: repeats {key} from {pin_name}; read it from that file, or list a record of one release in '
+            f'ALLOW in {SCRIPT}.' for place, key in found]
 
 
 if __name__ == '__main__':
     problems = copies()
-    print('\n'.join(problems) or 'paymenter.version is the only copy of the Paymenter pin.')
+    print('\n'.join(problems) or f'{PIN.name} is the only copy of the Paymenter pin.')
     sys.exit(1 if problems else 0)
