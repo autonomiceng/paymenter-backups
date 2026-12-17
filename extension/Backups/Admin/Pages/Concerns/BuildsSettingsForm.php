@@ -87,8 +87,9 @@ trait BuildsSettingsForm
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Full backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Text::make('The database and all Paymenter files, except logs, cache and sessions. Cron jobs pause while it copies. The site stays online.'),
-                            Select::make('full_schedule')->label('Frequency')->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false),
+                            // Each column's description goes under its Frequency, so the two Frequency fields line up whatever the descriptions' length.
+                            Select::make('full_schedule')->label('Frequency')->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false)
+                                ->helperText('The database and all Paymenter files, except logs, cache and sessions. Cron jobs pause while it copies. The site stays online.'),
                             $days('full_weekdays', 'full_schedule'),
                             $time('full_time')->helperText(fn () => $this->billingSentence())->visibleJs("\$get('full_schedule') !== 'off'"),
                             Flex::make([
@@ -98,8 +99,8 @@ trait BuildsSettingsForm
                         ]),
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Database backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Text::make('The database only. The site stays online. To restore, you also need Paymenter\'s files.'),
-                            Select::make('database_schedule')->label('Frequency')->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false),
+                            Select::make('database_schedule')->label('Frequency')->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false)
+                                ->helperText('The database only. The site stays online. To restore, you also need Paymenter\'s files.'),
                             Grid::make(2)->schema([
                                 Select::make('database_every_hours')->label('Interval')->options(Settings::SELECTS['database_every_hours'])->required()->selectablePlaceholder(false)
                                     ->rules(['in:' . implode(',', Settings::EVERY_HOURS)]),
