@@ -6,11 +6,14 @@ import json
 import pathlib
 import shutil
 import re
+import sys
 import urllib.request
 import tempfile
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'src'))
+from paymenter_backups import __version__
 
 
 def wheel_contents(name, version, permitted, wheelhouse=None):
@@ -112,7 +115,7 @@ def build(output, wheelhouse=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--output', default='dist/Backups-0.4.3.zip')
+    parser.add_argument('--output', default=f'dist/Backups-{__version__}.zip')
     parser.add_argument('--wheelhouse')
     args = parser.parse_args()
     artifact, digest = build(args.output, args.wheelhouse)

@@ -18,7 +18,7 @@ narrower recovery scope. Read [recovery](docs/RECOVERY.md) before relying on eit
 ## Requirements
 
 - Linux, Python 3.10+, and the application's PHP CLI 8.3+.
-- Paymenter 1.6.1, the release pinned by the native integration tests.
+- The Paymenter release that [`paymenter.version`](paymenter.version) pins for the native integration tests.
   Paymenter 1.5.9 was previously tested but is no longer covered by CI;
   compatibility with that release has not been revalidated.
 - GNU tar, GNU gzip, and a supported MariaDB/MySQL dump client.
@@ -37,8 +37,8 @@ database definitions, themes, and root Composer dependencies stay upstream.
 Build the native extension ZIP on a development machine:
 
 ```sh
-python3 tools/build_release.py --output dist/Backups-0.4.3.zip
-(cd dist && sha256sum -c Backups-0.4.3.zip.sha256)
+python3 tools/build_release.py
+(cd dist && sha256sum -c Backups-*.zip.sha256)
 ```
 
 Upload the ZIP through Paymenter's native extension interface, install and enable

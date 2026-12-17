@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paymenter-backups"
-version = "0.4.3"
+dynamic = ["version"]
 description = "Independent, recoverable backups for upstream Paymenter"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -16,3 +16,6 @@ paymenter-backups = "paymenter_backups.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "paymenter_backups.__version__"}

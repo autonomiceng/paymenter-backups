@@ -20,7 +20,7 @@ import time
 import urllib.request
 import urllib.parse
 
-from fetch_fixture import fetch
+from fetch_fixture import ARCHIVE, fetch
 from fixture_environment import child_environment, private_work_directory
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -435,7 +435,7 @@ def main():
     previous_environment = {key: os.environ.get(key) for key in hostile}
     os.environ.update(hostile)
     try:
-        app = fetch(work / 'app', args.archive or workbase / 'paymenter-v1.6.1.tar.gz')
+        app = fetch(work / 'app', args.archive or workbase / ARCHIVE)
         original = hashes(app)
         panel_regressions(app, args.php, work)
         private = work / 'private'

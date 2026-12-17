@@ -25,6 +25,7 @@ import time
 from native_integration import (
     ROOT, execute, fetch, hashes, fixture_http, maria, port, require_maria_socket_path,
 )
+from fetch_fixture import ARCHIVE, SHA256
 from fixture_environment import child_environment, private_work_directory, require_private_workroot
 
 
@@ -132,8 +133,7 @@ def resume(args):
         if root.is_symlink() or not root.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise RuntimeError('resume owner-private paths required')
     # Compare immutable native source directly to the pinned official archive.
-    from fetch_fixture import SHA256
-    archive = work.parent / 'paymenter-v1.6.1.tar.gz'
+    archive = work.parent / ARCHIVE
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
         raise RuntimeError('resume official release pin')
     original = hashes(app)
@@ -290,7 +290,7 @@ def serve(args):
     workbase = private_work_directory('paymenter-backups-ui-')
     work = private_work_directory('ui-', workbase)
     print(json.dumps({'preparing': str(work)}), flush=True)
-    app = fetch(work / 'app', workbase / 'paymenter-v1.6.1.tar.gz')
+    app = fetch(work / 'app', workbase / ARCHIVE)
     original = hashes(app)
     private = work / 'private'
     private.mkdir(mode=0o700)
