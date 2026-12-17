@@ -38,7 +38,7 @@ trait BuildsReadiness
             'tools' => $this->checks()['tools'] ?? [],
             'unsupported_stores' => array_values(array_filter($this->checks()['stores'] ?? [], static fn ($store) => is_array($store) && ($store['supported'] ?? null) === false && ($store['kind'] ?? null) !== 'maintenance')),
             'env_path' => base_path('.env'),
-            'last_tick' => $this->lastTick() ? $this->ago($this->lastTick()) : null,
+            'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
             'cron_fresh' => $this->schedulerFresh(),
         ];
     }

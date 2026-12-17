@@ -113,7 +113,7 @@ trait BuildsPageContent
         }
         if (!$this->schedulerFresh()) {
             $head->state(State::NotRunning, 'backups');
-            if ($this->lastTick() !== null) { $head->fact('Cron job last ran', Fact::date((int) $this->lastTick(), Reader::Staff)); }
+            if ($this->lastScheduledTick() !== null) { $head->fact('Cron job last ran', Fact::date((int) $this->lastScheduledTick(), Reader::Staff)); }
             return $head->link('See the fix', '#setup');
         }
         if ($this->nothingCanStart()) { return $head->state(State::NeedsReview, 'backups')->link('See the fix', '#setup'); }
@@ -408,7 +408,7 @@ trait BuildsPageContent
      * optional copy) has no state of its own, so it draws no mark. */
     private function checkSteps(): array
     {
-        $last = $this->lastTick();
+        $last = $this->lastScheduledTick();
         $steps = [match (true) {
             $last === null => ['label' => 'Cron job', 'state' => State::NotRunning, 'reason' => 'It hasn\'t run yet. Setup shows the fix.'],
             $this->schedulerFresh() => ['label' => 'Cron job', 'state' => State::Ok, 'at' => (int) $last],

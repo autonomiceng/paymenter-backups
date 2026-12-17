@@ -14,7 +14,7 @@ trait LoadsOverview
         $problem = $this->privateRootProblem();
         if ($problem !== null) {
             $this->overviewError = $problem['code'];
-            return $this->overviewCache = ['initialized' => false, 'runs' => [], 'requests' => [], 'scheduler' => ['last_tick_at' => null],
+            return $this->overviewCache = ['initialized' => false, 'runs' => [], 'requests' => [], 'scheduler' => ['last_tick_at' => null, 'scheduled_tick_at' => null],
                 'configuration' => ['available' => false, 'valid' => false, 'error' => $this->overviewError], 'maintenance' => false, 'installation_uuid' => null];
         }
         try {
@@ -31,7 +31,7 @@ trait LoadsOverview
             $this->overviewError = $error instanceof \RuntimeException ? $error->getMessage() : 'engine-unavailable';
             $this->overviewErrorCause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException
                 ? Runtime::safeWriterCause($error->cause) : null;
-            return $this->overviewCache = ['initialized' => false, 'runs' => [], 'requests' => [], 'scheduler' => ['last_tick_at' => null],
+            return $this->overviewCache = ['initialized' => false, 'runs' => [], 'requests' => [], 'scheduler' => ['last_tick_at' => null, 'scheduled_tick_at' => null],
                 'configuration' => ['available' => false, 'valid' => false, 'error' => $this->overviewError], 'maintenance' => false, 'installation_uuid' => null];
         }
     }
@@ -131,11 +131,12 @@ trait LoadsOverview
         return (int) ($this->configuration()['settings_version'] ?? $this->storedVersion);
     }
 
-    private function lastTick(): ?float { return $this->overview()['scheduler']['last_tick_at'] ?? null; }
+    /** The last check-in from Paymenter's scheduled event; a manual tick never counts as the cron job running. */
+    private function lastScheduledTick(): ?float { return $this->overview()['scheduler']['scheduled_tick_at'] ?? null; }
 
     private function schedulerFresh(): bool
     {
-        $last = $this->lastTick();
+        $last = $this->lastScheduledTick();
         return $last !== null && time() - $last < self::SCHEDULER_STALE_SECONDS;
     }
 

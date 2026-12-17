@@ -408,9 +408,10 @@ def scheduler(state):
     path = state.root / "scheduler.json"
     try:
         private_file(path)
-        return {"last_tick_at": number(read_json(path).get("last_tick_at"))}
-    except (OSError, BackupError):
-        return {"last_tick_at": None}
+        value = read_json(path)
+        return {"last_tick_at": number(value.get("last_tick_at")), "scheduled_tick_at": number(value.get("scheduled_tick_at"))}
+    except (OSError, BackupError, AttributeError):
+        return {"last_tick_at": None, "scheduled_tick_at": None}
 
 
 def recovered_capture_at(journals):
@@ -464,7 +465,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
                                   terminal_after=recovered_capture_at(journals)) if state.initialized else ()
     return {"schema_version": 1, "generated_at": time.time(), "initialized": state.initialized,
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
-            "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None},
+            "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
             "configuration": configuration(state, envelope, error, encryption_key_status=destination_binding.get("key_status"),
                                             writer_cause=writer_cause, destination_binding=destination_binding), "runs": runs,
             "last_good": last_good,

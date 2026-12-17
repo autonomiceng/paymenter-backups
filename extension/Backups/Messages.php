@@ -48,7 +48,7 @@ final class Messages
     }
 
     private const ERRORS = [
-        'scheduler-not-running' => 'Paymenter\'s scheduler has not checked in within five minutes, and a manual tick does not count. Start its host cron job or timer, then wait for the next minute.',
+        'scheduler-not-running' => 'No scheduled check-in from Paymenter\'s cron job or timer in the last five minutes. Start the cron job or timer, then wait for the next minute.',
         'observer-not-run' => 'The health check hasn\'t run. Add the separate host cron job from INSTALL.md, then run php artisan backups:observe as the site user.',
         'observer-stale' => 'The independent backup observer has not completed a healthy check within 15 minutes. Check its separate host cron job and logs, then run artisan backups:observe again.',
         'local-storage-not-ready' => 'Local backup storage is not ready. Save Settings to create its private directory, or run artisan backups:readiness --prepare. If it still fails, check the site user\'s storage permissions and quota.',
