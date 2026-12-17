@@ -51,11 +51,11 @@ final class Sheet
             ->from('md')->extraAttributes(['class' => 'domains-row']), $components instanceof \Closure ? $components() : $components);
     }
 
-    /** The sheet with a rail beside it; the rail drops below the sheet on narrow screens. */
-    public static function split(array $sheet, array $rail): Group
+    /** The sheet with a rail beside it; the rail drops below the sheet on narrow screens. $end, such as Save, follows the sheet. */
+    public static function split(array $sheet, array $rail, array $end = []): Group
     {
         return Group::make([
-            Group::make($sheet)->columnSpan(['default' => 1, 'xl' => 2])->extraAttributes(['class' => 'domains-sheet']),
+            Group::make([Group::make($sheet)->extraAttributes(['class' => 'domains-sheet']), ...$end])->columnSpan(['default' => 1, 'xl' => 2]),
             Group::make($rail)->columnSpan(1)->extraAttributes(['class' => 'domains-rail']),
         ])->columns(['default' => 1, 'xl' => 3])->columnSpanFull()->extraAttributes(['class' => 'domains-split']);
     }

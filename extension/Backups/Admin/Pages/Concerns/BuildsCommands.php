@@ -88,18 +88,19 @@ trait BuildsCommands
         return $window ? 'Paymenter bills daily at ' . $window['time'] . ' ' . $window['timezone'] . '. Full backups won\'t start between ' . $window['start'] . ' and ' . $window['end'] . '.' : null;
     }
 
-    /** One command in a box: exact escaped text, copyable over HTTPS with click, Enter or Space, which the Copy word says. */
+    /** One command in a box: exact escaped text that wraps in the box, copyable over HTTPS with click, Enter or Space, which the Copy word says. */
     private function command(string|\Closure $command): Text
     {
         $plain = static fn () => $command instanceof \Closure ? (string) $command() : $command;
         // Keep meaningful whitespace inside its own span: preserving whitespace
         // on the native Text wrapper would also show the template's indentation.
-        // The Copy word is not copied: copyableState() sets the exact command.
+        // A line breaks at spaces, and inside a long path only where it can't fit.
+        // The Copy word stays top right and is not copied: copyableState() sets the exact command.
         $copy = '<span class="backups-copy" aria-hidden="true" style="flex-shrink: 0; margin-left: auto; padding-left: 1rem; font-family: var(--font-sans, inherit); font-weight: 600; color: var(--primary-600)">Copy</span>';
-        return Text::make(static fn () => new \Illuminate\Support\HtmlString('<span style="min-width: 0; overflow-x: auto; white-space: pre">' . e($plain()) . '</span>' . (request()->isSecure() ? $copy : '')))->fontFamily(FontFamily::Mono)
+        return Text::make(static fn () => new \Illuminate\Support\HtmlString('<span style="min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap">' . e($plain()) . '</span>' . (request()->isSecure() ? $copy : '')))->fontFamily(FontFamily::Mono)
             ->copyable(fn () => request()->isSecure())->copyableState($plain)->copyMessage('Copied')
             ->tooltip(fn () => request()->isSecure() ? 'Copy' : null)
-            // Keep command lines intact and scroll long paths inside the theme's input frame.
+            // The command stays inside the theme's input frame.
             ->extraAttributes(['data-backups-command' => true, 'tabindex' => '0', 'class' => 'fi-input-wrp w-full px-4 py-2 backups-code', 'style' => 'display: flex; gap: 1rem; min-width: 0; width: 100%; overflow-wrap: normal; max-width: 100%']);
     }
 

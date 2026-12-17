@@ -225,9 +225,10 @@ trait BuildsSettingsForm
                 Sheet::section('Full backup diagnostics')->id('full-backup-checks')
                     ->description('Detected commands and storage settings, for debugging full backups.')
                     ->schema(fn () => $this->detectedChecks()),
-            ])])->livewireSubmitHandler('saveSettings')->footer([
+            ], [
+                // Save ends the sheet, so on a phone it comes before the diagnostics.
                 Actions::make([Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s'])]),
-            ]),
+            ])])->livewireSubmitHandler('saveSettings'),
         ])->statePath('settings');
     }
 
