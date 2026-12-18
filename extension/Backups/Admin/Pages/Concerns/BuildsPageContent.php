@@ -167,7 +167,8 @@ trait BuildsPageContent
     {
         $cronOnly = function () {
             $items = array_merge(...array_values($this->setupGroups()));
-            return $items && !array_filter($items, static fn ($item) => !in_array($item['code'], self::CRON_CODES, true));
+            // The billing-time item has no cron line to add, so it keeps the general heading.
+            return $items && !array_filter($items, static fn ($item) => !in_array($item['code'], self::CRON_CODES, true) || !$item['fixes']);
         };
         return Sheet::section(fn () => $cronOnly() ? 'Fix the cron job' : 'Setup needed')->id('setup')
             ->schema(function () {
