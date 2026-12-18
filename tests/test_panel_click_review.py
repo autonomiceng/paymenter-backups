@@ -214,15 +214,19 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(result['full']['state'], 'queued')
 
     def test_setup_and_the_cron_job_check_give_one_answer(self):
-        def answer(code):
-            overview = {'configuration': {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': code}]}},
+        def answer(code, detail=None, checks=None):
+            overview = {'configuration': {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': code, 'detail': detail or {}}]}},
                                           'admission': {'full-quiesced': [code]}}}
-            steps = self.page('checks', overview=overview)['backups']['steps']
-            return self.page('health', overview=overview)['setup'], next(step['state'] for step in steps if step['label'] == 'Cron job')
+            steps = self.page('checks', overview=overview, checks=checks or {})['backups']['steps']
+            return self.page('health', overview=overview, checks=checks or {})['setup'], next(step['state'] for step in steps if step['label'] == 'Cron job')
         # The scheduler line with its lock file is found and ticks, but the billing time is stale: no cron fix in Setup.
         self.assertEqual(answer('billing-guard-stale'), (False, 'needs_review'))
         # A ticking scheduler without a line Backups can read: Setup has the fix, so the check is not OK.
         self.assertEqual(answer('scheduler-missing'), (True, 'needs_review'))
+        # Paymenter's stock schedule:run line without a lock file: Setup asks for one, so the check is not OK.
+        stock = {'id': 'stock', 'kind': 'scheduler', 'coordination': 'uncoordinated', 'reason': 'job-uncoordinated', 'source': 'crontab',
+                 'command': '* * * * * php /app/artisan schedule:run', 'lock': None, 'label': 'line 1'}
+        self.assertEqual(answer('job-uncoordinated', {'job': 'stock'}, {'jobs': {'state': 'ok', 'items': [stock]}}), (True, 'needs_review'))
 
     def test_checks_and_create_backup_give_the_same_wait_reason(self):
         billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},

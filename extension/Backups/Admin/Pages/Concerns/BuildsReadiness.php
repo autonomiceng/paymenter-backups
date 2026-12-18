@@ -137,13 +137,19 @@ trait BuildsReadiness
         return array_map('array_values', $groups);
     }
 
-    /** Paymenter's cron job codes from both types' readiness. Setup and the Cron job check read them here, so they agree. */
+    /** Paymenter's cron job codes from both types' readiness, and the Setup item for a scheduler line that needs a fix
+     * (under 'scheduler-job'). Setup and the Cron job check read them here, so they agree. */
     private function cronCodes(): array
     {
         $codes = [];
+        $context = $this->readinessContext();
         foreach (array_keys(self::KINDS) as $mode) {
             foreach ($this->readiness($mode)['items'] as $item) {
-                if (in_array($item['code'], self::CRON_CODES, true)) { $codes[$item['code']] = true; }
+                if (in_array($item['code'], self::CRON_CODES, true)) { $codes[$item['code']] = true; continue; }
+                $job = $item['detail']['job'] ?? null;
+                if (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler') {
+                    $codes['scheduler-job'] ??= Messages::readinessItem($item['code'], $item['detail'], $context);
+                }
             }
         }
         return $codes;

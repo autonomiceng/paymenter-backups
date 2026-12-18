@@ -415,6 +415,8 @@ trait BuildsPageContent
             !$this->schedulerFresh() => ['label' => 'Cron job', 'state' => State::NotRunning, 'at' => (int) $last, 'reason' => 'It stopped running. Setup shows the fix.'],
             isset($codes['scheduler-missing']) => ['label' => 'Cron job', 'state' => State::NeedsReview, 'at' => (int) $last,
                 'reason' => 'Backups can\'t find its line in the crontab. Setup shows the fix.'],
+            isset($codes['scheduler-job']) => ['label' => 'Cron job', 'state' => State::NeedsReview, 'at' => (int) $last,
+                'reason' => rtrim($codes['scheduler-job']['title'], '.') . '. Setup shows the fix.'],
             // Each tick first records the billing time, so after a tick in the last two minutes it is never stale unless recording failed.
             isset($codes['billing-guard-stale']) && time() - $last < 120 => ['label' => 'Cron job', 'state' => State::NeedsReview, 'at' => (int) $last,
                 'reason' => 'It can\'t record Paymenter\'s billing time, so full backups wait. The Laravel log says why.'],
