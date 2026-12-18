@@ -22,14 +22,15 @@ class PaymenterPin(unittest.TestCase):
             subprocess.run(['git', 'init', '-q', tmp], check=True)
             shutil.copy(pin.PIN, root/'paymenter.version')
             release = pin.read()
-            named = f'fixtures/paymenter-{release["PAYMENTER_VERSION"]}.json'
+            named = [f'fixtures/paymenter{gap}{release["PAYMENTER_VERSION"]}.json' for gap in '-_']
             (root/'fixtures').mkdir()
-            (root/named).write_text('{}\n')
+            for name in named:
+                (root/name).write_text('{}\n')
             for record in ('fixtures/audited.json', 'fixtures/unlisted.json'):
                 (root/record).write_text(f'{{"commit": "{release["PAYMENTER_COMMIT"]}"}}\n')
             subprocess.run(['git', '-C', tmp, 'add', '.'], check=True)
             copies = pin.copies(root, root/'paymenter.version', {'fixtures/audited.json': 'audited record'})
-        self.assertEqual([f'{named}: repeats PAYMENTER_VERSION', 'fixtures/unlisted.json:1: repeats PAYMENTER_COMMIT'],
+        self.assertEqual([f'{name}: repeats PAYMENTER_VERSION' for name in named] + ['fixtures/unlisted.json:1: repeats PAYMENTER_COMMIT'],
                          [copy.split(' from ')[0] for copy in copies])
 
 
