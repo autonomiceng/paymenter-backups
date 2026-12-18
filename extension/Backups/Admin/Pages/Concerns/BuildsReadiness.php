@@ -2,6 +2,7 @@
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 
 trait BuildsReadiness
 {
@@ -146,13 +147,21 @@ trait BuildsReadiness
         return array_map('array_values', $groups);
     }
 
-    /** The first Setup item about Paymenter's cron job. The Cron job check reads Setup's list here, so the two never disagree. */
-    private function schedulerFix(): ?array
+    /** Paymenter's cron job as one verdict, from its last tick and the first Setup item about it. The Cron job check
+     * and its Full backup diagnostics row both show it, so they agree with Setup and each other. */
+    private function schedulerVerdict(): array
     {
+        $last = $this->lastScheduledTick();
+        $fix = null;
         foreach ($this->setupGroups() as $items) {
-            foreach ($items as $item) { if ($item['scheduler'] ?? false) { return $item; } }
+            foreach ($items as $item) { if ($fix === null && ($item['scheduler'] ?? false)) { $fix = $item; } }
         }
-        return null;
+        return ['at' => $last === null ? null : (int) $last] + match (true) {
+            $last === null => ['state' => State::NotRunning, 'reason' => 'It hasn\'t run yet. Setup shows the fix.'],
+            !$this->schedulerFresh() => ['state' => State::NotRunning, 'reason' => 'It stopped running. Setup shows the fix.'],
+            $fix !== null => ['state' => State::NeedsReview, 'reason' => rtrim($fix['title'], '.') . '. Setup shows the fix.'],
+            default => ['state' => State::Ok, 'reason' => null],
+        };
     }
 
     private function hasItem(array $groups, string $code): bool

@@ -409,14 +409,7 @@ trait BuildsPageContent
      * optional copy) has no state of its own, so it draws no mark. */
     private function checkSteps(): array
     {
-        $last = $this->lastScheduledTick();
-        $fix = $this->schedulerFix();
-        $steps = [match (true) {
-            $last === null => ['label' => 'Cron job', 'state' => State::NotRunning, 'reason' => 'It hasn\'t run yet. Setup shows the fix.'],
-            !$this->schedulerFresh() => ['label' => 'Cron job', 'state' => State::NotRunning, 'at' => (int) $last, 'reason' => 'It stopped running. Setup shows the fix.'],
-            $fix !== null => ['label' => 'Cron job', 'state' => State::NeedsReview, 'at' => (int) $last, 'reason' => rtrim($fix['title'], '.') . '. Setup shows the fix.'],
-            default => ['label' => 'Cron job', 'state' => State::Ok, 'at' => (int) $last],
-        }];
+        $steps = [['label' => 'Cron job'] + $this->schedulerVerdict()];
         if ($this->overviewError !== null) { return $steps; }
         foreach (['full-quiesced', 'database-online'] as $mode) {
             // An Off type is left out whatever its readiness: Schedule already says Off, and the head warns when both are.

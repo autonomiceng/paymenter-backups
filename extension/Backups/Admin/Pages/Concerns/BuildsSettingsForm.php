@@ -20,6 +20,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 use Paymenter\Extensions\Others\Backups\Admin\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
 use Paymenter\Extensions\Others\Backups\Settings;
@@ -250,8 +251,11 @@ trait BuildsSettingsForm
     }
 
     /** Detected jobs and stores, each with its fix. */
-    private function detectedChecks(): array
+    private function detectedChecks(): array { return [Sheet::steps($this->detectedRows())]; }
+
+    private function detectedRows(): array
     {
+        $verdict = $this->schedulerVerdict();
         $jobs = $this->checks()['jobs'] ?? null;
         $rows = [];
         $row = static fn (string $tone, string $label, string $value, string $detail, array $lines = []) => [
@@ -281,7 +285,7 @@ trait BuildsSettingsForm
                     ->extraAttributes(['data-backups-found' => true, 'tabindex' => '0', 'class' => 'fi-input-wrp w-full px-4 py-2', 'style' => 'display: block; min-width: 0; width: 100%; max-width: 100%'])] : [];
                 $fix = $kind === 'Queue worker' ? $this->queueLine() : $this->schedulerLine();
                 $systemd = ($job['source'] ?? null) === 'systemd' && filled($job['label'] ?? null);
-                $rows[] = match ($job['coordination'] ?? null) {
+                $found = match ($job['coordination'] ?? null) {
                     'coordinated' => $row('success', $kind . $source, 'OK', 'Uses lock file ' . ($job['lock'] ?? '') . '.', $command),
                     'continuous' => $row('warning', $kind . $source, 'Needs setup', 'Runs all the time, so full backups can\'t pause it.', [...$command,
                         ...($systemd ? [Text::make('Stop and disable it:'), $this->command('systemctl disable --now ' . $job['label'])] : []),
@@ -289,9 +293,15 @@ trait BuildsSettingsForm
                     'unsupported' => $row('warning', $kind . $source, 'Needs setup', 'Backups can\'t read this line.', [...$command, Text::make('Replace it with:'), $this->command($fix)]),
                     default => $row('warning', $kind . $source, 'Needs setup', 'Has no lock file.', [...$command, Text::make('Replace it with:'), $this->command($fix)]),
                 };
+                // The scheduler's state is the Cron job check's verdict; the row keeps what was found and its fix.
+                if (($job['kind'] ?? null) === 'scheduler') {
+                    $found = ['color' => $verdict['state'] === State::Ok ? 'success' : 'warning', 'value' => $verdict['state']->label(),
+                        'detail' => trim($found['detail'] . ' ' . ($verdict['reason'] ?? ''))] + $found;
+                }
+                $rows[] = $found;
             }
             if (!$hasScheduler && in_array($jobs['state'] ?? null, ['ok', 'stale'], true)) {
-                $rows[] = $row('warning', 'Cron job', 'Missing', 'No cron job runs Paymenter\'s scheduler. Add this line to the crontab of ' . $user . ':', [$this->command($this->schedulerLine())]);
+                $rows[] = $row('warning', 'Cron job', $verdict['state']->label(), 'No cron job runs Paymenter\'s scheduler. Add this line to the crontab of ' . $user . ':', [$this->command($this->schedulerLine())]);
             }
         }
         foreach ($this->checks()['stores'] ?? [] as $store) {
@@ -305,6 +315,6 @@ trait BuildsSettingsForm
                 default => $row('gray', $name, 'Unknown', $driver . '. Backups can\'t tell whether this keeps data outside Paymenter.'),
             };
         }
-        return [Sheet::steps($rows)];
+        return $rows;
     }
 }

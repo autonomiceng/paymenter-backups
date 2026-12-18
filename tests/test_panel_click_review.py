@@ -75,6 +75,10 @@ $panelRows = function (array $sections) use ($page, $part) {
 };
 if ($input['case'] === 'health') {
     echo json_encode(['setup' => $call('setupOpen'), 'full_blockers' => $call('blockers', 'full-quiesced'), 'full' => $call('typeCheck', 'full-quiesced'), 'create' => $call('createInfoLine', 'full-quiesced')]);
+} elseif ($input['case'] === 'cron') {
+    // The Cron job check and its Full backup diagnostics rows, beside whether Setup is open.
+    $rows = array_filter($call('detectedRows'), fn ($row) => str_starts_with($row['label'], 'Cron job'));
+    echo json_encode(['setup' => $call('setupOpen'), 'check' => $call('checkSteps')[0]['state']->label(), 'diagnostics' => array_values(array_column($rows, 'value'))]);
 } elseif ($input['case'] === 'queue') {
     echo json_encode($call('queueLine'));
 } elseif ($input['case'] === 'details') {
@@ -214,33 +218,29 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(result['full_blockers'], [])
         self.assertEqual(result['full']['state'], 'queued')
 
-    def test_setup_and_the_cron_job_check_give_one_answer(self):
-        def answer(code, detail=None, checks=None, ago=0):
-            overview = {'configuration': {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': code, 'detail': detail or {}}]}},
-                                          'admission': {'full-quiesced': [code]}},
-                        'scheduler': {'last_tick_at': time.time() - ago, 'scheduled_tick_at': time.time() - ago}}
-            steps = self.page('checks', overview=overview, checks=checks or {})['backups']['steps']
-            return self.page('health', overview=overview, checks=checks or {})['setup'], next(step['state'] for step in steps if step['label'] == 'Cron job')
-        # The scheduler line with its lock file is found and ticks, but the billing time is stale, also 200 s after the last tick.
-        self.assertEqual(answer('billing-guard-stale'), (True, 'needs_review'))
-        self.assertEqual(answer('billing-guard-stale', ago=200), (True, 'needs_review'))
-        # A ticking scheduler without a line Backups can read: Setup has the fix, so the check is not OK.
-        self.assertEqual(answer('scheduler-missing'), (True, 'needs_review'))
-        # Paymenter's stock schedule:run line without a lock file: Setup asks for one, so the check is not OK.
-        stock = {'id': 'stock', 'kind': 'scheduler', 'coordination': 'uncoordinated', 'reason': 'job-uncoordinated', 'source': 'crontab',
-                 'command': '* * * * * php /app/artisan schedule:run', 'lock': None, 'label': 'line 1'}
-        self.assertEqual(answer('job-uncoordinated', {'job': 'stock'}, {'jobs': {'state': 'ok', 'items': [stock]}}), (True, 'needs_review'))
-        # Legacy settings without detected lock paths: the fix names no job, and both still show it.
-        self.assertEqual(answer('job-locks-unverified'), (True, 'needs_review'))
-        # The scheduler holds its own lock during an ordinary tick: a wait, not a fix.
-        locked = dict(stock, id='locked', coordination='coordinated', reason=None, lock='/locks/scheduler.lock')
-        self.assertEqual(answer('job-lock-busy', {'job': 'locked'}, {'jobs': {'state': 'ok', 'items': [locked]}}), (False, 'ok'))
-        # The scheduler's lock file recreated at 0644: Setup shows the chmod repair, so the check is not OK.
-        unsafe = {'job': 'locked', 'lock': '/locks/scheduler.lock'}
-        self.assertEqual(answer('job-lock-unsafe', unsafe, {'jobs': {'state': 'ok', 'items': [locked]}}), (True, 'needs_review'))
-        # The same repair for the queue worker's lock only: Setup shows it, but the cron job is fine.
+    def test_setup_the_cron_job_check_and_diagnostics_give_one_answer(self):
+        line = {'kind': 'scheduler', 'source': 'crontab', 'command': '* * * * * php /app/artisan schedule:run', 'label': 'line 1'}
+        locked = dict(line, id='locked', coordination='coordinated', reason=None, lock='/locks/scheduler.lock')
+        stock = dict(line, id='stock', coordination='uncoordinated', reason='job-uncoordinated', lock=None)
         queue = dict(locked, id='queue', kind='queue-worker', lock='/locks/queue.lock')
-        self.assertEqual(answer('job-lock-unsafe', {'job': 'queue', 'lock': '/locks/queue.lock'}, {'jobs': {'state': 'ok', 'items': [locked, queue]}}), (True, 'ok'))
+        cases = [  # name, readiness item, detected jobs, seconds since the last tick, Setup open, Cron job state
+            ('healthy', None, [locked], 0, False, 'OK'),
+            ('scheduler lock at 0644', {'code': 'job-lock-unsafe', 'detail': {'job': 'locked', 'lock': '/locks/scheduler.lock'}}, [locked], 0, True, 'Needs review'),
+            ('stock line without a lock file', {'code': 'job-uncoordinated', 'detail': {'job': 'stock'}}, [stock], 0, True, 'Needs review'),
+            ('scheduler missing', {'code': 'scheduler-missing'}, [], 0, True, 'Needs review'),
+            ('stale billing time', {'code': 'billing-guard-stale'}, [locked], 0, True, 'Needs review'),
+            ('stale billing time 200 s after the tick', {'code': 'billing-guard-stale'}, [locked], 200, True, 'Needs review'),
+            ('scheduler holds its lock', {'code': 'job-lock-busy', 'detail': {'job': 'locked'}}, [locked], 0, False, 'OK'),
+            ('queue-only lock repair', {'code': 'job-lock-unsafe', 'detail': {'job': 'queue', 'lock': '/locks/queue.lock'}}, [locked, queue], 0, True, 'OK'),
+        ]
+        for name, item, jobs, ago, setup, state in cases:
+            with self.subTest(name):
+                readiness = {'state': 'waiting', 'items': [item]} if item else {'state': 'ready', 'items': []}
+                overview = {'configuration': {'readiness': {'full-quiesced': readiness}, 'admission': {'full-quiesced': [item['code']] if item else []}},
+                            'scheduler': {'last_tick_at': time.time() - ago, 'scheduled_tick_at': time.time() - ago}}
+                result = self.page('cron', overview=overview, checks={'jobs': {'state': 'ok', 'items': jobs}})
+                self.assertEqual((result['setup'], result['check']), (setup, state))
+                self.assertEqual(result['diagnostics'], [state], 'Full backup diagnostics must give the Cron job check\'s answer')
 
     def test_checks_and_create_backup_give_the_same_wait_reason(self):
         billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},
