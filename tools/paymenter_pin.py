@@ -50,7 +50,8 @@ def copies(root=ROOT, pin_path=PIN, allow=ALLOW):
     """Return 'place: message' for each tracked path, or line of a tracked file, that repeats a pinned value."""
     pin = read(pin_path)
     version = re.escape(pin['PAYMENTER_VERSION'][1:])
-    pattern = re.compile('|'.join([rf'(?P<PAYMENTER_VERSION>(?<![\w.])v?{version}(?![\w]|\.\d))',
+    # Underscore is a boundary too, so a name like paymenter_vX.Y.Z.json counts as a copy.
+    pattern = re.compile('|'.join([rf'(?P<PAYMENTER_VERSION>(?<![A-Za-z0-9.])v?{version}(?![A-Za-z0-9]|\.\d))',
                                    rf'(?P<PAYMENTER_COMMIT>(?<![0-9a-f]){pin["PAYMENTER_COMMIT"][:7]}[0-9a-f]*)',
                                    *(f'(?P<{key}>{pin[key]})' for key in FORMATS if key.endswith('_SHA256'))]))
 
