@@ -14,7 +14,7 @@ from .common import BackupError, State, atomic_json, read_json, private_file, sa
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
 from .engine import capture, export, plan, verify
 from .maintenance import recover
-from .presentation import overview
+from .presentation import overview, scheduler
 from .requests import cancel, create, list_requests, tick, worker
 from .native_writer import run as run_native_writer
 from .retention import delete_plan, delete_run, retention
@@ -142,6 +142,7 @@ def parser():
     sub.add_argument("--output", required=True)
     sub = commands.add_parser("tick", help=argparse.SUPPRESS)
     sub.add_argument("--execute", action="store_true")
+    sub.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     sub = commands.add_parser("artifact-stream", help=argparse.SUPPRESS)
     sub.add_argument("run_id")
     sub.add_argument("--actor", type=int)
@@ -642,7 +643,11 @@ def dispatch(args):
             return {"execute_required": True}
         if not state.initialized:
             return {"initialized": False, "recovery": []}
-        atomic_json(state.root / "scheduler.json", {"schema_version": 1, "last_tick_at": time.time()})
+        # Only Paymenter's scheduled event passes --scheduled. A manual tick keeps its check-in,
+        # which readiness and the page read as proof the cron job or timer runs.
+        now = time.time()
+        atomic_json(state.root / "scheduler.json", {"schema_version": 1, "last_tick_at": now,
+            "scheduled_tick_at": now if args.scheduled else scheduler(state)["scheduled_tick_at"]})
         recovery = recover(state, auto=True)
         if (state.app / "storage/framework/down").exists():
             return {"maintenance": True, "recovery": recovery}

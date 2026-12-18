@@ -42,7 +42,7 @@ $page = new class extends Paymenter\Extensions\Others\Backups\Admin\Pages\Backup
     public static function downloadUrl(string $runId): string { return '/admin/backups/download/'.$runId; }
 };
 $input = json_decode(file_get_contents('php://stdin'), true);
-$overview = ['initialized' => true, 'scheduler' => ['last_tick_at' => time()], 'runs' => $input['runs'] ?? [],
+$overview = ['initialized' => true, 'scheduler' => ['last_tick_at' => time(), 'scheduled_tick_at' => time()], 'runs' => $input['runs'] ?? [],
     'requests' => $input['requests'] ?? [['action' => 'destination-test', 'status' => 'complete', 'result_verified' => true, 'run_id' => null]],
     'configuration' => ['available' => true, 'valid' => true, 'settings_version' => $input['settings_version'] ?? 2, 'checks' => $input['checks'] ?? [], 'storage' => $input['storage'] ?? [],
         'readiness' => ['full-quiesced' => ['state' => 'waiting', 'items' => [['code' => 'job-lock-busy']]],
@@ -349,7 +349,7 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(self.page('head', runs=runs, overview=full), ['failed', storage_fix])
         self.assertEqual(self.page('head', runs=runs, overview={'s3_pending': {'count': 1}})[0], 'needs_review')
         # A failure outranks stopped cron and a blocker on both types, and its fix is the link.
-        stale = {'scheduler': {'last_tick_at': 1_000_000_000}}
+        stale = {'scheduler': {'last_tick_at': 1_000_000_000, 'scheduled_tick_at': 1_000_000_000}}
         self.assertEqual(self.page('head', runs=runs, overview=stale), ['not_running', '#setup'])
         self.assertEqual(self.page('head', runs=runs, overview={**stale, **full}), ['failed', storage_fix])
         blocked = {'configuration': {'admission': {'full-quiesced': ['config-invalid'], 'database-online': ['config-invalid']}}}

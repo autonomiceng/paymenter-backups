@@ -18,7 +18,7 @@ trait QueuesBackupActions
     private function startLine(): string
     {
         if (!$this->schedulerFresh()) {
-            return $this->lastTick() ? 'Starts when Paymenter\'s cron job runs again (last run ' . $this->ago($this->lastTick()) . ').' : 'Starts once Paymenter\'s cron job is added and runs.';
+            return $this->lastScheduledTick() ? 'Starts when Paymenter\'s cron job runs again (last run ' . $this->ago($this->lastScheduledTick()) . ').' : 'Starts once Paymenter\'s cron job is added and runs.';
         }
         return $this->hasActiveWork() ? 'Starts after the current task finishes.' : 'Starts within a minute.';
     }
@@ -113,7 +113,7 @@ trait QueuesBackupActions
         $mode = in_array($mode, array_keys(self::KINDS), true) ? $mode : 'database-online';
         if ($request = $this->activeRequest('run')) { return 'A ' . strtolower(Messages::mode($request['mode'] ?: $mode)) . ' is already queued.'; }
         if (!$this->schedulerFresh()) {
-            return $this->lastTick() ? 'It waits for Paymenter\'s cron job, which last ran ' . $this->ago($this->lastTick()) . '.' : 'It waits for Paymenter\'s cron job, which hasn\'t run yet.';
+            return $this->lastScheduledTick() ? 'It waits for Paymenter\'s cron job, which last ran ' . $this->ago($this->lastScheduledTick()) . '.' : 'It waits for Paymenter\'s cron job, which hasn\'t run yet.';
         }
         return $this->typeState($mode)['wait'];
     }

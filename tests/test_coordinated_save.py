@@ -307,7 +307,7 @@ class CoordinatedSaveTests(PrivateFixture):
             for name, path in self.envelope['tools'].items()}
         cron = f'* * * * * /usr/bin/flock {self.state.root}/scheduler.lock {self.php} {self.app}/artisan schedule:run'
         self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(cron) + ')')
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': time.time()})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': time.time(), 'scheduled_tick_at': time.time()})
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1,
             'installation_uuid': self.state.uuid, 'checked_at': time.time(), 'active': {}})
         for target in (cli, config):
@@ -892,7 +892,7 @@ class CoordinatedSaveTests(PrivateFixture):
             real_atomic(path, value)
             if pathlib.Path(path).name == 'configuration-advisory.json':
                 raise OSError('one-off advisory directory fsync failure')
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': now})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': now, 'scheduled_tick_at': now})
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1,
             'installation_uuid': self.state.uuid, 'checked_at': now, 'active': {}})
         with patch.object(cli.time, 'time', return_value=now), patch.object(cli, 'atomic_json', side_effect=fail_advisory):

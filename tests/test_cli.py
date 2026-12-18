@@ -98,7 +98,7 @@ class CLITests(unittest.TestCase):
     def test_config_and_schedule_writes_stdin_and_safe_show(self):
         fixture = self.fixture
         from paymenter_backups.common import atomic_json
-        atomic_json(fixture.state.root / 'scheduler.json', {'last_tick_at': time.time()})
+        atomic_json(fixture.state.root / 'scheduler.json', {'last_tick_at': time.time(), 'scheduled_tick_at': time.time()})
         atomic_json(fixture.state.root / 'incidents.json', {'schema_version': 1,
             'installation_uuid': fixture.state.uuid, 'checked_at': time.time(), 'active': {}})
         native_settings = fixture.base / "settings.json"

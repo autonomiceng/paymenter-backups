@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+import unittest
 from unittest.mock import patch
 
 from paymenter_backups import cli, commissioning, config, discovery
@@ -22,7 +23,7 @@ class InstallReadinessTests(PrivateFixture):
         scheduler = '* * * * * ' + self.envelope['tools']['php'] + ' ' + str(self.app / 'artisan') + ' schedule:run'
         self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(scheduler) + ')')
         atomic_json(self.state.root / 'discovery.json', discovery.discover(self.state, self.envelope, now=self.now))
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now, 'scheduled_tick_at': self.now})
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1,
             'installation_uuid': self.state.uuid, 'checked_at': self.now, 'active': {}})
 
@@ -52,10 +53,43 @@ class InstallReadinessTests(PrivateFixture):
         self.assertEqual(self.check(False)['checks']['observer']['code'], 'observer-stale')
         atomic_json(self.state.root / 'incidents.json', [])
         self.assertEqual(self.check(False)['checks']['observer']['code'], 'observer-stale')
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now - 301})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now - 301, 'scheduled_tick_at': self.now - 301})
         self.assertEqual(self.check(False)['checks']['scheduler']['code'], 'scheduler-not-running')
         self.envelope['tools']['crontab'] = self.script('crontab', "print('# no scheduler')")
         self.assertEqual(self.check()['checks']['scheduler']['code'], 'scheduler-missing')
+
+    def tick(self, *extra):
+        with patch('paymenter_backups.cli.load', return_value=self.envelope):
+            cli.dispatch(cli.parser().parse_args(['--app', str(self.app), '--private-root', str(self.state.root),
+                                                  'tick', '--execute', *extra]))
+        self.now = time.time()
+
+    def test_only_scheduled_check_ins_satisfy_readiness(self):
+        # A manual tick with no scheduled check-in: setup refuses.
+        (self.state.root / 'scheduler.json').unlink()
+        self.tick()
+        self.assertEqual(self.check(False)['checks']['scheduler']['code'], 'scheduler-not-running')
+        # A manual tick after a scheduled one keeps the scheduled check-in.
+        self.tick('--scheduled')
+        self.tick()
+        self.assertIsNone(self.check(False)['checks']['scheduler']['code'])
+
+    @unittest.skipUnless(os.environ.get('PHP_BINARY') and os.environ.get('PAYMENTER_TEST_APP'),
+                         'PHP_BINARY and PAYMENTER_TEST_APP required')
+    def test_only_scheduled_check_ins_turn_the_cron_job_indicator_green(self):
+        import test_panel_click_review as panel
+        from paymenter_backups.presentation import scheduler
+
+        def cron_step():
+            steps = panel.ClickReview.page(self, 'checks', overview={'scheduler': scheduler(self.state)})['backups']['steps']
+            return next(step['state'] for step in steps if step['label'] == 'Cron job')
+
+        (self.state.root / 'scheduler.json').unlink()
+        self.tick()
+        self.assertEqual(cron_step(), 'not_running')
+        self.tick('--scheduled')
+        self.tick()
+        self.assertEqual(cron_step(), 'ok')
 
     def test_unsafe_local_path_tools_and_reserve_fail_without_capture(self):
         self.settings['local_path'] = str(self.app / 'public' / 'backups')
