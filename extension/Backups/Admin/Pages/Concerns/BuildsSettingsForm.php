@@ -261,11 +261,12 @@ trait BuildsSettingsForm
         $row = static fn (string $tone, string $label, string $value, string $detail, array $lines = []) => [
             'label' => $label, 'color' => $tone, 'value' => $value, 'detail' => $detail, 'content' => $lines,
         ];
-        // A scheduler that needs a fix shows Setup's item for it as it is: its title, the line found, then its fix.
-        $repair = fn (string $label, array $found) => $row('warning', $label, $verdict['state']->label(), $verdict['fix']['title'] ?? $verdict['reason'], [...$found,
-            ...array_merge(...array_map(fn ($fix) => [...($fix['lead'] ? [Text::make($fix['lead'])] : []), $this->command($fix['code'])], $verdict['fix']['fixes'] ?? []))]);
+        // A scheduler that needs a fix shows Setup's own item, rendered as Setup renders it, whatever the scan found.
+        $repair = $verdict['state'] === State::Ok ? null : $row('warning', 'Cron job', $verdict['state']->label(), $verdict['fix'] ? '' : $verdict['reason'],
+            $verdict['fix'] ? [$this->setupItem($verdict['fix'], 'diagnostics')] : []);
         if (!is_array($jobs)) {
             $rows[] = $row('gray', 'Cron jobs', 'Not checked', 'Cron jobs haven\'t been checked yet. The check runs from Paymenter\'s cron job.');
+            if ($repair) { $rows[] = $repair; }
         } else {
             $user = $jobs['crontab_user'] ?? 'the site user';
             $state = $jobs['state'] ?? 'unknown';
@@ -276,11 +277,11 @@ trait BuildsSettingsForm
             } elseif ($state !== 'ok') {
                 $rows[] = $row('gray', 'Cron jobs', 'Not checked', 'Cron jobs haven\'t been checked yet. The check runs from Paymenter\'s cron job.');
             }
-            $hasScheduler = false;
+            if ($repair) { $rows[] = $repair; }
             foreach ($jobs['items'] ?? [] as $job) {
-                if (!is_array($job)) { continue; }
+                // Setup's item names the scheduler line it found ("Now:"), so the row prints no second copy.
+                if (!is_array($job) || ($repair && ($job['kind'] ?? null) === 'scheduler')) { continue; }
                 $kind = ($job['kind'] ?? null) === 'queue-worker' ? 'Queue worker' : 'Cron job';
-                $hasScheduler = $hasScheduler || ($job['kind'] ?? null) === 'scheduler';
                 $source = ($job['source'] ?? null) === 'systemd' ? ' (systemd ' . ($job['label'] ?? 'unit') . ')' : '';
                 // The line found now, in the same frame as the line to use. It wraps instead of scrolling so all of it shows,
                 // and keeps whitespace in its own span so the template's indentation stays out. Not copyable: it is the line to replace.
@@ -297,14 +298,9 @@ trait BuildsSettingsForm
                     default => $row('warning', $kind . $source, 'Needs setup', 'Has no lock file.', [...$command, Text::make('Replace it with:'), $this->command($fix)]),
                 };
                 if (($job['kind'] ?? null) === 'scheduler') {
-                    $found = $verdict['state'] === State::Ok
-                        ? $row('success', $kind . $source, 'OK', filled($job['lock'] ?? null) ? 'Uses lock file ' . $job['lock'] . '.' : 'Has no lock file.', $command)
-                        : $repair($kind . $source, $command);
+                    $found = $row('success', $kind . $source, 'OK', filled($job['lock'] ?? null) ? 'Uses lock file ' . $job['lock'] . '.' : 'Has no lock file.', $command);
                 }
                 $rows[] = $found;
-            }
-            if (!$hasScheduler && in_array($jobs['state'] ?? null, ['ok', 'stale'], true) && $verdict['state'] !== State::Ok) {
-                $rows[] = $repair('Cron job', []);
             }
         }
         foreach ($this->checks()['stores'] ?? [] as $store) {
