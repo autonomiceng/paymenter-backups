@@ -127,17 +127,19 @@ trait BuildsReadiness
             uasort($items, static fn ($a, $b) => ($a['tone'] === 'info') <=> ($b['tone'] === 'info'));
             $groups[$group] = $items;
         }
-        // A fix line (such as the cron line) is shown once per group, under its first item.
+        // Items with the same title and fixes are shown once. A fix line (such as the cron line) is shown once per
+        // group, under its first item.
         foreach ($groups as $group => $items) {
             $seen = [];
-            $titles = [];
+            $kept = [];
             foreach ($items as $id => $item) {
-                if (isset($titles[$item['title']])) {
-                    $groups[$group][$titles[$item['title']]]['scheduler'] = ($groups[$group][$titles[$item['title']]]['scheduler'] ?? false) || ($item['scheduler'] ?? false);
+                $key = $item['title'] . "\0" . json_encode(array_column($item['fixes'], 'code'));
+                if (isset($kept[$key])) {
+                    $groups[$group][$kept[$key]]['scheduler'] = ($groups[$group][$kept[$key]]['scheduler'] ?? false) || ($item['scheduler'] ?? false);
                     unset($groups[$group][$id]);
                     continue;
                 }
-                $titles[$item['title']] = $id;
+                $kept[$key] = $id;
                 $groups[$group][$id]['fixes'] = array_values(array_filter($item['fixes'], static function ($fix) use (&$seen) {
                     if (isset($seen[$fix['code']])) { return false; }
                     return $seen[$fix['code']] = true;

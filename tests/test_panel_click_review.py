@@ -83,7 +83,9 @@ if ($input['case'] === 'health') {
         array_filter(flatten(Filament\Schemas\Schema::make($page)->components($components)->getComponents()), fn ($component) => $component instanceof Filament\Infolists\Components\TextEntry)));
     $setup = $entries(array_map(fn ($item) => $call('setupItem', $item, 'setup'), array_merge(...array_values($call('setupGroups')))));
     echo json_encode(['setup' => $call('setupOpen'), 'items' => $setup, 'check' => $call('checkSteps')[0]['state']->label(),
-        'diagnostics' => array_values(array_column($rows, 'value')), 'shown' => array_values(array_map(fn ($row) => $entries($row['content']), $rows))]);
+        'diagnostics' => array_values(array_column($rows, 'value')), 'shown' => array_values(array_map(fn ($row) => $entries($row['content']), $rows)),
+        // The fix lines that Setup item renders under its text.
+        'fixes' => array_column($call('schedulerVerdict')['fix']['fixes'] ?? [], 'code')]);
 } elseif ($input['case'] === 'queue') {
     echo json_encode($call('queueLine'));
 } elseif ($input['case'] === 'details') {
@@ -228,6 +230,7 @@ class ClickReview(unittest.TestCase):
         locked = dict(line, id='locked', coordination='coordinated', reason=None, lock='/locks/scheduler.lock')
         stock = dict(line, id='stock', coordination='uncoordinated', reason='job-uncoordinated', lock=None)
         queue = dict(locked, id='queue', kind='queue-worker', lock='/locks/queue.lock')
+        unreadable = [dict(queue, id='queue-odd', coordination='unsupported', command='* * * * * odd-queue'), dict(line, id='odd', coordination='unsupported', lock=None)]
         cases = [  # name, readiness item, detected jobs (None: before the first scan), seconds since the last tick (None: never), Setup open, Cron job state
             ('healthy', None, [locked], 0, False, 'OK'),
             ('scheduler lock at 0644', {'code': 'job-lock-unsafe', 'detail': {'job': 'locked', 'lock': '/locks/scheduler.lock'}}, [locked], 0, True, 'Needs review'),
@@ -238,19 +241,29 @@ class ClickReview(unittest.TestCase):
             ('scheduler holds its lock', {'code': 'job-lock-busy', 'detail': {'job': 'locked'}}, [locked], 0, False, 'OK'),
             ('queue-only lock repair', {'code': 'job-lock-unsafe', 'detail': {'job': 'queue', 'lock': '/locks/queue.lock'}}, [locked, queue], 0, True, 'OK'),
             ('before the first scan', None, None, None, True, 'Not running'),
+            # Both titled "Backups can't read a cron job", with different replacements: the row keeps the scheduler's.
+            ('queue and scheduler lines unreadable', [{'code': 'job-unparseable', 'detail': {'job': 'queue-odd'}},
+                                                     {'code': 'job-unparseable', 'detail': {'job': 'odd'}}], unreadable, 0, True, 'Needs review'),
         ]
         for name, item, jobs, ago, setup, state in cases:
             with self.subTest(name):
-                readiness = {'state': 'waiting', 'items': [item]} if item else {'state': 'ready', 'items': []}
+                items = item if isinstance(item, list) else [item] if item else []
+                readiness = {'state': 'waiting' if items else 'ready', 'items': items}
                 tick = None if ago is None else time.time() - ago
-                overview = {'configuration': {'readiness': {'full-quiesced': readiness}, 'admission': {'full-quiesced': [item['code']] if item else []}},
+                overview = {'configuration': {'readiness': {'full-quiesced': readiness}, 'admission': {'full-quiesced': [entry['code'] for entry in items]}},
                             'scheduler': {'last_tick_at': tick, 'scheduled_tick_at': tick}}
-                result = self.page('cron', overview=overview, checks={} if jobs is None else {'jobs': {'state': 'ok', 'items': jobs}})
+                suggestions = {'scheduler': 'SCHEDULER-LINE', 'queue': 'QUEUE-LINE'}
+                result = self.page('cron', overview=overview, checks={} if jobs is None else {'jobs': {'state': 'ok', 'items': jobs, 'suggestions': suggestions}})
                 self.assertEqual((result['setup'], result['check']), (setup, state))
                 self.assertEqual(result['diagnostics'], [state], 'Full backup diagnostics must give the Cron job check\'s answer')
                 if state != 'OK':
-                    # The fix in diagnostics is Setup's own first item, title and text, as Setup lists the cron item first.
-                    self.assertEqual(result['shown'], [[result['items'][0]]])
+                    # The fix in diagnostics is one of Setup's own items, title and text, as Setup renders it.
+                    self.assertEqual(len(result['shown'][0]), 1)
+                    self.assertIn(result['shown'][0][0], result['items'])
+                if isinstance(item, list):
+                    self.assertEqual(len(result['items']), 2, 'Different job repairs stay separate in Setup')
+                    self.assertIn('SCHEDULER-LINE', result['fixes'])
+                    self.assertNotIn('QUEUE-LINE', result['fixes'], 'The Cron job row shows the scheduler\'s fix, not the queue\'s')
 
     def test_checks_and_create_backup_give_the_same_wait_reason(self):
         billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},
