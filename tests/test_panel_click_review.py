@@ -235,6 +235,12 @@ class ClickReview(unittest.TestCase):
         # The scheduler holds its own lock during an ordinary tick: a wait, not a fix.
         locked = dict(stock, id='locked', coordination='coordinated', reason=None, lock='/locks/scheduler.lock')
         self.assertEqual(answer('job-lock-busy', {'job': 'locked'}, {'jobs': {'state': 'ok', 'items': [locked]}}), (False, 'ok'))
+        # The scheduler's lock file recreated at 0644: Setup shows the chmod repair, so the check is not OK.
+        unsafe = {'job': 'locked', 'lock': '/locks/scheduler.lock'}
+        self.assertEqual(answer('job-lock-unsafe', unsafe, {'jobs': {'state': 'ok', 'items': [locked]}}), (True, 'needs_review'))
+        # The same repair for the queue worker's lock only: Setup shows it, but the cron job is fine.
+        queue = dict(locked, id='queue', kind='queue-worker', lock='/locks/queue.lock')
+        self.assertEqual(answer('job-lock-unsafe', {'job': 'queue', 'lock': '/locks/queue.lock'}, {'jobs': {'state': 'ok', 'items': [locked, queue]}}), (True, 'ok'))
 
     def test_checks_and_create_backup_give_the_same_wait_reason(self):
         billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},

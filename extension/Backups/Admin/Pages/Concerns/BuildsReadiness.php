@@ -69,7 +69,12 @@ trait BuildsReadiness
         $context = $this->readinessContext();
         $render = static function (array $item) use ($context): array {
             $rendered = Messages::readinessItem($item['code'], is_array($item['detail'] ?? null) ? $item['detail'] : [], $context + ['field' => $item['field'] ?? null]);
-            return $rendered + ['code' => $item['code'], 'id' => $item['code'] . ':' . md5(json_encode($item['detail'] ?? [])), 'page' => $item['page'] ?? false, 'advisory' => $item['advisory'] ?? false];
+            // The one place that decides an item is about Paymenter's cron job: its own codes, a finding on the
+            // scheduler's line (such as its lock file) or a fix that is the scheduler line. The Cron job check reads it.
+            $job = $item['detail']['job'] ?? null;
+            $scheduler = in_array($item['code'], self::CRON_CODES, true) || (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler')
+                || in_array($context['suggestions']['scheduler'], array_column($rendered['fixes'], 'code'), true);
+            return $rendered + ['scheduler' => $scheduler, 'code' => $item['code'], 'id' => $item['code'] . ':' . md5(json_encode($item['detail'] ?? [])), 'page' => $item['page'] ?? false, 'advisory' => $item['advisory'] ?? false];
         };
         if (!$this->initialized()) {
             $groups['all'][] = $render(['code' => 'installation-not-initialized', 'page' => true]);
@@ -126,8 +131,12 @@ trait BuildsReadiness
             $seen = [];
             $titles = [];
             foreach ($items as $id => $item) {
-                if (isset($titles[$item['title']])) { unset($groups[$group][$id]); continue; }
-                $titles[$item['title']] = true;
+                if (isset($titles[$item['title']])) {
+                    $groups[$group][$titles[$item['title']]]['scheduler'] = ($groups[$group][$titles[$item['title']]]['scheduler'] ?? false) || ($item['scheduler'] ?? false);
+                    unset($groups[$group][$id]);
+                    continue;
+                }
+                $titles[$item['title']] = $id;
                 $groups[$group][$id]['fixes'] = array_values(array_filter($item['fixes'], static function ($fix) use (&$seen) {
                     if (isset($seen[$fix['code']])) { return false; }
                     return $seen[$fix['code']] = true;
@@ -137,15 +146,11 @@ trait BuildsReadiness
         return array_map('array_values', $groups);
     }
 
-    /** The first Setup item that fixes Paymenter's cron job: its own item, or one whose fix is the scheduler line. The
-     * Cron job check reads Setup's list here, so the two never disagree. */
+    /** The first Setup item about Paymenter's cron job. The Cron job check reads Setup's list here, so the two never disagree. */
     private function schedulerFix(): ?array
     {
-        $line = $this->schedulerLine();
         foreach ($this->setupGroups() as $items) {
-            foreach ($items as $item) {
-                if (in_array($item['code'], self::CRON_CODES, true) || in_array($line, array_column($item['fixes'], 'code'), true)) { return $item; }
-            }
+            foreach ($items as $item) { if ($item['scheduler'] ?? false) { return $item; } }
         }
         return null;
     }
