@@ -81,12 +81,12 @@ trait BuildsReadiness
         // Nothing runs without Paymenter's cron job: its items become one item, first, and
         // checks that only the cron job can refresh stay quiet until it runs.
         $cronFresh = $this->schedulerFresh();
-        $cronCodes = $this->cronCodes();
+        $cronCodes = [];
         $engineStorageTest = false;
         foreach (array_keys(self::KINDS) as $mode) {
             foreach ($this->readiness($mode)['items'] as $item) {
                 if (($item['code'] ?? null) === 'installation-not-initialized' && !$this->initialized()) { continue; }
-                if (in_array($item['code'], self::CRON_CODES, true)) { continue; }
+                if (in_array($item['code'], self::CRON_CODES, true)) { $cronCodes[$item['code']] = true; continue; }
                 // Ordinary admission waits belong in Checks, not the setup checklist.
                 if (in_array($item['code'], self::TRANSIENT, true)) { continue; }
                 if (!$cronFresh && in_array($item['code'], self::CRON_QUIET, true)) { continue; }
@@ -113,7 +113,7 @@ trait BuildsReadiness
         if (!$engineStorageTest && $this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && $this->storageTestState() !== 'passed') {
             $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
         }
-        if ($this->initialized() && $this->overviewError === null && (!$cronFresh || isset($cronCodes['scheduler-missing']))) {
+        if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {
             array_unshift($groups['all'], $render(['code' => isset($cronCodes['scheduler-missing']) || !$cronCodes ? 'scheduler-missing' : 'billing-guard-stale', 'advisory' => !isset($cronCodes['scheduler-missing'])]));
         }
         // Blockers first, then waiting and advisory items.
@@ -137,22 +137,17 @@ trait BuildsReadiness
         return array_map('array_values', $groups);
     }
 
-    /** Paymenter's cron job codes from both types' readiness, and the Setup item for a scheduler line that needs a fix
-     * (under 'scheduler-job'). Setup and the Cron job check read them here, so they agree. */
-    private function cronCodes(): array
+    /** The first Setup item that fixes Paymenter's cron job: its own item, or one whose fix is the scheduler line. The
+     * Cron job check reads Setup's list here, so the two never disagree. */
+    private function schedulerFix(): ?array
     {
-        $codes = [];
-        $context = $this->readinessContext();
-        foreach (array_keys(self::KINDS) as $mode) {
-            foreach ($this->readiness($mode)['items'] as $item) {
-                if (in_array($item['code'], self::CRON_CODES, true)) { $codes[$item['code']] = true; continue; }
-                $job = $item['detail']['job'] ?? null;
-                if (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler') {
-                    $codes['scheduler-job'] ??= Messages::readinessItem($item['code'], $item['detail'], $context);
-                }
+        $line = $this->schedulerLine();
+        foreach ($this->setupGroups() as $items) {
+            foreach ($items as $item) {
+                if (in_array($item['code'], self::CRON_CODES, true) || in_array($line, array_column($item['fixes'], 'code'), true)) { return $item; }
             }
         }
-        return $codes;
+        return null;
     }
 
     private function hasItem(array $groups, string $code): bool

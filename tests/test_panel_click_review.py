@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 from paymenter_backups import discovery
@@ -214,19 +215,26 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(result['full']['state'], 'queued')
 
     def test_setup_and_the_cron_job_check_give_one_answer(self):
-        def answer(code, detail=None, checks=None):
+        def answer(code, detail=None, checks=None, ago=0):
             overview = {'configuration': {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': code, 'detail': detail or {}}]}},
-                                          'admission': {'full-quiesced': [code]}}}
+                                          'admission': {'full-quiesced': [code]}},
+                        'scheduler': {'last_tick_at': time.time() - ago, 'scheduled_tick_at': time.time() - ago}}
             steps = self.page('checks', overview=overview, checks=checks or {})['backups']['steps']
             return self.page('health', overview=overview, checks=checks or {})['setup'], next(step['state'] for step in steps if step['label'] == 'Cron job')
-        # The scheduler line with its lock file is found and ticks, but the billing time is stale: no cron fix in Setup.
-        self.assertEqual(answer('billing-guard-stale'), (False, 'needs_review'))
+        # The scheduler line with its lock file is found and ticks, but the billing time is stale, also 200 s after the last tick.
+        self.assertEqual(answer('billing-guard-stale'), (True, 'needs_review'))
+        self.assertEqual(answer('billing-guard-stale', ago=200), (True, 'needs_review'))
         # A ticking scheduler without a line Backups can read: Setup has the fix, so the check is not OK.
         self.assertEqual(answer('scheduler-missing'), (True, 'needs_review'))
         # Paymenter's stock schedule:run line without a lock file: Setup asks for one, so the check is not OK.
         stock = {'id': 'stock', 'kind': 'scheduler', 'coordination': 'uncoordinated', 'reason': 'job-uncoordinated', 'source': 'crontab',
                  'command': '* * * * * php /app/artisan schedule:run', 'lock': None, 'label': 'line 1'}
         self.assertEqual(answer('job-uncoordinated', {'job': 'stock'}, {'jobs': {'state': 'ok', 'items': [stock]}}), (True, 'needs_review'))
+        # Legacy settings without detected lock paths: the fix names no job, and both still show it.
+        self.assertEqual(answer('job-locks-unverified'), (True, 'needs_review'))
+        # The scheduler holds its own lock during an ordinary tick: a wait, not a fix.
+        locked = dict(stock, id='locked', coordination='coordinated', reason=None, lock='/locks/scheduler.lock')
+        self.assertEqual(answer('job-lock-busy', {'job': 'locked'}, {'jobs': {'state': 'ok', 'items': [locked]}}), (False, 'ok'))
 
     def test_checks_and_create_backup_give_the_same_wait_reason(self):
         billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},
