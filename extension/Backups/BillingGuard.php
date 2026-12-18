@@ -14,7 +14,12 @@ final class BillingGuard
         $rows = \App\Models\Setting::whereNull('settingable_type')->whereIn('key', ['cronjob_time', 'timezone'])->pluck('value', 'key')->all();
         if (!isset($rows['cronjob_time'])) { throw new RuntimeException('billing-settings-unreadable'); }
         $billing = ['daily_time' => $rows['cronjob_time'], 'timezone' => $rows['timezone'] ?? config('app.timezone', 'UTC')];
-        $matches = array_filter($schedule->events(), static fn ($event) => isset($event->command) && str_contains($event->command, app(CronJob::class)->getName()));
+        // Paymenter runs its cron job daily at this time. Another event for the same command, such as a catch-up that runs
+        // only after a missed day, waits while a full backup pauses the scheduler, so it sets no billing time.
+        [$hour, $minute] = array_map('intval', explode(':', $billing['daily_time'] . ':0'));
+        $daily = $minute . ' ' . $hour . ' * * *';
+        $matches = array_filter($schedule->events(), static fn ($event) => isset($event->command) && $event->expression === $daily
+            && str_contains($event->command, app(CronJob::class)->getName()));
         if (count($matches) !== 1) { throw new RuntimeException('billing-event-unverified'); }
         $event = array_values($matches)[0];
         $timezone = $event->timezone instanceof \DateTimeZone ? $event->timezone->getName() : ($event->timezone ?: date_default_timezone_get());

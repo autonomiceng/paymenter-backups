@@ -81,12 +81,12 @@ trait BuildsReadiness
         // Nothing runs without Paymenter's cron job: its items become one item, first, and
         // checks that only the cron job can refresh stay quiet until it runs.
         $cronFresh = $this->schedulerFresh();
-        $cronCodes = [];
+        $cronCodes = $this->cronCodes();
         $engineStorageTest = false;
         foreach (array_keys(self::KINDS) as $mode) {
             foreach ($this->readiness($mode)['items'] as $item) {
                 if (($item['code'] ?? null) === 'installation-not-initialized' && !$this->initialized()) { continue; }
-                if (in_array($item['code'], self::CRON_CODES, true)) { $cronCodes[$item['code']] = true; continue; }
+                if (in_array($item['code'], self::CRON_CODES, true)) { continue; }
                 // Ordinary admission waits belong in Checks, not the setup checklist.
                 if (in_array($item['code'], self::TRANSIENT, true)) { continue; }
                 if (!$cronFresh && in_array($item['code'], self::CRON_QUIET, true)) { continue; }
@@ -113,7 +113,7 @@ trait BuildsReadiness
         if (!$engineStorageTest && $this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && $this->storageTestState() !== 'passed') {
             $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
         }
-        if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {
+        if ($this->initialized() && $this->overviewError === null && (!$cronFresh || isset($cronCodes['scheduler-missing']))) {
             array_unshift($groups['all'], $render(['code' => isset($cronCodes['scheduler-missing']) || !$cronCodes ? 'scheduler-missing' : 'billing-guard-stale', 'advisory' => !isset($cronCodes['scheduler-missing'])]));
         }
         // Blockers first, then waiting and advisory items.
@@ -135,6 +135,18 @@ trait BuildsReadiness
             }
         }
         return array_map('array_values', $groups);
+    }
+
+    /** Paymenter's cron job codes from both types' readiness. Setup and the Cron job check read them here, so they agree. */
+    private function cronCodes(): array
+    {
+        $codes = [];
+        foreach (array_keys(self::KINDS) as $mode) {
+            foreach ($this->readiness($mode)['items'] as $item) {
+                if (in_array($item['code'], self::CRON_CODES, true)) { $codes[$item['code']] = true; }
+            }
+        }
+        return $codes;
     }
 
     private function hasItem(array $groups, string $code): bool

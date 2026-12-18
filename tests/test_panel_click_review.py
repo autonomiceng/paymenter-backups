@@ -213,6 +213,17 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(result['full_blockers'], [])
         self.assertEqual(result['full']['state'], 'queued')
 
+    def test_setup_and_the_cron_job_check_give_one_answer(self):
+        def answer(code):
+            overview = {'configuration': {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': code}]}},
+                                          'admission': {'full-quiesced': [code]}}}
+            steps = self.page('checks', overview=overview)['backups']['steps']
+            return self.page('health', overview=overview)['setup'], next(step['state'] for step in steps if step['label'] == 'Cron job')
+        # The scheduler line with its lock file is found and ticks, but the billing time is stale: no cron fix in Setup.
+        self.assertEqual(answer('billing-guard-stale'), (False, 'needs_review'))
+        # A ticking scheduler without a line Backups can read: Setup has the fix, so the check is not OK.
+        self.assertEqual(answer('scheduler-missing'), (True, 'needs_review'))
+
     def test_checks_and_create_backup_give_the_same_wait_reason(self):
         billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},
                    'admission': {'full-quiesced': ['billing-window-protected']}}
