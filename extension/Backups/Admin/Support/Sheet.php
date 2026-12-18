@@ -22,9 +22,10 @@ final class Sheet
         return Section::make($title)->extraAttributes(['class' => 'domains-sec']);
     }
 
-    public static function row(TextEntry $entry, array $actions = []): Flex
+    /** A labelled row. $inline false puts the label above, for narrow places such as the rail. */
+    public static function row(TextEntry $entry, array $actions = [], bool $inline = true): Flex
     {
-        $children = [$entry->inlineLabel()->grow()];
+        $children = [$entry->inlineLabel($inline)->grow()];
         if ($actions) { $children[] = Actions::make($actions)->grow(false); }
         $row = Flex::make($children)->from('md')->extraAttributes(['class' => 'domains-row']);
         return $actions ? $row : $row->hiddenWhenAllChildComponentsHidden();

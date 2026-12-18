@@ -263,7 +263,7 @@ trait BuildsSettingsForm
         ];
         // A scheduler that needs a fix shows Setup's own item, rendered as Setup renders it, whatever the scan found.
         $repair = $verdict['state'] === State::Ok ? null : $row('warning', 'Cron job', $verdict['state']->label(), $verdict['fix'] ? '' : $verdict['reason'],
-            $verdict['fix'] ? [$this->setupItem($verdict['fix'], 'diagnostics')] : []);
+            $verdict['fix'] ? [$this->setupItem($verdict['fix'], 'diagnostics', false)] : []);
         if (!is_array($jobs)) {
             $rows[] = $row('gray', 'Cron jobs', 'Not checked', 'Cron jobs haven\'t been checked yet. The check runs from Paymenter\'s cron job.');
             if ($repair) { $rows[] = $repair; }

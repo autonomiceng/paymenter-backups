@@ -25,7 +25,7 @@ use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet as PanelSheet;
 trait BuildsPageContent
 {
     /** One setup row: title, explanation, exact fixes and the existing actions. */
-    private function setupItem(array $item, string $prefix): Component
+    private function setupItem(array $item, string $prefix, bool $inline = true): Component
     {
         $children = [];
         foreach ($item['fixes'] as $fix) {
@@ -44,7 +44,7 @@ trait BuildsPageContent
             };
         }
         return Sheet::row(TextEntry::make($prefix . '_' . $item['code'])->label($item['title'])
-            ->state($item['text'])->belowContent([Group::make($children)->grow()->maxWidth('full')]), $actions);
+            ->state($item['text'])->belowContent([Group::make($children)->grow()->maxWidth('full')]), $actions, $inline);
     }
 
     public function content(Schema $schema): Schema
