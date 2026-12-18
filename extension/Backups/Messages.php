@@ -676,6 +676,9 @@ final class Messages
             case 'scheduler-missing':
             case 'billing-guard-stale':
                 $last = $context['last_tick'] ?? null;
+                if ($code === 'billing-guard-stale' && ($context['cron_fresh'] ?? false)) {
+                    return $item('Paymenter\'s billing check is out of date', 'Full backups wait until the cron job records Paymenter\'s billing time again. Check when it last ran, then look in the Laravel log.');
+                }
                 if ($context['cron_fresh'] ?? false) {
                     return $item('Find Paymenter\'s cron job', 'Paymenter\'s scheduler runs, but not from a cron job Backups can read for ' . ($user ?: 'the site user') . '. Full backups need to pause it with a lock file.', $scheduler);
                 }

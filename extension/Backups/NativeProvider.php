@@ -13,7 +13,12 @@ final class NativeProvider extends \Illuminate\Support\ServiceProvider
             $schedule->call(function () use ($schedule) {
                 try {
                     try { BillingGuard::refresh($schedule); }
-                    catch (\Throwable $guardError) { /* Capture fails closed; offline recovery still runs. */ }
+                    catch (\Throwable $guardError) {
+                        // Capture fails closed; offline recovery still runs. Only our own codes reach the log.
+                        $code = preg_match('/^[a-z][a-z-]*$/', $guardError->getMessage()) ? $guardError->getMessage() : 'billing-guard-unavailable';
+                        try { \Illuminate\Support\Facades\Log::warning('Backups billing time unavailable', ['code' => $code]); }
+                        catch (\Throwable) { /* Best effort: the tick still runs. */ }
+                    }
                     Runtime::command(['tick', '--execute', '--scheduled'], null, 30);
                 } catch (\Throwable $error) {
                     // Never let backup configuration/recovery prevent native scheduler events.

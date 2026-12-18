@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 from paymenter_backups import discovery
@@ -74,6 +75,17 @@ $panelRows = function (array $sections) use ($page, $part) {
 };
 if ($input['case'] === 'health') {
     echo json_encode(['setup' => $call('setupOpen'), 'full_blockers' => $call('blockers', 'full-quiesced'), 'full' => $call('typeCheck', 'full-quiesced'), 'create' => $call('createInfoLine', 'full-quiesced')]);
+} elseif ($input['case'] === 'cron') {
+    // The Cron job check and its Full backup diagnostics rows, beside whether Setup is open.
+    $rows = array_filter($call('detectedRows'), fn ($row) => $row['label'] === 'Cron job' || str_starts_with($row['label'], 'Cron job ('));
+    // Each Setup item as Setup renders it, and each Cron job row's rendered items: title and text.
+    $entries = fn (array $components) => array_values(array_map(fn ($entry) => [$entry->getLabel(), $entry->getState()],
+        array_filter(flatten(Filament\Schemas\Schema::make($page)->components($components)->getComponents()), fn ($component) => $component instanceof Filament\Infolists\Components\TextEntry)));
+    $setup = $entries(array_map(fn ($item) => $call('setupItem', $item, 'setup'), array_merge(...array_values($call('setupGroups')))));
+    echo json_encode(['setup' => $call('setupOpen'), 'items' => $setup, 'check' => $call('checkSteps')[0]['state']->label(),
+        'diagnostics' => array_values(array_column($rows, 'value')), 'shown' => array_values(array_map(fn ($row) => $entries($row['content']), $rows)),
+        // The fix lines that Setup item renders under its text.
+        'fixes' => array_column($call('schedulerVerdict')['fix']['fixes'] ?? [], 'code')]);
 } elseif ($input['case'] === 'queue') {
     echo json_encode($call('queueLine'));
 } elseif ($input['case'] === 'details') {
@@ -212,6 +224,46 @@ class ClickReview(unittest.TestCase):
         self.assertFalse(result['setup'], 'An ordinary cron tick must not open Setup needed')
         self.assertEqual(result['full_blockers'], [])
         self.assertEqual(result['full']['state'], 'queued')
+
+    def test_setup_the_cron_job_check_and_diagnostics_give_one_answer(self):
+        line = {'kind': 'scheduler', 'source': 'crontab', 'command': '* * * * * php /app/artisan schedule:run', 'label': 'line 1'}
+        locked = dict(line, id='locked', coordination='coordinated', reason=None, lock='/locks/scheduler.lock')
+        stock = dict(line, id='stock', coordination='uncoordinated', reason='job-uncoordinated', lock=None)
+        queue = dict(locked, id='queue', kind='queue-worker', lock='/locks/queue.lock')
+        unreadable = [dict(queue, id='queue-odd', coordination='unsupported', command='* * * * * odd-queue'), dict(line, id='odd', coordination='unsupported', lock=None)]
+        cases = [  # name, readiness item, detected jobs (None: before the first scan), seconds since the last tick (None: never), Setup open, Cron job state
+            ('healthy', None, [locked], 0, False, 'OK'),
+            ('scheduler lock at 0644', {'code': 'job-lock-unsafe', 'detail': {'job': 'locked', 'lock': '/locks/scheduler.lock'}}, [locked], 0, True, 'Needs review'),
+            ('stock line without a lock file', {'code': 'job-uncoordinated', 'detail': {'job': 'stock'}}, [stock], 0, True, 'Needs review'),
+            ('scheduler missing', {'code': 'scheduler-missing'}, [], 0, True, 'Needs review'),
+            ('stale billing time', {'code': 'billing-guard-stale'}, [locked], 0, True, 'Needs review'),
+            ('stale billing time 200 s after the tick', {'code': 'billing-guard-stale'}, [locked], 200, True, 'Needs review'),
+            ('scheduler holds its lock', {'code': 'job-lock-busy', 'detail': {'job': 'locked'}}, [locked], 0, False, 'OK'),
+            ('queue-only lock repair', {'code': 'job-lock-unsafe', 'detail': {'job': 'queue', 'lock': '/locks/queue.lock'}}, [locked, queue], 0, True, 'OK'),
+            ('before the first scan', None, None, None, True, 'Not running'),
+            # Both titled "Backups can't read a cron job", with different replacements: the row keeps the scheduler's.
+            ('queue and scheduler lines unreadable', [{'code': 'job-unparseable', 'detail': {'job': 'queue-odd'}},
+                                                     {'code': 'job-unparseable', 'detail': {'job': 'odd'}}], unreadable, 0, True, 'Needs review'),
+        ]
+        for name, item, jobs, ago, setup, state in cases:
+            with self.subTest(name):
+                items = item if isinstance(item, list) else [item] if item else []
+                readiness = {'state': 'waiting' if items else 'ready', 'items': items}
+                tick = None if ago is None else time.time() - ago
+                overview = {'configuration': {'readiness': {'full-quiesced': readiness}, 'admission': {'full-quiesced': [entry['code'] for entry in items]}},
+                            'scheduler': {'last_tick_at': tick, 'scheduled_tick_at': tick}}
+                suggestions = {'scheduler': 'SCHEDULER-LINE', 'queue': 'QUEUE-LINE'}
+                result = self.page('cron', overview=overview, checks={} if jobs is None else {'jobs': {'state': 'ok', 'items': jobs, 'suggestions': suggestions}})
+                self.assertEqual((result['setup'], result['check']), (setup, state))
+                self.assertEqual(result['diagnostics'], [state], 'Full backup diagnostics must give the Cron job check\'s answer')
+                if state != 'OK':
+                    # The fix in diagnostics is one of Setup's own items, title and text, as Setup renders it.
+                    self.assertEqual(len(result['shown'][0]), 1)
+                    self.assertIn(result['shown'][0][0], result['items'])
+                if isinstance(item, list):
+                    self.assertEqual(len(result['items']), 2, 'Different job repairs stay separate in Setup')
+                    self.assertIn('SCHEDULER-LINE', result['fixes'])
+                    self.assertNotIn('QUEUE-LINE', result['fixes'], 'The Cron job row shows the scheduler\'s fix, not the queue\'s')
 
     def test_checks_and_create_backup_give_the_same_wait_reason(self):
         billing = {'readiness': {'full-quiesced': {'state': 'waiting', 'items': [{'code': 'billing-window-protected'}]}},

@@ -2,6 +2,7 @@
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 
 trait BuildsReadiness
 {
@@ -69,7 +70,12 @@ trait BuildsReadiness
         $context = $this->readinessContext();
         $render = static function (array $item) use ($context): array {
             $rendered = Messages::readinessItem($item['code'], is_array($item['detail'] ?? null) ? $item['detail'] : [], $context + ['field' => $item['field'] ?? null]);
-            return $rendered + ['code' => $item['code'], 'id' => $item['code'] . ':' . md5(json_encode($item['detail'] ?? [])), 'page' => $item['page'] ?? false, 'advisory' => $item['advisory'] ?? false];
+            // The one place that decides an item is about Paymenter's cron job: its own codes, a finding on the
+            // scheduler's line (such as its lock file) or a fix that is the scheduler line. The Cron job check reads it.
+            $job = $item['detail']['job'] ?? null;
+            $scheduler = in_array($item['code'], self::CRON_CODES, true) || (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler')
+                || in_array($context['suggestions']['scheduler'], array_column($rendered['fixes'], 'code'), true);
+            return $rendered + ['scheduler' => $scheduler, 'code' => $item['code'], 'id' => $item['code'] . ':' . md5(json_encode($item['detail'] ?? [])), 'page' => $item['page'] ?? false, 'advisory' => $item['advisory'] ?? false];
         };
         if (!$this->initialized()) {
             $groups['all'][] = $render(['code' => 'installation-not-initialized', 'page' => true]);
@@ -121,13 +127,19 @@ trait BuildsReadiness
             uasort($items, static fn ($a, $b) => ($a['tone'] === 'info') <=> ($b['tone'] === 'info'));
             $groups[$group] = $items;
         }
-        // A fix line (such as the cron line) is shown once per group, under its first item.
+        // Items with the same title and fixes are shown once. A fix line (such as the cron line) is shown once per
+        // group, under its first item.
         foreach ($groups as $group => $items) {
             $seen = [];
-            $titles = [];
+            $kept = [];
             foreach ($items as $id => $item) {
-                if (isset($titles[$item['title']])) { unset($groups[$group][$id]); continue; }
-                $titles[$item['title']] = true;
+                $key = $item['title'] . "\0" . json_encode(array_column($item['fixes'], 'code'));
+                if (isset($kept[$key])) {
+                    $groups[$group][$kept[$key]]['scheduler'] = ($groups[$group][$kept[$key]]['scheduler'] ?? false) || ($item['scheduler'] ?? false);
+                    unset($groups[$group][$id]);
+                    continue;
+                }
+                $kept[$key] = $id;
                 $groups[$group][$id]['fixes'] = array_values(array_filter($item['fixes'], static function ($fix) use (&$seen) {
                     if (isset($seen[$fix['code']])) { return false; }
                     return $seen[$fix['code']] = true;
@@ -135,6 +147,23 @@ trait BuildsReadiness
             }
         }
         return array_map('array_values', $groups);
+    }
+
+    /** Paymenter's cron job as one verdict, from its last tick and the first Setup item about it (its fix). The Cron job check
+     * and its Full backup diagnostics row both show it, so they agree with Setup and each other. */
+    private function schedulerVerdict(): array
+    {
+        $last = $this->lastScheduledTick();
+        $fix = null;
+        foreach ($this->setupGroups() as $items) {
+            foreach ($items as $item) { if ($fix === null && ($item['scheduler'] ?? false)) { $fix = $item; } }
+        }
+        return ['at' => $last === null ? null : (int) $last, 'fix' => $fix] + match (true) {
+            $last === null => ['state' => State::NotRunning, 'reason' => 'It hasn\'t run yet. Setup shows the fix.'],
+            !$this->schedulerFresh() => ['state' => State::NotRunning, 'reason' => 'It stopped running. Setup shows the fix.'],
+            $fix !== null => ['state' => State::NeedsReview, 'reason' => rtrim($fix['title'], '.') . '. Setup shows the fix.'],
+            default => ['state' => State::Ok, 'reason' => null],
+        };
     }
 
     private function hasItem(array $groups, string $code): bool

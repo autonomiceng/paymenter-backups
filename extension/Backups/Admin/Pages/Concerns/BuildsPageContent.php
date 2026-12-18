@@ -25,7 +25,7 @@ use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet as PanelSheet;
 trait BuildsPageContent
 {
     /** One setup row: title, explanation, exact fixes and the existing actions. */
-    private function setupItem(array $item, string $prefix): Component
+    private function setupItem(array $item, string $prefix, bool $inline = true): Component
     {
         $children = [];
         foreach ($item['fixes'] as $fix) {
@@ -44,7 +44,7 @@ trait BuildsPageContent
             };
         }
         return Sheet::row(TextEntry::make($prefix . '_' . $item['code'])->label($item['title'])
-            ->state($item['text'])->belowContent([Group::make($children)->grow()->maxWidth('full')]), $actions);
+            ->state($item['text'])->belowContent([Group::make($children)->grow()->maxWidth('full')]), $actions, $inline);
     }
 
     public function content(Schema $schema): Schema
@@ -167,7 +167,8 @@ trait BuildsPageContent
     {
         $cronOnly = function () {
             $items = array_merge(...array_values($this->setupGroups()));
-            return $items && !array_filter($items, static fn ($item) => !in_array($item['code'], self::CRON_CODES, true));
+            // The billing-time item has no cron line to add, so it keeps the general heading.
+            return $items && !array_filter($items, static fn ($item) => !in_array($item['code'], self::CRON_CODES, true) || !$item['fixes']);
         };
         return Sheet::section(fn () => $cronOnly() ? 'Fix the cron job' : 'Setup needed')->id('setup')
             ->schema(function () {
@@ -408,12 +409,7 @@ trait BuildsPageContent
      * optional copy) has no state of its own, so it draws no mark. */
     private function checkSteps(): array
     {
-        $last = $this->lastScheduledTick();
-        $steps = [match (true) {
-            $last === null => ['label' => 'Cron job', 'state' => State::NotRunning, 'reason' => 'It hasn\'t run yet. Setup shows the fix.'],
-            $this->schedulerFresh() => ['label' => 'Cron job', 'state' => State::Ok, 'at' => (int) $last],
-            default => ['label' => 'Cron job', 'state' => State::NotRunning, 'at' => (int) $last, 'reason' => 'It stopped running. Setup shows the fix.'],
-        }];
+        $steps = [['label' => 'Cron job'] + $this->schedulerVerdict()];
         if ($this->overviewError !== null) { return $steps; }
         foreach (['full-quiesced', 'database-online'] as $mode) {
             // An Off type is left out whatever its readiness: Schedule already says Off, and the head warns when both are.
