@@ -147,7 +147,7 @@ trait BuildsReadiness
         return array_map('array_values', $groups);
     }
 
-    /** Paymenter's cron job as one verdict, from its last tick and the first Setup item about it. The Cron job check
+    /** Paymenter's cron job as one verdict, from its last tick and the first Setup item about it (its fix). The Cron job check
      * and its Full backup diagnostics row both show it, so they agree with Setup and each other. */
     private function schedulerVerdict(): array
     {
@@ -156,7 +156,7 @@ trait BuildsReadiness
         foreach ($this->setupGroups() as $items) {
             foreach ($items as $item) { if ($fix === null && ($item['scheduler'] ?? false)) { $fix = $item; } }
         }
-        return ['at' => $last === null ? null : (int) $last] + match (true) {
+        return ['at' => $last === null ? null : (int) $last, 'fix' => $fix] + match (true) {
             $last === null => ['state' => State::NotRunning, 'reason' => 'It hasn\'t run yet. Setup shows the fix.'],
             !$this->schedulerFresh() => ['state' => State::NotRunning, 'reason' => 'It stopped running. Setup shows the fix.'],
             $fix !== null => ['state' => State::NeedsReview, 'reason' => rtrim($fix['title'], '.') . '. Setup shows the fix.'],

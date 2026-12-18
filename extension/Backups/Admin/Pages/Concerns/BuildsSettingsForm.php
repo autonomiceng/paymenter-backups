@@ -261,6 +261,9 @@ trait BuildsSettingsForm
         $row = static fn (string $tone, string $label, string $value, string $detail, array $lines = []) => [
             'label' => $label, 'color' => $tone, 'value' => $value, 'detail' => $detail, 'content' => $lines,
         ];
+        // A scheduler that needs a fix shows Setup's item for it as it is: its title, the line found, then its fix.
+        $repair = fn (string $label, array $found) => $row('warning', $label, $verdict['state']->label(), $verdict['fix']['title'] ?? $verdict['reason'], [...$found,
+            ...array_merge(...array_map(fn ($fix) => [...($fix['lead'] ? [Text::make($fix['lead'])] : []), $this->command($fix['code'])], $verdict['fix']['fixes'] ?? []))]);
         if (!is_array($jobs)) {
             $rows[] = $row('gray', 'Cron jobs', 'Not checked', 'Cron jobs haven\'t been checked yet. The check runs from Paymenter\'s cron job.');
         } else {
@@ -293,15 +296,15 @@ trait BuildsSettingsForm
                     'unsupported' => $row('warning', $kind . $source, 'Needs setup', 'Backups can\'t read this line.', [...$command, Text::make('Replace it with:'), $this->command($fix)]),
                     default => $row('warning', $kind . $source, 'Needs setup', 'Has no lock file.', [...$command, Text::make('Replace it with:'), $this->command($fix)]),
                 };
-                // The scheduler's state is the Cron job check's verdict; the row keeps what was found and its fix.
                 if (($job['kind'] ?? null) === 'scheduler') {
-                    $found = ['color' => $verdict['state'] === State::Ok ? 'success' : 'warning', 'value' => $verdict['state']->label(),
-                        'detail' => trim($found['detail'] . ' ' . ($verdict['reason'] ?? ''))] + $found;
+                    $found = $verdict['state'] === State::Ok
+                        ? $row('success', $kind . $source, 'OK', filled($job['lock'] ?? null) ? 'Uses lock file ' . $job['lock'] . '.' : 'Has no lock file.', $command)
+                        : $repair($kind . $source, $command);
                 }
                 $rows[] = $found;
             }
-            if (!$hasScheduler && in_array($jobs['state'] ?? null, ['ok', 'stale'], true)) {
-                $rows[] = $row('warning', 'Cron job', $verdict['state']->label(), 'No cron job runs Paymenter\'s scheduler. Add this line to the crontab of ' . $user . ':', [$this->command($this->schedulerLine())]);
+            if (!$hasScheduler && in_array($jobs['state'] ?? null, ['ok', 'stale'], true) && $verdict['state'] !== State::Ok) {
+                $rows[] = $repair('Cron job', []);
             }
         }
         foreach ($this->checks()['stores'] ?? [] as $store) {
