@@ -15,7 +15,7 @@ class Backups extends Extension
     {
         $route = Admin\Pages\Backups::getRouteName();
         return [['name' => 'backup_settings', 'type' => 'placeholder',
-            'label' => Messages::settingsPointer(\Illuminate\Support\Facades\Route::has($route) ? route($route) : null)]];
+            'label' => Messages::settingsPointer(\Illuminate\Support\Facades\Route::has($route) ? route($route, ['tab' => 'settings']) : null)]];
     }
 
     public function installed()

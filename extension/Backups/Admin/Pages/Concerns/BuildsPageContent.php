@@ -66,8 +66,10 @@ trait BuildsPageContent
             Tabs::make('Backups')
                 ->contained(false)
                 ->persistTabInQueryString('tab')
+                // The header sits outside the tabs, which switch without a server request.
+                ->extraAlpineAttributes(['x-effect' => 'backupsTab = tab'])
                 ->tabs([
-                    Tab::make('Backups')->id('backups')->schema([
+                    Tab::make('Backups')->id('backups')->key('backups', isInheritable: false)->schema([
                         PanelSheet::split([
                             $this->setupSection(),
                             // Each section is its own sheet column, so the sheet draws the line between them.
@@ -76,7 +78,7 @@ trait BuildsPageContent
                         ], [Group::make(fn () => [$this->checksSection()->toSchema()->id('checks')])], 'sheet'),
                         EmbeddedTable::make(),
                     ]),
-                    Tab::make('Settings')->id('settings')->schema([
+                    Tab::make('Settings')->id('settings')->key('settings', isInheritable: false)->schema([
                         EmbeddedSchema::make('settingsForm'),
                     ]),
                     Tab::make('Help')->id('help')->schema([Sheet::make($this->helpSections())]),

@@ -508,8 +508,8 @@ if ($mode === 'upload') {
     // The native card only links to the Backups page; it is not a setting and Save never stores it.
     $pointer = (new Paymenter\Extensions\Others\Backups\Backups)->getConfig();
     check(count($pointer) === 1 && $pointer[0]['name'] === 'backup_settings' && $pointer[0]['type'] === 'placeholder', 'Native settings card is not a single pointer');
-    check(str_contains($native->html(), 'Edit them on the ')
-        && str_contains($native->html(), 'href="' . e(Paymenter\Extensions\Others\Backups\Admin\Pages\Backups::getUrl()) . '"'), 'Native settings card does not link to the Backups page');
+    $settingsUrl = Paymenter\Extensions\Others\Backups\Admin\Pages\Backups::getUrl(['tab' => 'settings']);
+    check(str_contains($native->html(), 'href="' . e($settingsUrl) . '"'), 'Native settings card does not link to the Settings tab');
     $lifecycleRows = Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record);
     $privateHashes = static function () use ($root): array {
         $hashes = [];
