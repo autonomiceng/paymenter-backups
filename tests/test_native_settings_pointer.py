@@ -1,4 +1,4 @@
-"""The native Extension Settings card points at the Backups page and holds no setting."""
+"""The native Extension Settings card points at the Settings tab and holds no setting."""
 import json
 import os
 import pathlib
@@ -27,7 +27,10 @@ namespace Paymenter\Extensions\Others\Backups\Admin\Pages {
     final class Backups { public static function getRouteName(): string { return 'filament.admin.pages.backups'; } }
 }
 namespace {
-    function route($name) { return 'https://billing.example.com/admin/' . ($name === 'filament.admin.pages.backups' ? 'backups?a="&b' : 'wrong'); }
+    function route($name, array $parameters = []) {
+        $path = $name === 'filament.admin.pages.backups' ? 'backups' : 'wrong';
+        return 'https://billing.example.com/admin/' . $path . '?a="&' . http_build_query($parameters);
+    }
     require $argv[1];
     require $argv[2];
     $describe = static fn (array $config): array => array_map(static fn (array $item): array => array_map(
@@ -48,13 +51,13 @@ class NativeSettingsPointerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
         return json.loads(result.stdout)
 
-    def test_card_links_to_the_backups_page_route(self):
+    def test_card_links_to_the_settings_tab(self):
         enabled = self.config()['enabled']
         self.assertEqual(len(enabled), 1)
         card = enabled[0]
         self.assertEqual((card['name'], card['type']), ('backup_settings', 'placeholder'))
-        # The link goes to the Backups page route, with the URL safely escaped.
-        self.assertIn('href="https://billing.example.com/admin/backups?a=&quot;&amp;b"', card['label']['html'])
+        # Open Settings directly and escape the entire URL.
+        self.assertIn('href="https://billing.example.com/admin/backups?a=&quot;&amp;tab=settings"', card['label']['html'])
 
     def test_card_names_the_page_when_its_route_is_not_registered(self):
         # Paymenter registers extension pages only while the extension is enabled.

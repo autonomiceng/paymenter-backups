@@ -45,7 +45,7 @@ trait QueuesBackupActions
 
     protected function getHeaderActions(): array
     {
-        return [$this->createBackupAction()];
+        return [$this->createBackupAction()->extraAttributes(['x-cloak' => true, 'x-show' => "backupsTab === 'backups'"])];
     }
 
     /** A type that can start now, database first because it never takes the site offline. */
