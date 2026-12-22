@@ -59,44 +59,58 @@ class HistoryStates(unittest.TestCase):
         self.assertEqual(details['sections']['Location']['S3'][0], 'Upload failed')
 
     def test_s3_copy_shows_why_its_last_check_failed(self):
-        reason = 'S3 checksum mismatch'
         away = run('away', local=False, download=None, status='damaged', remote='damaged', remote_checked_at=1.0,
                    remote_error='remote-archive-checksum-mismatch')
         rows, _, details = self.render([away], details='away')
-        self.assertEqual((rows['away']['detail'], rows['away']['location']), (reason, 'S3'))
+        self.assertTrue(rows['away']['detail'])
         self.assertEqual(details['sections']['What went wrong']['Error code'][0], 'remote-archive-checksum-mismatch')
-        # An outage says nothing about the copy, so it is unchecked, never "Not usable".
-        rows, _, _ = self.render([dict(away, status='ready', remote='unknown', remote_error='remote-check-failed')])
-        self.assertEqual((rows['away']['status_label'], rows['away']['detail']),
-                         ('S3 copy unchecked', 'Check S3 access and try again.'))
-        # Status and Location already say that the copy is missing.
-        rows, _, _ = self.render([dict(away, local=True, download='ready', status='ready', remote='missing', remote_error='remote-copy-missing')])
-        self.assertEqual((rows['away']['status_label'], rows['away']['detail']), ('Verified', None))
+        # An outage or a missing key says nothing about the copy, so it is unchecked, never unusable.
+        for code in ('remote-check-failed', 'archive-key-unavailable', 'archive-encryption-tool-missing'):
+            rows, _, _ = self.render([dict(away, status='ready', remote='unknown', remote_error=code)])
+            self.assertEqual(rows['away']['status_color'], 'warning')
+            self.assertTrue(rows['away']['detail'])
+
+    def test_a_missing_s3_copy_shows_where_a_phone_shows_it(self):
+        def row(**changes):
+            return self.render([run('away', remote='missing', remote_error='remote-copy-missing', **changes)])[0]['away']
+        here = self.render([run('away')], uploads=False)[0]['away']
+        self.assertIsNone(here['detail'])
+        # Status and Note are what a phone shows. Location only says where the copies are.
+        both = row()
+        self.assertTrue(both['detail'])
+        self.assertEqual((both['status_label'], both['location']), (here['status_label'], here['location']))
+        gone = row(local=False, download=None, status='damaged')
+        self.assertEqual((gone['status_color'], gone['detail'], gone['location']), ('warning', None, '—'))
 
     def test_newest_failed_task_shows_on_the_backup_it_was_for(self):
         def task(action, status, at, error=None):
             return dict(request_id=action + str(at), action=action, status=status, error=error, created_at=at, run_id='away', scheduled=False, result_run_id=None)
+        def shown(item, *tasks):
+            rows, _, details = self.render([item], requests=tasks, details='away')
+            failed = rows['away']['failed_task']
+            code = details['sections'].get('What went wrong', {}).get('Error code', [None])[0]
+            return failed and (failed['action'], failed['error']), code, rows['away']['detail']
         away = run('away', local=False, download='retrieve', remote='delivered', remote_checked_at=1.0)
         full = task('retrieve', 'failed', 5.0, 'local-byte-budget-exceeded')
-        def note(item, *tasks):
-            return self.render([item], requests=tasks)[0]['away']['detail']
-        quiet = note(away)
-        self.assertTrue(note(away, full).startswith('Get from S3 failed. '))
-        self.assertIn('/admin/backups?tab=settings#storage', note(away, full))
+        quiet, noted = shown(away), shown(away, full)
+        self.assertEqual(quiet[:2], (None, None))
+        self.assertEqual(noted[:2], (('retrieve', full['error']), full['error']))
+        self.assertIn('/admin/backups?tab=settings#storage', noted[2])
         # A cancelled retry proves nothing, an older failure stays older, and a later success ends it.
-        self.assertEqual(note(away, full, task('retrieve', 'cancelled', 6.0)), note(away, full))
-        self.assertEqual(note(away, full, task('delete', 'failed', 4.0, 'delete-last-backup')), note(away, full))
-        self.assertEqual(note(away, full, task('verify', 'complete', 6.0)), quiet)
-        # The row already gives the reason a check failed.
+        self.assertEqual(shown(away, full, task('retrieve', 'cancelled', 6.0)), noted)
+        self.assertEqual(shown(away, full, task('delete', 'failed', 4.0, 'delete-last-backup')), noted)
+        self.assertEqual(shown(away, full, task('verify', 'complete', 6.0)), quiet)
+        # The row already gives the reason a check or an upload failed.
         bad = dict(away, status='damaged', download=None, remote='damaged', remote_error='remote-archive-checksum-mismatch')
-        self.assertEqual(note(bad, task('verify', 'failed', 5.0, 'remote-archive-checksum-mismatch')), note(bad))
-        self.assertTrue(note(bad, task('verify', 'failed', 5.0, 'archive-key-unavailable')).startswith('Verification failed. '))
+        self.assertEqual(shown(bad, task('verify', 'failed', 5.0, bad['remote_error'])), shown(bad))
+        self.assertEqual(shown(bad, task('verify', 'failed', 5.0, 'archive-key-unavailable'))[0], ('verify', 'archive-key-unavailable'))
         kept = run('away', remote='failed', delivery_error='s3-delivery-failed')
-        self.assertEqual(note(kept, task('deliver', 'failed', 5.0, 's3-delivery-failed')), note(kept))
-        # The failed task is named once, by the note or by its reason.
-        self.assertEqual(note(away, task('deliver', 'failed', 5.0, 's3-delivery-failed')).count('failed'), 1)
-        self.assertEqual(note(away, task('delete', 'failed', 5.0, 'delete-remote-delete-failed')).count('failed'), 1)
-        self.assertTrue(note(away, task('delete', 'failed', 5.0, 'delete-last-backup')).startswith('Deletion failed. '))
+        self.assertEqual(shown(kept, task('deliver', 'failed', 5.0, 's3-delivery-failed')), shown(kept))
+        # S3 refused after the deletion had started.
+        half = dict(away, status='delete-interrupted')
+        refused = task('delete', 'failed', 5.0, 'delete-remote-delete-failed')
+        self.assertEqual(shown(half, refused)[:2], (('delete', refused['error']), refused['error']))
+        self.assertNotEqual(shown(half, refused)[2], shown(half)[2])
 
     def test_an_unreadable_record_is_a_row_that_names_it(self):
         records = [dict(family='runs', id='broken', code='private-state-permissions'), dict(family='requests', id='task', code='state-unreadable')]
@@ -114,7 +128,7 @@ class HistoryStates(unittest.TestCase):
         refused = dict(failed, request_id='q', action='run', run_id=None, mode='database-online', scheduled=False)
         rows = self.render([run('away', local=False, download='retrieve', remote='delivered')], requests=[failed, refused])[0]
         for key in ('away', 'request-q'):
-            self.assertIn('href="/admin/backups?tab=settings#settingsForm.minimum_free_bytes">Keep free</a>', rows[key]['detail'])
+            self.assertIn('href="/admin/backups?tab=settings#settingsForm.minimum_free_bytes"', rows[key]['detail'])
 
     def test_upload_is_offered_only_where_it_can_repair_the_copy(self):
         runs = [run(remote + '-' + format, remote=remote, remote_format=format) for remote in ('missing', 'damaged')

@@ -73,7 +73,7 @@ trait BuildsHistoryTable
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
             [$label, $color] = Messages::runStatus($run);
             $detail = Messages::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads]);
-            $cancel = null;
+            $cancel = $failed = null;
             $tasks = $this->tasksFor($run['run_id']);
             $active = array_values(array_filter($tasks, static fn ($task) => in_array($task['status'], self::ACTIVE, true)));
             if ($active) {
@@ -83,16 +83,17 @@ trait BuildsHistoryTable
                 }
                 $detail = Messages::taskProgress($task['action'], $task['status']) . ($detail ? ' ' . $detail : '');
                 if (in_array($task['status'], ['pending', 'deferred'], true)) { $cancel = $task['request_id']; }
-            } elseif (in_array($run['status'], ['ready', 'damaged'], true)) {
+            } elseif (in_array($run['status'], ['ready', 'damaged', 'delete-interrupted'], true)) {
                 // Only the newest finished task matters; a later success hides an older failure.
                 $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
-                if (($done[0]['status'] ?? null) === 'failed') { $detail = Messages::failedTask($done[0], $run) ?? $detail; }
+                $note = ($done[0]['status'] ?? null) === 'failed' ? Messages::failedTask($done[0], $run) : null;
+                if ($note !== null) { [$detail, $failed] = [$note, $done[0]]; }
             }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color,
-                'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel,
+                'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel, 'failed_task' => $failed,
                 'run_id' => $run['run_id'], 'run' => $run];
         }
         foreach ($this->overview()['unreadable'] ?? [] as $record) {
@@ -437,7 +438,7 @@ trait BuildsHistoryTable
             ]))];
         }
         $run = $record['run'];
-        $code = $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
+        $code = $record['failed_task']['error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
         [$reason, $next] = Messages::reasonAndNext($code);
         $action = $code ? (Messages::readinessItem($code, [])['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);
@@ -447,7 +448,7 @@ trait BuildsHistoryTable
             in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [$run['local'] ? Messages::location($run) : Messages::runStatus($run)[0], Messages::runDetail($run)],
+            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][0] ?? 'S3', Messages::runDetail(['local' => false] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };

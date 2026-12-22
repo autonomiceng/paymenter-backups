@@ -209,7 +209,7 @@ final class Messages
         'capture-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-failed' => 'A backup tool failed. Check binary paths and file permissions. Keep application files unchanged during the backup.',
-        'child-output-limit' => 'Not enough space: the backup would go over the space limit or minimum free disk space.',
+        'child-output-limit' => 'A backup tool failed. Check binary paths and file permissions. Keep application files unchanged during the backup.',
         'capture-failed' => 'The backup failed unexpectedly.',
         'capture-interrupted' => 'The backup stopped, for example because the server restarted.',
         'failed-work-cleanup-failed' => 'Temporary files from a failed backup couldn\'t be removed safely. Check who owns them, then try again.',
@@ -476,20 +476,22 @@ final class Messages
 
     public static function type(?string $mode): string { return self::TYPES[$mode] ?? 'Backup'; }
 
+    /** [label, Filament color] for an S3 copy that can't be used as it is. */
+    public const S3_COPY = [
+        'missing' => ['S3 copy missing', 'warning'], 'damaged' => ['S3 copy damaged', 'danger'],
+        'scope-changed' => ['Old S3 folder', 'warning'], 'unbound' => ['S3 copy unchecked', 'warning'], 'unknown' => ['S3 copy unchecked', 'warning'],
+    ];
+
     /** [label, Filament color] for a backup row. */
     public static function runStatus(array $run): array
     {
-        if (!$run['local'] && $run['remote'] === 'missing') { return ['S3 copy missing', 'warning']; }
+        if (!$run['local'] && $run['remote'] === 'missing') { return self::S3_COPY['missing']; }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => $run['remote'] === 'failed' ? ['Upload failed', 'warning'] : ['Verified', 'success'],
                 'retrieve' => ['In S3', 'info'],
                 'verify' => ['Not verified', 'warning'],
-                default => match ($run['remote']) {
-                    'missing' => ['S3 copy missing', 'warning'], 'damaged' => ['S3 copy damaged', 'danger'],
-                    'scope-changed' => ['Old S3 folder', 'warning'], 'unbound', 'unknown' => ['S3 copy unchecked', 'warning'],
-                    default => ['Not usable', 'danger'],
-                },
+                default => self::S3_COPY[$run['remote']] ?? ['Not usable', 'danger'],
             },
             'damaged' => ['Damaged', 'danger'],
             'running' => ['Running', 'info'],
@@ -509,8 +511,8 @@ final class Messages
         if ($run['retention_error'] ?? null) { return self::error($run['retention_error']); }
         if (!$run['local'] && in_array($run['remote'], ['missing', 'damaged', 'scope-changed', 'unbound', 'unknown'], true)) {
             $code = match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', 'unbound' => 'remote-location-unbound', default => $run['remote_error'] ?? 'remote-copy-' . $run['remote'] };
-            // The status already says missing or unchecked, so at most the next step is left to say.
-            return match ($run['remote']) { 'missing' => null, 'unbound', 'unknown' => self::reasonAndNext($code)[1], default => self::error($code) };
+            // The status already says missing or unchecked. Only a cause here, such as a missing key, is left to say with the next step.
+            return match (true) { $run['remote'] === 'missing' => null, in_array($code, ['remote-location-unbound', 'remote-copy-unknown', 'remote-check-failed'], true) => self::reasonAndNext($code)[1], default => self::error($code) };
         }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
@@ -518,7 +520,8 @@ final class Messages
                     $run['remote'] === 'failed' => 'Kept on this server. ' . (self::reasonAndNext($run['delivery_error'] ?: 's3-delivery-failed')[1] ?? self::error($run['delivery_error'])),
                     ($run['uploads'] ?? false) && $run['remote'] === 'none' => 'Not uploaded yet.',
                     // The copy here is good, so only what happened to the S3 copy, not "use another backup".
-                    $run['remote'] !== 'missing' && ($run['remote_error'] ?? null) !== null => self::reasonAndNext($run['remote_error'])[0],
+                    $run['remote'] === 'missing' => self::S3_COPY['missing'][0],
+                    ($run['remote_error'] ?? null) !== null => self::reasonAndNext($run['remote_error'])[0],
                     default => null,
                 },
                 'retrieve' => 'Only in S3. Use Get from S3, then Download.',
@@ -542,13 +545,13 @@ final class Messages
     {
         if (!$run['local']) {
             return $run['status'] === 'deleted' ? '—' : match ($run['remote']) {
-                'delivered', 'present', 'damaged' => 'S3', 'missing' => 'S3 copy missing',
+                'delivered', 'present', 'damaged' => 'S3',
                 'scope-changed' => 'Old S3 folder', 'unbound' => 'S3 (unchecked)', default => '—',
             };
         }
         return match ($run['remote']) {
             'delivered', 'present' => 'This server, S3',
-            'missing' => 'This server (S3 copy missing)', 'damaged' => 'This server (S3 copy damaged)',
+            'damaged' => 'This server (S3 copy damaged)',
             'scope-changed' => 'This server, old S3 folder', 'unbound' => 'This server, S3 (unchecked)',
             default => 'This server',
         };
