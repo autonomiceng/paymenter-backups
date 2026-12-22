@@ -180,7 +180,8 @@ is `all` for CLI compatibility. Execution holds the run lock and requires
 another fully verified survivor at every location being removed. It refuses
 unbound or changed remote locations and conflicting tasks. Local-only deletion
 can proceed while an earlier S3 destination remains outside the current scope.
-Each location has its own durable deletion intent and manifest snapshot.
+Each location has its own durable deletion intent and manifest snapshot. A failed
+deletion keeps its reason in the backup's `delete_intent`, which the page shows.
 The worker removes the manifest before its archive at each location. An
 interrupted S3-only deletion leaves a usable local Download available.
 Before each local unlink it re-reads the name

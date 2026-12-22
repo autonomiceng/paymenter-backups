@@ -559,32 +559,43 @@ def delete_run(state, envelope, run_id, request_id=None, location="all", envelop
         if envelope_loader is not None:
             envelope = envelope_loader()
             state.apply_policy(envelope['settings'])
-        item = artifacts.journal(state, run_id)
-        if item.get("retained_deleted"):
-            return {"run_id": run_id, "deleted": True, "already_deleted": True}
-        preview = delete_plan(state, envelope, run_id, request_id, location)
-        if preview["refusal"]:
-            raise BackupError(preview["refusal"])
-        survivor = None
-        mode = item.get("mode") if envelope["settings"].get("settings_version", 1) == 2 else None
-        if preview["local_copy"]:
-            try:
-                survivor = local_survivor(state, available_runs(state), {run_id}, mode=mode)
-            except BackupError:
-                raise BackupError("delete-no-verified-survivor") from None
-        if preview["remote_copy"]:
-            remote_survivor(state, envelope, available_runs(state), {run_id}, mode=mode)
-        manifest = storage.owned_manifest(state, item)
-        if not artifacts.deleting(item):
-            item["delete_intent"] = {"at": time.time(), "manifest": manifest, "location": location, "request_id": request_id, "survivor": survivor}
-            state.save(item)
-        elif item["delete_intent"].get("location", "all") != location:
-            raise BackupError("delete-location-changed")
-        if preview["remote_copy"]:
-            remove_copy(state, envelope, item, "s3", "delete", request_id)
-        if preview["local_copy"]:
-            remove_copy(state, envelope, item, "local", "delete", request_id)
-        # Preserve the completed receipt; only an unfinished intent blocks use.
-        item["delete_intent"]["completed"] = True
-        finish_copy_state(state, item)
-        return {"run_id": run_id, "location": location, "deleted": bool(item.get("retained_deleted")), "survivor": survivor}
+        try:
+            return _delete_run(state, envelope, run_id, request_id, location)
+        except BackupError as error:
+            item = artifacts.journal(state, run_id)
+            if artifacts.deleting(item):
+                item["delete_intent"]["error"] = error.code
+                state.save(item)
+            raise
+
+
+def _delete_run(state, envelope, run_id, request_id, location):
+    item = artifacts.journal(state, run_id)
+    if item.get("retained_deleted"):
+        return {"run_id": run_id, "deleted": True, "already_deleted": True}
+    preview = delete_plan(state, envelope, run_id, request_id, location)
+    if preview["refusal"]:
+        raise BackupError(preview["refusal"])
+    survivor = None
+    mode = item.get("mode") if envelope["settings"].get("settings_version", 1) == 2 else None
+    if preview["local_copy"]:
+        try:
+            survivor = local_survivor(state, available_runs(state), {run_id}, mode=mode)
+        except BackupError:
+            raise BackupError("delete-no-verified-survivor") from None
+    if preview["remote_copy"]:
+        remote_survivor(state, envelope, available_runs(state), {run_id}, mode=mode)
+    manifest = storage.owned_manifest(state, item)
+    if not artifacts.deleting(item):
+        item["delete_intent"] = {"at": time.time(), "manifest": manifest, "location": location, "request_id": request_id, "survivor": survivor}
+        state.save(item)
+    elif item["delete_intent"].get("location", "all") != location:
+        raise BackupError("delete-location-changed")
+    if preview["remote_copy"]:
+        remove_copy(state, envelope, item, "s3", "delete", request_id)
+    if preview["local_copy"]:
+        remove_copy(state, envelope, item, "local", "delete", request_id)
+    # Preserve the completed receipt; only an unfinished intent blocks use.
+    item["delete_intent"]["completed"] = True
+    finish_copy_state(state, item)
+    return {"run_id": run_id, "location": location, "deleted": bool(item.get("retained_deleted")), "survivor": survivor}

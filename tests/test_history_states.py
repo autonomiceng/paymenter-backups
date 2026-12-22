@@ -106,11 +106,22 @@ class HistoryStates(unittest.TestCase):
         self.assertEqual(shown(bad, task('verify', 'failed', 5.0, 'archive-key-unavailable'))[0], ('verify', 'archive-key-unavailable'))
         kept = run('away', remote='failed', delivery_error='s3-delivery-failed')
         self.assertEqual(shown(kept, task('deliver', 'failed', 5.0, 's3-delivery-failed')), shown(kept))
-        # S3 refused after the deletion had started.
-        half = dict(away, status='delete-interrupted')
-        refused = task('delete', 'failed', 5.0, 'delete-remote-delete-failed')
-        self.assertEqual(shown(half, refused)[:2], (('delete', refused['error']), refused['error']))
-        self.assertNotEqual(shown(half, refused)[2], shown(half)[2])
+
+    def test_a_failed_deletion_keeps_its_reason_without_its_task(self):
+        half = run('away', local=False, download='retrieve', remote='delivered', remote_checked_at=1.0, status='delete-interrupted')
+        rows, _, details = self.render([dict(half, delete_error='delete-remote-delete-failed')], details='away')
+        self.assertEqual(details['sections']['What went wrong']['Error code'][0], 'delete-remote-delete-failed')
+        self.assertTrue(rows['away']['detail'])
+        # Details says it once, below the title.
+        self.assertEqual(details['line'].strip(), '[' + rows['away']['status_label'] + ']')
+        # A stopped worker leaves no reason, so the title still says what to do.
+        rows, _, details = self.render([half], details='away')
+        self.assertNotIn('What went wrong', details['sections'])
+        self.assertIn(rows['away']['detail'], details['line'])
+
+    def test_a_search_finds_what_cleanup_skipped(self):
+        found = self.output([run('kept'), run('skipped')], skipped=['skipped'], search='cleanup skipped')
+        self.assertEqual([row['__key'] for row in found['page']['items']], ['skipped'])
 
     def test_an_unreadable_record_is_a_row_that_names_it(self):
         records = [dict(family='runs', id='broken', code='private-state-permissions'), dict(family='requests', id='task', code='state-unreadable')]

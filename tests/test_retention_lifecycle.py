@@ -267,12 +267,19 @@ class RetentionLifecycle(unittest.TestCase):
         self.store.fail_delete_key = self.object("target")[1]
         with self.assertRaises(BackupError):
             retention.delete_run(self.state, self.envelope, "target", location="s3")
+        def row():
+            return next(run for run in overview(self.state, self.envelope)["runs"] if run["run_id"] == "target")
+        # The backup itself holds the reason, so no later task can push it out.
+        self.assertEqual((row()["status"], row()["delete_error"]), ("delete-interrupted", "delete-remote-delete-failed"))
         self.assertEqual(target.read_bytes(), expected)
         with tempfile.TemporaryFile() as output:
             artifacts.stream(self.state, "target", output.fileno())
             output.seek(0)
             output.readline()
             self.assertEqual(output.read(), expected)
+        self.store.fail_delete_key = None
+        retention.delete_run(self.state, self.envelope, "target", location="s3")
+        self.assertEqual((row()["status"], row()["delete_error"]), ("ready", None))
 
     def test_damaged_newest_local_copy_does_not_block_safe_retention(self):
         oldest, _ = self.backup("oldest", 10)

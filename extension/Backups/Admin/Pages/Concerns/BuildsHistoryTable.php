@@ -84,7 +84,7 @@ trait BuildsHistoryTable
                 }
                 $detail = Messages::taskProgress($task['action'], $task['status']) . ($detail ? ' ' . $detail : '');
                 if (in_array($task['status'], ['pending', 'deferred'], true)) { $cancel = $task['request_id']; }
-            } elseif (in_array($run['status'], ['ready', 'damaged', 'delete-interrupted'], true)) {
+            } elseif (in_array($run['status'], ['ready', 'damaged'], true)) {
                 // Only the newest finished task matters; a later success hides an older failure.
                 $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
@@ -382,6 +382,8 @@ trait BuildsHistoryTable
             $run === null => $record['detail'],
             $record['status_label'] === 'Verified' && $run['verified_at'] => new HtmlString(e($run['verification_source'] === 'capture' ? 'Checked when it was made, ' : 'Checked ') . $this->moment($run['verified_at']) . '.'),
             $run['status'] === 'failed' && $took !== null => 'Stopped after ' . $took . '.',
+            // What went wrong says it, right below.
+            ($run['delete_error'] ?? null) !== null => null,
             default => $record['detail'],
         };
         return Head::make('Details', Reader::Staff)->badge($record['status_label'], $record['status_color'], $sentence)->line();
@@ -440,7 +442,7 @@ trait BuildsHistoryTable
             ]))];
         }
         $run = $record['run'];
-        $code = $record['failed_task']['error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
+        $code = $record['failed_task']['error'] ?? $run['delete_error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
         [$reason, $next] = Messages::reasonAndNext($code);
         $action = $code ? (Messages::readinessItem($code, [])['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);

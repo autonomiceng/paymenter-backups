@@ -88,6 +88,7 @@ def run_entry(state, item, active_runs, envelope=None):
     entry['staging_removal_pending'] = bool(item.get('staging_removal_intent'))
     entry["local_download_until"] = number(item.get("local_download_until"))
     entry["retention_error"] = code((item.get("retention_error") or {}).get("code"))
+    entry["delete_error"] = code(item["delete_intent"].get("error")) if status == "delete-interrupted" else None
     entry["remote_checked_at"] = number((item.get("remote_observation") or {}).get("checked_at"))
     verification = item.get("verification")
     if not item.get("local_complete"):
