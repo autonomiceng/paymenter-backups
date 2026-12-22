@@ -79,10 +79,7 @@ def latest_remote_run(state, envelope, complete, mode=None):
     """Newest run delivered under the configured bucket and installation prefix."""
     if envelope["settings"]["destination"] != "s3":
         return None
-    current_prefix = storage.prefix(state, envelope)
-    if mode is not None:
-        complete = [item for item in complete if item.get("mode") == mode]
-    return next((item["run_id"] for item in complete if item.get("remote_delivered")
+    return next((item["run_id"] for item in complete if item.get("remote_delivered") and mode in (None, item.get("mode"))
                  and storage.scope_matches(state, envelope, item)
                  and (item.get("remote_observation") or {}).get("status") not in ("missing", "damaged")), None)
 

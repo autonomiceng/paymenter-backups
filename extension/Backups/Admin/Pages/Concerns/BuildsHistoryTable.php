@@ -192,7 +192,9 @@ trait BuildsHistoryTable
             ->columnManagerTriggerAction(fn (Action $action) => $action->label('Columns')->button())
             // Merge, so the skin's shared table class set for every table stays.
             // On phones the rows stay rows: the table scrolls sideways inside its card, never the page.
-            ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history'], merge: true)
+            ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history',
+                // The browser looks for #history while the tab is still hidden, so the table goes there itself.
+                'x-init' => "location.hash === '#history' && setTimeout(() => \$el.scrollIntoView())"], merge: true)
             // No polling while a dialog is open: it would re-render the dialog, including a shown recovery key.
             ->poll(fn () => $this->hasActiveWork() && !$this->mountedActions ? '5s' : null)
             ->headerActions([
