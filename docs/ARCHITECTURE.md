@@ -306,6 +306,13 @@ use the same-run remote proof for cleanup. This exception never applies to
 manual Delete. Budgets still include staging, retrievals and older directories.
 Provider lifecycle rules can independently remove remote copies.
 
+Only a full check of an S3 copy (read, decrypt, compare) proves it, and only a
+full check replaces a full check's result. A full check that fails or can't
+finish, for example without the recovery key, removes the proof, so the copy is
+not the last good one until a full check works. Cleanup's look at sizes can
+report a copy missing, changed or unreachable, and leaves the proof alone. A
+retrieval stopped by space on this server records nothing about the copy.
+
 For each kind, independent S3 policies are
 `local-count`, `count`, `age` and `keep-all`. The compatibility default
 `local-count` preserves the previous configured count. `s3_retention_keep=30`
@@ -474,7 +481,7 @@ Retries reuse frozen bytes; missing or altered required spools refuse rather
 than regenerating a committed generation. After exact successful delivery,
 identity-checked spools are removed and immutable transport metadata remains;
 an idempotent retry accepts missing spools only if all required remote bytes
-already match. Nothing reaches S3 before preparation ends, so a failed or
+already match and decrypt again. Nothing reaches S3 before preparation ends, so a failed or
 interrupted preparation drops its owned unpublished spools and the next attempt
 encrypts again. Upload/readback order is archive,
 encrypted recovery document, then descriptor. Deletion reverses publication:
