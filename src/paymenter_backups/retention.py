@@ -439,10 +439,17 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
                     storage.publish_pointer(state, s3, refreshed[0])
             except Exception:
                 skipped.append({"run_id": None, "location": "s3", "code": "retention-pointer-update-failed"})
-        atomic_json(state.root / "retention.json", {"at": time.time(), "skipped_count": len(skipped),
-                                                  "local_removed": len(result["removed"]["local"]),
-                                                  "s3_removed": len(result["removed"]["s3"])})
+        save_summary(state, result)
         return result
+
+
+def save_summary(state, result):
+    """A skip with no backup of its own stopped cleanup in S3, so no row gives its reason and the summary does."""
+    codes = [skip["code"] for skip in result["skipped"] if skip["run_id"] is None]
+    atomic_json(state.root / "retention.json", {"at": time.time(), "error": codes[0] if codes else None,
+                                              "skipped_count": len(result["skipped"]) - len(codes),
+                                              "local_removed": len(result["removed"]["local"]),
+                                              "s3_removed": len(result["removed"]["s3"])})
 
 
 def retention(state, envelope, execute=False, locked=False, local_only=False, envelope_loader=None):
@@ -499,8 +506,7 @@ def _apply(state, envelope, execute, locked, local_only, envelope_loader):
             if recorded_mode(state, item) is None:
                 result['skipped'].append({'run_id': item['run_id'], 'location': None, 'code': 'retention-mode-unknown'})
         if execute:
-            atomic_json(state.root / 'retention.json', {'at': time.time(), 'skipped_count': len(result['skipped']),
-                        'local_removed': len(result['removed']['local']), 's3_removed': len(result['removed']['s3'])})
+            save_summary(state, result)
         return result
 
 

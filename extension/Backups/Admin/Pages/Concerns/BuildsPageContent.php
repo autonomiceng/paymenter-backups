@@ -346,9 +346,8 @@ trait BuildsPageContent
             default => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
         };
         $error = $this->cleanupError();
-        [$reason, $next] = Messages::reasonAndNext($error);
         return ['server' => $server, 's3' => $s3, 'keep' => $keepValue,
-            'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, $next ?? $reason, 'cleanup-failed')];
+            'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Messages::error($error), 'cleanup-failed')];
     }
 
     private function storageSection(): PanelSection

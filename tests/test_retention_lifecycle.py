@@ -317,6 +317,23 @@ class RetentionLifecycle(unittest.TestCase):
         fails("busy")
         self.assertIsNone(saved()["error"], "busy work tries again next minute")
 
+    def test_cleanup_that_cannot_write_to_the_bucket_says_so(self):
+        self.envelope["settings"].update(retention_keep=1, s3_retention_policy="count", s3_retention_keep=1)
+        for run_id, at in (("older", 10), ("newer", 20)):
+            self.backup(run_id, at)
+        def saved():
+            value = overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]
+            return value["error"], value["skipped_count"]
+        del self.store.objects[("fixture", storage.prefix(self.state, self.envelope) + "lastmanifest.json")]
+        with patch.object(self.store, "put_object", side_effect=RuntimeError("synthetic refusal")):
+            result = retention.retention(self.state, self.envelope, execute=True)
+        self.assertIn(self.object("older"), self.store.objects)
+        self.assertIn("retention-pointer-update-failed", [item["code"] for item in result["skipped"]])
+        self.assertEqual(saved(), ("retention-pointer-update-failed", 0), "no backup's own row has this reason")
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertNotIn(self.object("older"), self.store.objects)
+        self.assertEqual(saved(), (None, 0))
+
     def test_an_s3_check_that_works_ends_the_cleanup_note(self):
         self.backup("only", time.time())
         with patch.object(self.store, "head_object", side_effect=RuntimeError("synthetic outage")):

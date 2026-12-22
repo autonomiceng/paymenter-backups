@@ -435,6 +435,10 @@ class ClickReview(unittest.TestCase):
                'finished_at': None, 'verified_at': None, 'remote': 'none', 'local': True, 'size': 1, 'download': 'ready'}
         self.assertEqual(self.rows(runs=[run], overview=failed)['storage']['Keep']['state'], 'cleanup_failed')
         self.assertEqual(self.page('head', runs=[run], overview=failed)[0], 'cleanup_failed')
+        # A cleanup that S3 stopped for every backup gives its reason beside the backups it skipped for their own.
+        failed['configuration']['retention']['last_apply'].update(error='retention-pointer-update-failed', skipped_count=2)
+        self.assertEqual(self.rows(runs=[run], overview=failed)['storage']['Keep']['state'], 'needs_review')
+        self.assertEqual(self.page('head', runs=[run], overview=failed)[0], 'cleanup_failed')
         # Running it again is how the failure ends, even with nothing left to delete.
         self.assertEqual(self.page('blocked', runs=[run], overview=failed)['Keep'], {'reason': None, 'disabled': False})
 
