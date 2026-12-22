@@ -57,26 +57,18 @@ def storage_usage(state, settings, output_root=None):
 
 
 def space(state, settings):
-    used = storage_usage(state, settings)
     local = pathlib.Path(settings["local_path"]).resolve() if settings.get("local_path") else state.root
-    if used >= settings["local_byte_budget"]:
-        raise BackupError("local-byte-budget-exceeded")
-    if shutil.disk_usage(state.root).free < settings["minimum_free_bytes"]:
-        raise BackupError("disk-reserve-exceeded")
-    if local.exists() and shutil.disk_usage(local).free < settings["minimum_free_bytes"]:
-        raise BackupError("disk-reserve-exceeded")
+    output_limit(state, settings, local if local.exists() else None)
 
 
 def output_limit(state, settings, output_root=None):
-    used = storage_usage(state, settings, output_root)
-    reserve = settings["minimum_free_bytes"]
-    available = min(settings["local_byte_budget"] - used,
-                    shutil.disk_usage(state.root).free - reserve)
-    if output_root:
-        available = min(available, shutil.disk_usage(output_root).free - reserve)
+    """The bytes that still fit, and the code for whichever limit is reached first."""
+    free = min(shutil.disk_usage(path).free for path in (state.root, output_root or state.root))
+    available, code = min((settings["local_byte_budget"] - storage_usage(state, settings, output_root), "local-byte-budget-exceeded"),
+                          (free - settings["minimum_free_bytes"], "disk-reserve-exceeded"))
     if available <= 0:
-        raise BackupError("local-byte-budget-exceeded")
-    return int(available)
+        raise BackupError(code)
+    return int(available), code
 
 
 class DiskReserve:
@@ -103,7 +95,7 @@ class DiskReserve:
 
 def run_output_tool(state, settings, name, command, timeout, target, *, stdout=False, register=None, deadline_check=None, output_root=None, native_storage_changes=None):
     """Bound one child output without scanning private history on every poll."""
-    available = output_limit(state, settings, output_root or target.parent)
+    available, _ = output_limit(state, settings, output_root or target.parent)
     reserve = DiskReserve(state, settings, target.parent)
     def check(force=False):
         if deadline_check:
@@ -485,7 +477,7 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
         try:
             space(state, settings)
         except BackupError as error:
-            if error.code != "local-byte-budget-exceeded" or not settings.get("automatic_retention"):
+            if error.code not in ("local-byte-budget-exceeded", "disk-reserve-exceeded") or not settings.get("automatic_retention"):
                 raise
             from .retention import retention
             retention(state, envelope, execute=True, locked=True, local_only=True)

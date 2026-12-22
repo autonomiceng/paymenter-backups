@@ -266,7 +266,7 @@ def _transform(envelope, source, secret, decrypt=False, maximum=None, budget_che
                             if event.data == 'out':
                                 total += len(chunk)
                                 if maximum is not None and total > maximum:
-                                    raise BackupError('remote-object-too-large' if decrypt else 'local-byte-budget-exceeded')
+                                    raise BackupError('remote-object-too-large')
                                 yield chunk
                             elif event.data == 'status':
                                 status.extend(chunk)

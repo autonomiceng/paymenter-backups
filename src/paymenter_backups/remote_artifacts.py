@@ -163,7 +163,7 @@ def _write_spool(state, envelope, item, kind, chunks):
     try:
         if (os.fstat(directory).st_dev, os.fstat(directory).st_ino) != location.key:
             raise BackupError('delivery-ciphertext-unavailable')
-        available = output_limit(state, envelope['settings'])
+        available, code = output_limit(state, envelope['settings'])
         reserve = DiskReserve(state, envelope['settings'], location[0])
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
         total, hasher = 0, hashlib.sha256()
@@ -171,7 +171,7 @@ def _write_spool(state, envelope, item, kind, chunks):
             for chunk in chunks:
                 total += len(chunk)
                 if total > available:
-                    raise BackupError('local-byte-budget-exceeded')
+                    raise BackupError(code)
                 output.write(chunk)
                 output.flush()
                 hasher.update(chunk)
@@ -255,7 +255,7 @@ class HashReader:
 
 def _prepare(state, envelope, item, manifest):
     from . import artifacts, encryption, storage
-    from .engine import check_archive, output_limit, space
+    from .engine import check_archive
     import io
     import time
     record = encryption.key(envelope, active=True)
@@ -272,8 +272,7 @@ def _prepare(state, envelope, item, manifest):
         with artifact.reader() as raw:
             with HashReader(raw, manifest['archive']) as source:
                 receipt, cipher = _write_spool(state, envelope, item, 'archive',
-                    encryption.transform(envelope, source, record['secret'], maximum=output_limit(state, envelope['settings']),
-                                         timeout=proof_timeout(manifest['archive']['size'])))
+                    encryption.transform(envelope, source, record['secret'], timeout=proof_timeout(manifest['archive']['size'])))
         if not artifact.unchanged():
             raise BackupError('archive-changed-during-delivery')
     remote['spools']['archive'], remote['archive_ciphertext'] = receipt, cipher

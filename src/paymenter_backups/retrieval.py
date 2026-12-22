@@ -147,8 +147,9 @@ def resume_retrieval(state, item, location, directory_fd):
 def save_archive(state, envelope, item, location, directory_fd, archive, manifest):
     """Keep the archive S3 returns in a private, recorded file, within the space limits."""
     settings = envelope["settings"]
-    if manifest["archive"]["size"] > output_limit(state, settings, location[0]):
-        raise BackupError("local-byte-budget-exceeded")
+    available, code = output_limit(state, settings, location[0])
+    if manifest["archive"]["size"] > available:
+        raise BackupError(code)
     reserve = DiskReserve(state, settings, location[0])
     work = item["retrieve_work"] = {"temporary": ".remote-" + uuid.uuid4().hex + ".partial", "scope": item["remote"]["scope"], "identity": None}
     state.save(item)

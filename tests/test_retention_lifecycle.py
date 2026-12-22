@@ -384,6 +384,19 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertEqual([path.name for path in older.parent.iterdir() if path.name.startswith(".remote-")], [])
         self.assertTrue(retrieval.retrieve(self.state, self.envelope, "older")["retrieved"])
 
+    def test_a_refused_retrieval_names_the_limit_that_stopped_it(self):
+        self.backup("older", 10)
+        self.backup("newer", 20)
+        retention.retention(self.state, self.envelope, execute=True)
+        used = engine.storage_usage(self.state, self.envelope["settings"])
+        for room in (0, 1):
+            for code, budget, free in (("local-byte-budget-exceeded", used + room, 1024**3),
+                                       ("disk-reserve-exceeded", 1024**3, room)):
+                with self.subTest(code=code, room=room), patch.dict(self.envelope["settings"], local_byte_budget=budget):
+                    with patch.object(engine.shutil, "disk_usage", return_value=types.SimpleNamespace(free=free)):
+                        with self.assertRaisesRegex(BackupError, code):
+                            retrieval.retrieve(self.state, self.envelope, "older")
+
     def test_retrieval_bounds_oversized_remote_manifest_before_publication(self):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)
@@ -728,6 +741,12 @@ class AdmissionChecks(unittest.TestCase):
         self.assertTrue(third["local_complete"])
         self.assertFalse(pathlib.Path(first["archive_path"]).exists())
         self.assertTrue(pathlib.Path(second["archive_path"]).exists())
+        # Deleting old backups helps just as much when Keep free is what stops the work.
+        root = self.fixture.state.root
+        envelope["settings"].update(local_byte_budget=1024**3, minimum_free_bytes=1024**3 - engine.usage(root) + 1)
+        with patch.object(engine.shutil, "disk_usage", side_effect=lambda path: types.SimpleNamespace(free=1024**3 - engine.usage(root))):
+            self.assertTrue(engine.capture(self.fixture.state, envelope)["local_complete"])
+        self.assertFalse(pathlib.Path(second["archive_path"]).exists())
 
 
 class ArchiveStreamChecks(unittest.TestCase):

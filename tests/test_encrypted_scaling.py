@@ -82,7 +82,7 @@ class EncryptedScaling(PrivateFixture):
         self.assertFalse(group_members(groups[0]))
         target.unlink()
         deadline = time.monotonic() + .01
-        with patch.object(engine, 'output_limit', side_effect=lambda *args: time.sleep(.02) or 65536):
+        with patch.object(engine, 'output_limit', side_effect=lambda *args: time.sleep(.02) or (65536, 'local-byte-budget-exceeded')):
             with self.assertRaisesRegex(BackupError, 'capture-timeout'):
                 engine.run_output_tool(self.state, self.settings, 'dump', [script], remaining, target, stdout=True)
         self.assertFalse(target.exists())
@@ -185,9 +185,9 @@ class EncryptedScaling(PrivateFixture):
         self.state.save(item)
         for oversized in (True, False):
             with self.subTest(oversized=oversized):
-                with patch.object(engine, 'output_limit', return_value=128):
+                with patch.object(engine, 'output_limit', return_value=(128, 'disk-reserve-exceeded')):
                     with patch.object(engine, 'space', side_effect=None if oversized else BackupError('local-byte-budget-exceeded')):
-                        with self.assertRaisesRegex(BackupError, 'local-byte-budget-exceeded'):
+                        with self.assertRaisesRegex(BackupError, 'disk-reserve-exceeded' if oversized else 'local-byte-budget-exceeded'):
                             remote_artifacts._write_spool(self.state, self.envelope, item, 'archive', iter([b'x' * (129 if oversized else 128)]))
                 self.assertFalse((directory / 'delivery.archive.gpg').exists())
                 self.assertEqual(sentinel.read_bytes(), b'keep')
