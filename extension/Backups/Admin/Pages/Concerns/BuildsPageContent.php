@@ -421,7 +421,8 @@ trait BuildsPageContent
         $steps[] = ['label' => 'Storage test'] + match ($test['waiting'] ? 'waiting' : $test['state']) {
             'waiting' => ['state' => State::Queued],
             'passed' => ['state' => State::Ok, 'at' => $test['at'] === null ? null : (int) $test['at']],
-            'stale' => ['state' => State::OutOfDate, 'reason' => 'Settings changed since the last test.'],
+            'stale' => ['state' => State::OutOfDate, 'reason' => $test['error'] === null ? 'Settings changed since the last test.'
+                : ($this->hasItem($this->setupGroups(), $test['error']) ? null : Messages::error($test['error']))],
             'failed' => ['state' => State::Failed, 'reason' => Messages::error($test['error'])],
             default => ['state' => State::NotReadYet],
         };

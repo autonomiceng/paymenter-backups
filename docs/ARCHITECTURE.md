@@ -518,9 +518,10 @@ without changing provider ownership. A failed test records the same evidence. Th
 newest finished test of the current destination decides for readiness, the page
 and the schedule gate, so a later failure ends an earlier pass. The engine picks
 it once, as `configuration.installation.storage_test`: `{state, waiting, at,
-error}`. `state` is `passed`, `failed`, `stale` (only tests of other settings) or
-`none`, and `waiting` says that another test is queued. `passed` needs a
-completed successful test matching the current destination
+error}`. `state` is `passed`, `failed`, `stale` (no test counts for the current
+settings and key; `error` names a missing or unreadable key) or `none`, and
+`waiting` says that another test is queued. `passed` needs a completed
+successful test matching the current destination
 binding and remote format, plus the active acknowledged fingerprint for encrypted
 S3. Legacy plaintext tests become stale when encryption is enabled; activation
 of a rotated key makes earlier encrypted tests stale. A pending rotation preserves

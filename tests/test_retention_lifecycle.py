@@ -272,7 +272,12 @@ class RetentionLifecycle(unittest.TestCase):
         def row():
             return next(run for run in overview(self.state, self.envelope)["runs"] if run["run_id"] == "target")
         # The backup itself holds the reason, so no later task can push it out.
-        self.assertEqual((row()["status"], row()["delete_error"]), ("delete-interrupted", "delete-remote-delete-failed"))
+        interrupted = ("delete-interrupted", "delete-remote-delete-failed")
+        self.assertEqual((row()["status"], row()["delete_error"]), interrupted)
+        # A retry for other locations is refused, and the refusal is not why this deletion stopped.
+        with self.assertRaisesRegex(BackupError, "delete-location-changed"):
+            retention.delete_run(self.state, self.envelope, "target", location="all")
+        self.assertEqual((row()["status"], row()["delete_error"]), interrupted)
         self.assertEqual(target.read_bytes(), expected)
         with tempfile.TemporaryFile() as output:
             artifacts.stream(self.state, "target", output.fileno())

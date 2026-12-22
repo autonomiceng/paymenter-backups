@@ -189,8 +189,9 @@ if ($input['case'] === 'health') {
         }, $components);
     };
     $checks = $call('checksSection');
-    $steps = array_map(fn ($step) => ['label' => $step['label'], 'state' => $step['state']?->value] + ($step['link'] ? ['link' => $step['link']->getUrl(), 'reason' => $step['reason']] : []), $part($checks->rows[0], 'steps'));
-    echo json_encode(['sections' => $sections, 'backups' => ['steps' => $steps, 'note' => $checks->note, 'link' => $checks->link?->getUrl()],
+    $steps = array_map(fn ($step) => ['label' => $step['label'], 'state' => $step['state']?->value], $part($checks->rows[0], 'steps'));
+    $why = array_map(fn ($step) => ['state' => $step['state']?->value, 'link' => $step['link']?->getUrl(), 'reason' => $step['reason']], $part($checks->rows[0], 'steps'));
+    echo json_encode(['sections' => $sections, 'backups' => ['steps' => $steps, 'why' => $why, 'note' => $checks->note, 'link' => $checks->link?->getUrl()],
         'diagnostics' => $serialize(Filament\Schemas\Schema::make($page)->components($call('detectedChecks'))->getComponents())]);
 } elseif ($input['case'] === 'settings') {
     $rows = Filament\Schemas\Schema::make($page)->components($call('detectedChecks'))->getComponents();
@@ -533,12 +534,24 @@ class ClickReview(unittest.TestCase):
     def test_a_failed_check_links_to_the_fix_that_setup_shows(self):
         code = 'private-state-permissions'
         configuration = {'installation': {'checks': {'local_storage': {'state': 'missing', 'code': code}}}}
-        def server():
-            steps = self.page('checks', overview={'configuration': configuration})['backups']['steps']
-            return next(step for step in steps if step['label'] == 'This server')
-        self.assertEqual(server(), {'label': 'This server', 'state': 'failed'}, 'Setup shows nothing to link to')
+        def failed():
+            steps = self.page('checks', overview={'configuration': configuration})['backups']['why']
+            return [(step['link'], bool(step['reason'])) for step in steps if step['state'] == 'failed']
+        self.assertEqual(failed(), [(None, True)], 'Setup shows nothing to link to')
         configuration['readiness'] = {'full-quiesced': {'state': 'needs-setup', 'items': [{'code': code}]}}
-        self.assertEqual(server(), {'label': 'This server', 'state': 'failed', 'link': '#setup', 'reason': None})
+        self.assertEqual(failed(), [('#setup', False)])
+
+    def test_a_missing_key_is_not_a_changed_setting(self):
+        code = 'archive-key-required'
+        def reason(error, *setup):
+            configuration = {'installation': {'storage_test': {'state': 'stale', 'error': error}},
+                             'readiness': {'full-quiesced': {'state': 'needs-setup', 'items': [{'code': item} for item in setup]}}}
+            steps = self.page('checks', overview={'configuration': configuration})['backups']['why']
+            return next(step['reason'] for step in steps if step['state'] == 'out_of_date')
+        changed, missing = reason(None), reason(code)
+        self.assertTrue(changed and missing)
+        self.assertNotEqual(changed, missing)
+        self.assertIsNone(reason(code, code), 'Setup says it already')
 
     def test_diagnostics_keep_unknown_failed_and_stale_inventory_visible(self):
         for jobs, expected in ((None, 'Not checked'), ({'state': 'failed'}, 'Failed'),

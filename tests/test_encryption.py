@@ -854,9 +854,13 @@ time.sleep(30)
         public = overview(self.state, self.envelope, error='synthetic-settings-error')
         self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'passed')
         self.assertNotIn(self.record['secret'], json.dumps(public))
+        def stale():
+            test = overview(self.state, self.envelope, error='synthetic-settings-error')['configuration']['installation']['storage_test']
+            return test['state'], test['error']
+        with patch.dict(self.envelope['settings'], s3_bucket='changed'):
+            self.assertEqual(stale(), ('stale', None))
         self.envelope['archive_encryption_credentials']['active_fingerprint'] = None
-        public = overview(self.state, self.envelope, error='synthetic-settings-error')
-        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'stale')
+        self.assertEqual(stale(), ('stale', 'archive-key-required'), 'the key is missing, no setting changed')
 
     def test_overview_validates_current_test_key_once_for_many_historical_rows(self):
         from paymenter_backups.presentation import overview

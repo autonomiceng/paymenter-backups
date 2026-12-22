@@ -560,7 +560,7 @@ def delete_run(state, envelope, run_id, request_id=None, location="all", envelop
             return _delete_run(state, envelope, run_id, request_id, location)
         except BackupError as error:
             item = artifacts.journal(state, run_id)
-            if artifacts.deleting(item):
+            if artifacts.deleting(item) and item["delete_intent"].get("location", "all") == location:
                 item["delete_intent"]["error"] = error.code
                 state.save(item)
             raise
