@@ -145,7 +145,9 @@ def request_entry(item, state=None, envelope=None, destination_binding=None):
             "schedule_kind": item.get("schedule_kind") if item.get("schedule_kind") in ("full", "database") else None,
             "covered_by": identifier(item.get("covered_by"))}
     if item.get("action") == "destination-test":
-        entry["result_verified"] = destination_test_current(state, envelope, item, result, destination_binding)
+        binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
+        entry["result_current"] = destination_test_matches(result, binding)
+        entry["result_verified"] = destination_test_current(state, envelope, item, result, binding)
     return entry
 
 
@@ -186,10 +188,21 @@ def destination_test_binding(state, envelope):
 
 def destination_test_current(state, envelope, item, result, destination_binding=None):
     """A test badge proves its current provider, credentials, format and acknowledged key."""
-    if item.get("status") != "complete" or result.get("verified") is not True:
-        return False
+    return (item.get("status") == "complete" and result.get("verified") is True and destination_test_matches(result,
+        destination_binding if destination_binding is not None else destination_test_binding(state, envelope)))
+
+
+def destination_test_passed(state, envelope, binding):
+    """The newest finished test of the current destination decides. A later failure ends an earlier pass."""
+    from .requests import iter_evidence
+    newest = next((item for item in iter_evidence(state, actions=("destination-test",), statuses=("complete", "failed"))
+                   if destination_test_matches(item.get("result") or {}, binding)), None)
+    return newest is not None and destination_test_current(state, envelope, newest, newest["result"], binding)
+
+
+def destination_test_matches(result, binding):
+    """Whether a passed or failed test used the current provider, credentials, format and key."""
     from . import encryption, remote_artifacts
-    binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
     if (not binding or result.get("destination") != binding["destination"]
             or result.get("destination_id") != binding["destination_id"]):
         return False

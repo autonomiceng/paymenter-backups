@@ -22,7 +22,8 @@ final class NativeProvider extends \Illuminate\Support\ServiceProvider
                     Runtime::command(['tick', '--execute', '--scheduled'], null, 30);
                 } catch (\Throwable $error) {
                     // Never let backup configuration/recovery prevent native scheduler events.
-                    \Illuminate\Support\Facades\Log::warning('Backups tick unavailable', ['code' => 'backup-tick-unavailable']);
+                    $cause = $error instanceof EngineCommandException ? array_filter(['error' => $error->getMessage(), 'record' => $error->record]) : [];
+                    \Illuminate\Support\Facades\Log::warning('Backups tick unavailable', ['code' => 'backup-tick-unavailable'] + $cause);
                 }
             })->name('paymenter-backups-tick')->everyMinute()->evenInMaintenanceMode();
         });

@@ -418,7 +418,7 @@ trait BuildsPageContent
             // An Off type is left out whatever its readiness: Schedule already says Off, and the head warns when both are.
             if (($this->scheduleFor($mode)['frequency'] ?? 'off') !== 'off') { $steps[] = ['label' => self::KIND_LABELS[$mode]] + $this->typeCheck($mode); }
         }
-        $test = $this->latestRequest('destination-test');
+        $test = $this->storageTest();
         $steps[] = ['label' => 'Storage test'] + match ($this->storageTestState()) {
             'passed' => ['state' => State::Ok, 'at' => isset($test['finished_at']) ? (int) $test['finished_at'] : null],
             'stale' => ['state' => State::OutOfDate, 'reason' => 'Settings changed since the last test.'],
@@ -472,16 +472,25 @@ trait BuildsPageContent
     /** Newest backup of a mode with a proven copy. The engine decides. */
     private function lastGood(string $mode): ?array { return $this->run($this->overview()['last_good'][self::KINDS[$mode]] ?? null); }
 
+    /** The storage test that counts: a waiting one, else the newest for the current destination, as the engine's readiness
+     * reads it, else the newest. */
+    private function storageTest(): ?array
+    {
+        $tests = array_filter($this->overview()['requests'], static fn ($request) => $request['action'] === 'destination-test'
+            && in_array($request['status'], [...self::ACTIVE, 'complete', 'failed'], true));
+        $rank = static fn ($test) => [in_array($test['status'], self::ACTIVE, true), $test['result_current'] ?? false, $test['created_at']];
+        usort($tests, static fn ($a, $b) => $rank($b) <=> $rank($a));
+        return $tests[0] ?? null;
+    }
+
     private function storageTestState(): string
     {
-        $test = $this->latestRequest('destination-test');
-        if (!$test) { return 'none'; }
-        if ($test['status'] === 'complete') {
-            // The engine says whether the test still proves the current bucket, format and recovery key.
-            if (array_key_exists('result_verified', $test)) { return $test['result_verified'] === true ? 'passed' : 'stale'; }
-            $current = $this->configuration()['destination']['id'] ?? null;
-            return $current !== null && ($test['result_destination_id'] ?? null) === $current ? 'passed' : 'stale';
-        }
-        return in_array($test['status'], self::ACTIVE, true) ? 'queued' : $test['status'];
+        $test = $this->storageTest();
+        return match (true) {
+            $test === null => 'none',
+            in_array($test['status'], self::ACTIVE, true) => 'queued',
+            !($test['result_current'] ?? false) => 'stale',
+            default => ($test['result_verified'] ?? false) ? 'passed' : 'failed',
+        };
     }
 }

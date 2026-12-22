@@ -3,8 +3,8 @@ import datetime
 import unittest
 from unittest.mock import patch
 
-from paymenter_backups import requests, retention, storage
-from paymenter_backups.common import BackupError, atomic_json, read_json
+from paymenter_backups import maintenance, requests, retention, storage
+from paymenter_backups.common import BackupError, atomic_json, identity, read_json
 from test_engine_schedules import PrivateFixture
 
 
@@ -87,6 +87,24 @@ class HistoryRetention(PrivateFixture):
         self.sweep(NOW + 4 * 366 * 86400)
         self.assertTrue(proof())
         self.assertTrue((self.state.root / 'requests' / (replacement['request_id'] + '.json')).exists())
+
+    def test_recovery_of_a_named_run_needs_only_its_own_record(self):
+        marker = self.app / maintenance.MARKERS[0]
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text('marker')
+        for run_id, owned in (('named', {maintenance.MARKERS[0]: identity(marker)}), ('older', {})):
+            self.state.run_path(run_id).mkdir()
+            self.state.save({'run_id': run_id, 'installation_uuid': self.state.uuid, 'phase': 'capturing',
+                             'groups': [], 'owned_markers': owned, 'initial_markers': {}, 'service_recovered': False})
+        (self.state.run_path('older') / 'journal.json').chmod(0o640)
+        # Work that needs every record still stops, and the refusal names the one it can't read.
+        for scope in ({'auto': True}, {'execute': True, 'run_id': 'older'}):
+            with self.assertRaisesRegex(BackupError, 'private-state-permissions') as refused:
+                maintenance.recover(self.state, **scope)
+            self.assertEqual(refused.exception.detail, {'record': 'runs/older'})
+        self.assertTrue(marker.exists())
+        self.assertEqual(maintenance.recover(self.state, execute=True, run_id='named')[0]['action'], 'recovered')
+        self.assertFalse(marker.exists())
 
     def test_deleted_recovered_run_moves_with_its_authoritative_manifest(self):
         original = self.deleted_run()

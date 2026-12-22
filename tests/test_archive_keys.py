@@ -507,9 +507,26 @@ namespace Symfony\Component\Process {
             if (in_array('-r', $this->command, true)) { return 'cli ' . PHP_VERSION_ID; }
             return in_array('-c', $this->command, true) ? json_encode(['python_valid'=>true,'php_valid'=>true,'php_canonical'=>PHP_BINARY,'current_canonical'=>PHP_BINARY]) : json_encode(self::$response);
         }
-        public function getErrorOutput() { return '{"error":"archive-key-audit-failed"}'; }
+        public static string $error = '{"error":"archive-key-audit-failed"}';
+        public function getErrorOutput() { return self::$error; }
     }
 }
+namespace Illuminate\Support {
+    class ServiceProvider {
+        public function commands($commands) {}
+        public function callAfterResolving($name, $callback) { $callback(new \Illuminate\Console\Scheduling\Schedule); }
+    }
+}
+namespace Illuminate\Support\Facades {
+    class Log { public static array $lines = []; public static function warning($line, $context) { self::$lines[] = $context; } }
+}
+namespace Illuminate\Console\Scheduling {
+    class Schedule {
+        public function call($callback) { $callback(); return $this; }
+        public function __call($name, $arguments) { return $this; }
+    }
+}
+namespace Paymenter\Extensions\Others\Backups { class BillingGuard { public static function refresh($schedule) {} } }
 namespace Illuminate\Http {
     class Request {
         public function __construct(private bool $signed, private string $fingerprint) {}
@@ -551,6 +568,8 @@ namespace {
     require $argv[1] . '/extension/Backups/PrivateStore.php';
     require $argv[1] . '/extension/Backups/Runtime.php';
     require $argv[1] . '/extension/Backups/Http/RecoveryKeyController.php';
+    require $argv[1] . '/extension/Backups/Messages.php';
+    require $argv[1] . '/extension/Backups/NativeProvider.php';
     $fp = str_repeat('a',64);
     $result = [];
     \Symfony\Component\Process\Process::$response = ['fingerprint'=>$fp,'short'=>substr($fp,0,16),'state'=>'pending'];
@@ -591,6 +610,11 @@ namespace {
     \Symfony\Component\Process\Process::$success = false;
     $failed = $controller(new \Illuminate\Http\Request(true,$fp));
     $result['failed'] = ['status'=>$failed->status,'body'=>$failed->content,'headers'=>$failed->headers->values];
+    foreach (['runs/older-run', 'secret text'] as $record) {
+        \Symfony\Component\Process\Process::$error = json_encode(['error'=>'private-state-permissions','detail'=>['record'=>$record]]);
+        (new \Paymenter\Extensions\Others\Backups\NativeProvider)->boot();
+    }
+    $result['tick'] = \Illuminate\Support\Facades\Log::$lines;
     echo json_encode($result);
 }
 '''
@@ -633,9 +657,12 @@ class RecoveryKeyHttpTests(unittest.TestCase):
         self.assertTrue(attachment['has-secret'])
         self.assertTrue(attachment['has-params'])
         self.assertTrue(attachment['has-instructions'])
-        self.assertIn('paymenter-backups-recovery-key-11111111-2222-4333-8444-555555555555.txt', attachment['headers']['Content-Disposition'])
+        self.assertIn('paymenter-backups-recovery-key-11111111-2222-4333-8444-555555555555-aaaaaaaaaaaaaaaa.txt', attachment['headers']['Content-Disposition'])
         for response in (attachment, result['failed']):
             self.assertIn('no-store', response['headers']['Cache-Control'])
             self.assertEqual(response['headers']['Referrer-Policy'], 'no-referrer')
         self.assertEqual(result['failed']['status'], 409)
+        # The schedule's log names the record that stopped it, and nothing that isn't a record ID.
+        refusal = {'code': 'backup-tick-unavailable', 'error': 'private-state-permissions'}
+        self.assertEqual(result['tick'], [dict(refusal, record='runs/older-run'), refusal])
         self.assertNotIn('fixture secret', result['failed']['body'])

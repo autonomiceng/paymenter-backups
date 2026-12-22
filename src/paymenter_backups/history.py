@@ -400,25 +400,31 @@ def cool(state, root, before, requests, unknown_requests, report):
                     'code': error.code if isinstance(error, BackupError) else 'history-io-failed'})
 
 
-def active_records(state, family):
-    """A concurrent terminal rename may disappear, never unresolved work."""
+def active_records(state, family, only=None):
+    """A concurrent terminal rename may disappear, never unresolved work. A refusal names its record."""
     folder = state.root / family
     directory(folder)
-    paths = folder.glob('*/journal.json' if family == 'runs' else '*.json')
+    if only is not None:
+        state.run_path(only)
+    paths = folder.glob((only or '*') + ('/journal.json' if family == 'runs' else '.json'))
     rows = []
     for path in sorted(paths):
         identifier = path.parent.name if family == 'runs' else path.stem
-        state.run_path(identifier)
-        if family == 'runs':
-            directory(path.parent)
         try:
-            rows.append(owned(state, path, family, identifier))
-        except (BackupError, FileNotFoundError):
-            if path.exists() or path.is_symlink():
-                raise
-            root = layout(state)
-            if root is None:
-                raise
-            key_family = 'run-keys' if family == 'runs' else 'request-keys'
-            owned(state, root / key_family / (identifier + '.json'), family, identifier)
+            state.run_path(identifier)
+            if family == 'runs':
+                directory(path.parent)
+            try:
+                rows.append(owned(state, path, family, identifier))
+            except (BackupError, FileNotFoundError):
+                if path.exists() or path.is_symlink():
+                    raise
+                root = layout(state)
+                if root is None:
+                    raise
+                key_family = 'run-keys' if family == 'runs' else 'request-keys'
+                owned(state, root / key_family / (identifier + '.json'), family, identifier)
+        except BackupError as error:
+            error.detail = {'record': family + '/' + identifier}
+            raise
     return rows

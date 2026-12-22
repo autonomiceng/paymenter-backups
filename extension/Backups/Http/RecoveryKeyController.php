@@ -57,7 +57,7 @@ final class RecoveryKeyController
             . "   against the decrypted recovery document before extraction. Follow docs/RECOVERY.md\n"
             . "   for the isolated database/application restore, APP_KEY and Passport key preservation.\n";
         $response = new Response($body, 200, self::headers());
-        $response->headers->set('Content-Disposition', $response->headers->makeDisposition('attachment', 'paymenter-backups-recovery-key-' . $uuid . '.txt'));
+        $response->headers->set('Content-Disposition', $response->headers->makeDisposition('attachment', 'paymenter-backups-recovery-key-' . $uuid . '-' . substr($fingerprint, 0, 16) . '.txt'));
         return $response;
     }
 

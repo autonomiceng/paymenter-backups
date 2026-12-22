@@ -120,7 +120,7 @@ def list_requests(state, history=True):
 
 
 def iter_evidence(state, *, actions, statuses, terminal_after=None):
-    """Read work first, then one matching terminal payload at a time.
+    """Read work first, then one matching terminal payload at a time, newest first.
 
     Receipt metadata selects evidence without decoding unrelated history.
     Damaged terminal entries are local to that evidence; work still fails closed.
@@ -131,10 +131,11 @@ def iter_evidence(state, *, actions, statuses, terminal_after=None):
         return item.get('action') in actions and item.get('status') in statuses
 
     work = list_requests(state, history=False)
-    seen = {item['request_id'] for item in work}
-    yield from (item for item in work if matches(item))
-    for entry in recent_index(state, 'requests'):
-        if entry['id'] is None or entry['id'] in seen:
+    seen = {None, *(item['request_id'] for item in work)}
+    rows = [item for item in work if matches(item)] + [entry for entry in recent_index(state, 'requests') if entry['id'] not in seen]
+    for entry in sorted(rows, key=lambda row: row['created_at'], reverse=True):
+        if 'request_id' in entry:
+            yield entry
             continue
         if terminal_after is not None and entry['terminal_at'] is not None and entry['terminal_at'] < terminal_after:
             continue  # Callers that pass terminal_after only need history finished after it.
@@ -501,6 +502,7 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
     from .engine import capture, verify
     from .retention import delete_run, retention
     from .retrieval import retrieve
+    from .presentation import destination_test_binding
     from .storage import deliver, destination_test, remote_state
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
@@ -563,6 +565,8 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
         if error.code == "initial-maintenance-scheduled-skip":
             item["status"] = "skipped"
         item["error"] = error.code
+        if item["action"] == "destination-test":
+            item["result"] = destination_test_binding(state, envelope)
         if item["action"] == "run" and error.code in TRANSIENT_ERRORS:
             # Waiting for admission did not consume a capture attempt.
             item["capture_attempts"] = max(0, item.get("capture_attempts", 0) - 1)

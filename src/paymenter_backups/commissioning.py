@@ -85,8 +85,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
           destination_binding=None, encryption_key_status=None):
     from . import discovery, tools
     from .engine import plan
-    from .presentation import destination_test_binding, destination_test_current
-    from .requests import iter_evidence
+    from .presentation import destination_test_binding, destination_test_passed
     now = time.time() if now is None else now
     settings = envelope['settings']
     state.apply_policy(settings)
@@ -131,8 +130,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
         if not offsite_code and not ((envelope.get('credentials') or {}).get('access_key') and (envelope.get('credentials') or {}).get('secret_key')):
             offsite_code = 's3-credentials-required'
         binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
-        if not offsite_code and not any(destination_test_current(state, envelope, request, request.get('result') or {}, binding)
-                for request in iter_evidence(state, actions=('destination-test',), statuses=('complete',))):
+        if not offsite_code and not destination_test_passed(state, envelope, binding):
             offsite_code = 'storage-untested'
         item('offsite', offsite_code, pending=bool(offsite_code))
     else:

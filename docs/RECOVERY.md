@@ -191,6 +191,9 @@ python3 -I /path/to/Backups/runtime/cli.py --app /srv/paymenter \
   --private-root /srv/paymenter-backups-private recover --execute
 ```
 
+If another backup's record can't be read, add `--run RUN-ID` to recover one run by
+itself. The schedule's log line names the unreadable record.
+
 Recovery takes the same private run lock as capture and never relies on PID
 alone. It checks recorded boot ID, process group emptiness and every maintenance
 file's exact device, inode, size, mtime, ctime and SHA256. It removes only this

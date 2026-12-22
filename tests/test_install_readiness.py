@@ -126,8 +126,24 @@ class InstallReadinessTests(PrivateFixture):
         item.update(status='complete', result=storage.destination_test(self.state, self.envelope))
         atomic_json(requests.path(self.state, item['request_id']), item)
         self.assertEqual(self.check()['checks']['offsite']['state'], 'ready')
+        # A later test of the same bucket fails, so the earlier pass no longer counts, until one passes again.
+        def test_storage(**failure):
+            request = requests.create(self.state, 'destination-test')
+            saved = requests.path(self.state, request['request_id'])
+            atomic_json(saved, dict(request, status='launching'))
+            with patch.object(storage, '_destination_test', side_effect=failure.get('error'), wraps=storage._destination_test):
+                requests.worker(self.state, self.envelope, request['request_id'])
+        test_storage(error=BackupError('destination-test-failed'))
+        result = self.check()
+        self.assertEqual(result['checks']['offsite']['code'], 'storage-untested')
+        self.assertIn('storage-untested', result['schedules']['database']['blockers'])
+        test_storage()
+        self.assertEqual(self.check()['checks']['offsite']['state'], 'ready')
         self.settings['s3_bucket'] = 'changed'
         self.assertEqual(self.check()['checks']['offsite']['state'], 'pending')
+        test_storage(error=BackupError('destination-test-failed'))
+        self.settings['s3_bucket'] = 'fixture'
+        self.assertEqual(self.check()['checks']['offsite']['state'], 'ready', 'another bucket failed, not this one')
 
     def test_schedule_gate_runs_before_native_publication_and_off_remains_savable(self):
         from types import SimpleNamespace
