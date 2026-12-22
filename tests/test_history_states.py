@@ -58,6 +58,21 @@ class HistoryStates(unittest.TestCase):
         self.assertIsNone(classes['kept'])
         self.assertEqual(details['sections']['Location']['S3'][0], 'Upload failed')
 
+    def test_s3_copy_shows_why_its_last_check_failed(self):
+        reason = 'The S3 copy failed its checksum check, so it isn\'t offered for download.'
+        away = run('away', local=False, download=None, status='damaged', remote='damaged', remote_checked_at=1.0,
+                   remote_error='remote-archive-checksum-mismatch')
+        rows, _, details = self.render([away], details='away')
+        self.assertEqual(rows['away']['detail'], reason)
+        self.assertEqual(details['sections']['What went wrong']['Error code'][0], 'remote-archive-checksum-mismatch')
+        # An outage says nothing about the copy, so it is unchecked, never "Not usable".
+        rows, _, _ = self.render([dict(away, status='ready', remote='unknown', remote_error='remote-check-failed')])
+        self.assertEqual((rows['away']['status_label'], rows['away']['detail']),
+                         ('S3 copy unchecked', 'The S3 check couldn\'t finish. Check S3 access and try again.'))
+        # Beside a good copy here, staff read what happened, not "use another backup".
+        rows, _, _ = self.render([dict(away, local=True, download='ready', status='ready', remote_error='remote-copy-missing')])
+        self.assertEqual((rows['away']['status_label'], rows['away']['detail']), ('Verified', 'The S3 copy is missing.'))
+
     def test_failed_backup_details_lead_with_reason_and_next_step(self):
         failed = run('broken', status='failed', download='none', local=False, size=None, verified_at=None,
                      error='database-inventory-failed', finished_at=1012.0)

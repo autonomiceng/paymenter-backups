@@ -426,7 +426,7 @@ trait BuildsHistoryTable
             ]))];
         }
         $run = $record['run'];
-        $code = $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['retention_error'] ?? null;
+        $code = $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
         [$reason, $next] = Messages::reasonAndNext($code);
         $action = $code ? (Messages::readinessItem($code, [])['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);

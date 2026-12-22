@@ -392,7 +392,7 @@ class ClickReview(unittest.TestCase):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None, 'remote': 'none', 'local': True, 'size': 1}
         runs = [dict(run, run_id='fixture-good', status='ready', download='ready', created_at=1_700_000_000),
                 dict(run, run_id='fixture-running', status='running', download='none', created_at=1_700_000_100)]
-        daily = {'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        daily = {'last_good': {'database': 'fixture-good'}, 'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
         self.assertEqual(self.page('head', runs=runs, overview=daily), ['ok', None])
         # Both types off: nothing runs on its own, so the head warns and links to the schedule.
         self.assertEqual(self.page('head', runs=runs), ['no_schedule', '/admin/backups?tab=settings#schedule'])
@@ -419,7 +419,14 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(self.rows(runs=runs)['schedule']['notice-running']['state'], 'running')
         runs.insert(0, dict(run, run_id='fixture-new-good', status='ready', download='ready', created_at=1_700_000_150))
         daily = {'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        daily['last_good'] = {'database': 'fixture-new-good'}
         self.assertEqual(self.page('head', runs=runs, overview=daily), ['ok', None])
+
+    def test_head_never_calls_a_copy_good_that_the_engine_has_not_proven(self):
+        run = {'run_id': 'fixture-unproven', 'request_id': None, 'mode': 'database-online', 'status': 'ready', 'created_at': 1_700_000_000,
+               'finished_at': None, 'verified_at': None, 'remote': 'present', 'local': False, 'size': 1, 'download': 'retrieve'}
+        daily = {'last_good': {'database': None}, 'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        self.assertNotEqual(self.page('head', runs=[run], overview=daily)[0], 'ok')
 
     def test_a_full_disk_never_hides_waiting_uploads_plain_s3_copies_or_skipped_cleanup(self):
         storage = self.rows(settings_version=1, storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={

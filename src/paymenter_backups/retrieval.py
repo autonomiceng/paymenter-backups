@@ -243,7 +243,7 @@ def retrieve(state, envelope, run_id, envelope_loader=None):
                     save=lambda archive, manifest: save_archive(state, envelope, item, location, directory_fd, archive, manifest))
                 publish(state, item, location, directory_fd, manifest)
             except OSError:
-                raise BackupError("remote-check-failed") from None
+                raise BackupError("local-storage-not-ready") from None
             finally:
                 # Keep the first error. A file that can't be removed stays recorded for the next attempt.
                 with contextlib.suppress(BackupError, OSError):

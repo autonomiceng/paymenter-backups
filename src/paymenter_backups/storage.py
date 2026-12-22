@@ -14,11 +14,40 @@ from . import artifacts, encryption, remote_artifacts
 from .common import BackupError, atomic_json, read_json
 from .engine import check_archive, verify
 
-# A full check that ends in one of these read bytes that are not the backup.
-DAMAGED = frozenset((
-    "remote-copy-damaged", "remote-archive-size-mismatch", "remote-archive-checksum-mismatch", "remote-object-too-large",
-    "remote-descriptor-invalid", "archive-integrity-failed", "archive-unreadable", "archive-layout-invalid",
-    "archive-manifest-mismatch", "archive-payload-mismatch"))
+# What unpacking says about bytes that are not the backup.
+CONTENT_ERRORS = frozenset(("archive-integrity-failed", "archive-unreadable", "archive-layout-invalid",
+                            "archive-manifest-mismatch", "archive-payload-mismatch"))
+DAMAGED = CONTENT_ERRORS | {"remote-copy-damaged", "remote-archive-size-mismatch", "remote-archive-checksum-mismatch",
+                            "remote-object-too-large", "remote-descriptor-invalid"}
+
+
+def absent(error):
+    return getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound")
+
+
+def read_error(error):
+    """Name a failed S3 read. Errors raised here already say their cause."""
+    if isinstance(error, BackupError):
+        return error
+    return BackupError("remote-copy-missing" if absent(error) else "remote-check-failed")
+
+
+def remote_state(code):
+    """What a failed check proves about the S3 copy, or None when the cause is on this server."""
+    if code == "remote-copy-missing":
+        return "missing"
+    return "damaged" if code in DAMAGED else "unknown" if code == "remote-check-failed" else None
+
+
+def record_failure(state, item, error):
+    """Save S3's answer only. An outage never hides known damage."""
+    status = remote_state(error.code)
+    if status is None or status == "unknown" and (item.get("remote_observation") or {}).get("status") == "damaged":
+        return
+    item["remote_observation"] = {"status": status, "checked_at": time.time(), "error": error.code}
+    if status != "unknown":
+        item.pop("remote_verification", None)
+    state.save(item)
 
 
 def clean_environment():
@@ -105,51 +134,54 @@ def remote_readiness(state, envelope, item):
 
 
 def observe_remote(state, envelope, item):
-    """Cheap pair presence and bounded manifest proof; archive bytes stay unread."""
+    """Check sizes and the small description file. The archive stays unread, so known damage stays until a full check."""
     remote = item.get("remote") or item["delivery_intent"]
     if remote_artifacts.format_of(remote) == encryption.FORMAT:
-        return remote_artifacts.observe(state, envelope, item)
-    manifest = owned_manifest(state, item)
+        objects = {remote["archive_key"]: remote["archive_ciphertext"], remote["recovery_key"]: remote["recovery_ciphertext"],
+                   remote["manifest_key"]: remote["descriptor_digest"]}
+    else:
+        manifest = owned_manifest(state, item)
+        objects = {remote["archive_key"]: manifest["archive"],
+                   remote["manifest_key"]: remote_artifacts.digest(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")}
     s3 = client(envelope)
-    expected = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
-    result = "present"
+    known = (item.get("remote_observation") or {}).get("status")
     try:
-        for key, length in ((remote["archive_key"], manifest["archive"]["size"]), (remote["manifest_key"], len(expected))):
-            try:
-                size = s3.head_object(Bucket=remote["bucket"], Key=key)["ContentLength"]
-            except Exception as error:
-                if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-                    result = "missing"
-                    break
-                raise
-            if size != length:
-                result = "damaged"
-                break
-        if result == "present" and hash_or_missing(s3, remote["bucket"], remote["manifest_key"], len(expected)) != (hashlib.sha256(expected).hexdigest(), len(expected)):
-            result = "damaged"
-        item["remote_observation"] = {"status": result, "checked_at": time.time()}
-        if result != "present":
-            item.pop("remote_verification", None)
-        state.save(item)
-        return result
+        for key, expected in objects.items():
+            if s3.head_object(Bucket=remote["bucket"], Key=key)["ContentLength"] != expected["size"]:
+                raise BackupError("remote-copy-damaged")
+        description = objects[remote["manifest_key"]]
+        if whole_hash(s3, remote["bucket"], remote["manifest_key"], description["size"]) != (description["sha256"], description["size"]):
+            raise BackupError("remote-copy-damaged")
     except Exception as error:
-        code = error.code if isinstance(error, BackupError) else "remote-check-failed"
-        item["remote_observation"] = {"status": "unknown", "checked_at": time.time(), "error": code}
-        state.save(item)
-        raise BackupError(code) from None
+        error = read_error(error)
+        record_failure(state, item, error)
+        if remote_state(error.code) == "unknown":
+            raise error from None
+        return remote_state(error.code)
+    if known == "damaged":
+        return known
+    item["remote_observation"] = {"status": "present", "checked_at": time.time()}
+    state.save(item)
+    return "present"
 
 
 class RemoteReader:
     """Hash and bound each remote read, including bytes left after tar EOF."""
     def __init__(self, s3, remote, archive):
-        self.body = s3.get_object(Bucket=remote["bucket"], Key=remote["archive_key"])["Body"]
+        try:
+            self.body = s3.get_object(Bucket=remote["bucket"], Key=remote["archive_key"])["Body"]
+        except Exception as error:
+            raise read_error(error) from None
         self.expected = archive
         self.hasher = hashlib.sha256()
         self.size = 0
 
     def read(self, size=-1):
         maximum = min(1024 * 1024, self.expected["size"] - self.size + 1)
-        data = self.body.read(maximum if size < 0 else min(size, maximum))
+        try:
+            data = self.body.read(maximum if size < 0 else min(size, maximum))
+        except Exception as error:
+            raise read_error(error) from None
         self.size += len(data)
         if self.size > self.expected["size"]:
             raise BackupError("remote-archive-size-mismatch")
@@ -164,7 +196,8 @@ class RemoteReader:
 
     def __exit__(self, kind, value, traceback):
         try:
-            if kind is None:
+            # Unpacking can fail because of the bytes or the tools here. The rest of the bytes settle which.
+            if kind is None or getattr(value, "code", None) in CONTENT_ERRORS | {"archive-decryption-failed"}:
                 for _ in iter(lambda: self.read(1024 * 1024), b""):
                     pass
                 if (self.size, self.hasher.hexdigest()) != (self.expected["size"], self.expected["sha256"]):
@@ -202,17 +235,15 @@ def checked_remote(state, envelope, item, record=False, save=None):
             if save is None:
                 check_archive(lambda: contextlib.nullcontext(archive), manifest)
             else:
-                save(archive, manifest)
+                try:
+                    save(archive, manifest)
+                except OSError:
+                    raise BackupError("local-storage-not-ready") from None
     except Exception as error:
-        code = error.code if isinstance(error, BackupError) else "remote-check-failed"
-        if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-            code = "remote-copy-missing"
+        error = read_error(error)
         if record:
-            status = "missing" if code == "remote-copy-missing" else "damaged" if code in DAMAGED and not encrypted else "unknown"
-            item["remote_observation"] = {"status": status, "checked_at": time.time(), "error": code}
-            item.pop("remote_verification", None)
-            state.save(item)
-        raise BackupError(code) from None
+            record_failure(state, item, error)
+        raise error from None
     if record:
         item["remote_observation"] = {"status": "delivered", "checked_at": time.time()}
         item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
@@ -475,7 +506,6 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
             return {"run_id": run_id, "remote_delivered": True}
         except Exception as error:
             journal["delivery_error"] = error.code if isinstance(error, BackupError) else "s3-delivery-failed"
-            journal["remote_observation"] = {"status": "unknown", "checked_at": time.time(), "error": journal["delivery_error"]}
             state.save(journal)
             raise BackupError(journal["delivery_error"]) from None
 
@@ -543,7 +573,7 @@ def publish_pointer(state, s3, item):
     try:
         body = s3.get_object(Bucket=bucket, Key=key)['Body']
     except Exception as error:
-        if getattr(error, 'response', {}).get('Error', {}).get('Code') not in ('NoSuchKey', '404', 'NotFound'):
+        if not absent(error):
             raise
     else:
         try:
@@ -578,6 +608,6 @@ def hash_or_missing(s3, bucket, key, limit=None):
     try:
         return whole_hash(s3, bucket, key, limit=limit)
     except Exception as error:
-        if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+        if absent(error):
             return None
         raise

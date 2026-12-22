@@ -70,7 +70,7 @@ def run_entry(state, item, active_runs, envelope=None):
              "finished_at": number(item.get("finished_at")), "mode": code(item.get("mode")),
              "status": status, "phase": code(item.get("phase")), "error": code(item.get("error")),
              "recovery_error": code(item.get("recovery_error")), "size": None, "download": None,
-             "local": False, "remote": "none", "delivery_error": code(item.get("delivery_error")),
+             "local": False, "remote": "none", "remote_error": None, "delivery_error": code(item.get("delivery_error")),
              "verified_at": None, "verification_source": None,
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id"))}
@@ -113,6 +113,7 @@ def run_entry(state, item, active_runs, envelope=None):
     if item.get("remote_delivered"):
         from .storage import remote_readiness
         entry["remote"] = code(remote_readiness(state, envelope, item))
+        entry["remote_error"] = code((item.get("remote_observation") or {}).get("error"))
         if not item.get("local_complete"):
             entry["size"] = number(((item.get("manifest") or {}).get("archive") or {}).get("size"))
             entry["download"] = "retrieve" if envelope is not None and entry["remote"] in ("delivered", "present") else None

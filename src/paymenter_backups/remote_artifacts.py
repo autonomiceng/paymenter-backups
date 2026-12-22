@@ -411,42 +411,6 @@ def open_encrypted(state, envelope, item, s3, remote, manifest):
                 yield plain
 
 
-def observe(state, envelope, item):
-    from . import storage
-    import time
-    remote = item.get('remote') or item['delivery_intent']
-    s3 = storage.client(envelope)
-    result = 'present'
-    try:
-        validate_descriptor(remote['descriptor'], state.uuid, item['run_id'], remote)
-        for key, receipt in ((remote['archive_key'], remote['archive_ciphertext']),
-                             (remote['recovery_key'], remote['recovery_ciphertext']),
-                             (remote['manifest_key'], remote['descriptor_digest'])):
-            try:
-                length = s3.head_object(Bucket=remote['bucket'], Key=key)['ContentLength']
-            except Exception as error:
-                if getattr(error, 'response', {}).get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
-                    result = 'missing'
-                    break
-                raise
-            if length != receipt['size']:
-                result = 'damaged'
-                break
-        if result == 'present':
-            public = _get(s3, remote, remote['manifest_key'], remote['descriptor_digest'], DESCRIPTOR_LIMIT)
-            validate_descriptor(decode(public, DESCRIPTOR_LIMIT), state.uuid, item['run_id'], remote)
-    except Exception as error:
-        item['remote_observation'] = {'status': 'unknown', 'checked_at': time.time(),
-                                      'error': error.code if isinstance(error, BackupError) else 'remote-check-failed'}
-        state.save(item)
-        raise BackupError(item['remote_observation']['error']) from None
-    item['remote_observation'] = {'status': result, 'checked_at': time.time()}
-    if result != 'present':
-        item.pop('remote_verification', None)
-    state.save(item)
-    return result
-
-
 def remove(state, s3, bucket, base, item, intent_key, failure, preverified):
     from . import storage
     remote = item.get('remote') or item['delivery_intent']

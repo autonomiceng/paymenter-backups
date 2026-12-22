@@ -115,7 +115,7 @@ class EncryptedStorageTests(PrivateFixture):
         self.assertTrue(archive.exists())
         self.assertTrue(manifest.exists())
         self.assertNotIn('staging_removal_intent', self.item('only'))
-        self.assertEqual(self.item('only')['remote_observation']['status'], 'unknown')
+        self.assertEqual(self.item('only')['remote_observation']['status'], 'damaged')
 
     def test_expired_encrypted_retrieval_needs_key_and_ordinary_delete_stays_guarded(self):
         archive, _ = self.backup('only', deliver=True)

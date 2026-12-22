@@ -677,6 +677,7 @@ requests[]: existing fields plus schedule_kind:full|database|null,
 runs[]: existing fields plus remote_format:plaintext-v1|
         openpgp-symmetric-aes256-seipd-v1|null, key_short:string|null,
         ciphertext_size:number|null, remote_verification_level:string|null,
+        remote_error:string|null (why the last S3 check failed),
         staging_removal_pending:boolean, staging_removal_error:string|null
 ```
 

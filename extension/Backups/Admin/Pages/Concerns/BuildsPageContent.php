@@ -466,16 +466,8 @@ trait BuildsPageContent
         return ['frequency' => $selected ? ($legacy['frequency'] ?? 'daily') : 'off', 'next_at' => $selected ? ($legacy['next_at'] ?? null) : null];
     }
 
-    /** Newest verified backup of a mode: the engine's pointer, or the newest verified row. */
-    private function lastGood(string $mode): ?array
-    {
-        $pointer = $this->overview()['last_good'][self::KINDS[$mode]] ?? null;
-        if ($pointer !== null) { return $this->run($pointer); }
-        foreach ($this->overview()['runs'] as $run) {
-            if ($run['mode'] === $mode && $run['status'] === 'ready' && ($run['download'] === 'ready' || in_array($run['remote'], ['delivered', 'present'], true))) { return $run; }
-        }
-        return null;
-    }
+    /** Newest backup of a mode with a proven copy. The engine decides. */
+    private function lastGood(string $mode): ?array { return $this->run($this->overview()['last_good'][self::KINDS[$mode]] ?? null); }
 
     private function storageTestState(): string
     {

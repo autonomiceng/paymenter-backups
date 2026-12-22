@@ -13,6 +13,7 @@ import stat
 import tarfile
 import time
 import uuid
+import zlib
 
 from . import artifacts
 from .common import BackupError, TRANSIENT_ERRORS, atomic_json, digest, identity, read_json
@@ -719,7 +720,7 @@ def check_archive(path, manifest):
                 pass
         if seen != set(expected) | {"manifest.json"}:
             raise BackupError("archive-layout-invalid")
-    except (OSError, EOFError, ValueError, tarfile.TarError):
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error):
         raise BackupError("archive-unreadable") from None
     return True
 

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -311,6 +312,99 @@ class Encryption(unittest.TestCase):
         self.assertFalse(pathlib.Path(item['archive_path']).exists())
         self.assertFalse(pathlib.Path(item['manifest_path']).exists())
         self.assertFalse(list(pathlib.Path(item['archive_path']).parent.glob('.remote-*')))
+
+    def s3_only(self, run_id):
+        item = self.archive(run_id)
+        storage.deliver(self.state, self.envelope, run_id)
+        pathlib.Path(item['archive_path']).unlink()
+        pathlib.Path(item['manifest_path']).unlink()
+        item = artifacts.journal(self.state, run_id)
+        item['local_complete'] = False
+        self.state.save(item)
+        return item
+
+    def test_failed_full_check_reads_damaged_until_a_full_check_passes(self):
+        from paymenter_backups.engine import verify
+        from paymenter_backups.presentation import overview
+        for encrypted in (True, False):
+            with self.subTest(encrypted=encrypted):
+                self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
+                run_id = 'encrypted' if encrypted else 'plaintext'
+                remote = self.s3_only(run_id)['remote']
+                good = self.s3.objects[remote['archive_key']]
+                middle = len(good) // 2
+                self.s3.objects[remote['archive_key']] = good[:middle] + bytes([good[middle] ^ 1]) + good[middle + 1:]
+                def shown():
+                    value = overview(self.state, self.envelope, error='synthetic-settings-error')
+                    row = next(row for row in value['runs'] if row['run_id'] == run_id)
+                    return row['status'], row['remote'], row['download'], row['remote_error'], value['last_good']['s3']
+                bad = ('damaged', 'damaged', None, 'remote-archive-checksum-mismatch', None)
+                with self.assertRaisesRegex(BackupError, 'remote-archive-checksum-mismatch'):
+                    verify(self.state, run_id, record=True, envelope=self.envelope)
+                self.assertEqual(shown(), bad)
+                # Cleanup sees the right sizes, then S3 is unreachable. Neither read the archive.
+                self.assertEqual(storage.observe_remote(self.state, self.envelope, artifacts.journal(self.state, run_id)), 'damaged')
+                with patch.object(self.s3, 'head_object', side_effect=RuntimeError('synthetic outage')):
+                    with self.assertRaisesRegex(BackupError, 'remote-check-failed'):
+                        storage.observe_remote(self.state, self.envelope, artifacts.journal(self.state, run_id))
+                self.assertEqual(shown(), bad)
+                self.s3.objects[remote['archive_key']] = good
+                verify(self.state, run_id, record=True, envelope=self.envelope)
+                self.assertEqual(shown(), ('ready', 'delivered', 'retrieve', None, run_id))
+                self.s3.objects.clear()
+                shutil.rmtree(self.state.run_path(run_id))
+
+    def test_causes_on_this_server_leave_a_healthy_copy_healthy(self):
+        for encrypted in (True, False):
+            self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
+            run_id = 'encrypted' if encrypted else 'plaintext'
+            before = self.s3_only(run_id)
+            def refuses(code, run_id=run_id):
+                with self.assertRaisesRegex(BackupError, code):
+                    retrieval.retrieve(self.state, self.envelope, run_id)
+                after = artifacts.journal(self.state, run_id)
+                for field in ('remote_observation', 'remote_verification'):
+                    self.assertEqual(after[field], before[field])
+                self.assertNotIn('retrieve_work', after)
+            with self.subTest(encrypted=encrypted, cause='space limit'):
+                with patch.dict(self.envelope['settings'], local_byte_budget=1):
+                    refuses('local-byte-budget-exceeded')
+            with self.subTest(encrypted=encrypted, cause='disk'):
+                with patch('paymenter_backups.retrieval.os.fsync', side_effect=OSError('synthetic disk failure')):
+                    refuses('local-storage-not-ready')
+            if encrypted:
+                with self.subTest(cause='key'):
+                    with patch.dict(self.envelope['archive_encryption_credentials'], keys={}):
+                        refuses('archive-key-unavailable')
+                with self.subTest(cause='temporary folder'):
+                    with patch('paymenter_backups.encryption.tempfile.TemporaryDirectory', side_effect=OSError('synthetic full disk')):
+                        refuses('archive-encryption-tool-unusable')
+                with self.subTest(cause='gpg stops'):
+                    transform = encryption.transform
+                    def stops(envelope, source, *args, **kwargs):
+                        if isinstance(source, storage.RemoteReader):
+                            source.read(1)
+                            raise BackupError('archive-decryption-failed')
+                        yield from transform(envelope, source, *args, **kwargs)
+                    with patch.object(encryption, 'transform', side_effect=stops):
+                        refuses('archive-decryption-failed')
+
+    def test_timeout_in_the_middle_of_a_check_is_not_damage(self):
+        from paymenter_backups.engine import verify
+        self.envelope['settings'].update(s3_encryption=False, plaintext_offsite_acknowledged=True)
+        proof = self.s3_only('synthetic')['remote_verification']
+        class Stalled(io.BytesIO):
+            def read(self, size=-1):
+                raise TimeoutError('synthetic read timeout')
+        get = self.s3.get_object
+        def stall(Bucket, Key):
+            return {'Body': Stalled()} if Key.endswith('.tar.gz') else get(Bucket, Key)
+        with patch.object(self.s3, 'get_object', side_effect=stall):
+            with self.assertRaisesRegex(BackupError, 'remote-check-failed'):
+                verify(self.state, 'synthetic', record=True, envelope=self.envelope)
+        item = artifacts.journal(self.state, 'synthetic')
+        self.assertEqual(item['remote_observation']['status'], 'unknown')
+        self.assertEqual(item['remote_verification'], proof)
 
     def test_public_outputs_and_journal_exclude_secret(self):
         from paymenter_backups.presentation import overview

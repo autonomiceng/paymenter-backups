@@ -487,7 +487,7 @@ final class Messages
                 'verify' => ['Not verified', 'warning'],
                 default => match ($run['remote']) {
                     'missing' => ['S3 copy missing', 'warning'], 'damaged' => ['S3 copy damaged', 'danger'],
-                    'scope-changed' => ['Old S3 folder', 'warning'], 'unbound' => ['S3 copy unchecked', 'warning'],
+                    'scope-changed' => ['Old S3 folder', 'warning'], 'unbound', 'unknown' => ['S3 copy unchecked', 'warning'],
                     default => ['Not usable', 'danger'],
                 },
             },
@@ -508,13 +508,15 @@ final class Messages
     {
         if ($run['retention_error'] ?? null) { return self::error($run['retention_error']); }
         if (!$run['local'] && in_array($run['remote'], ['missing', 'damaged', 'scope-changed', 'unbound', 'unknown'], true)) {
-            return self::error(match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', 'unbound' => 'remote-location-unbound', default => 'remote-copy-' . $run['remote'] });
+            return self::error(match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', 'unbound' => 'remote-location-unbound', default => $run['remote_error'] ?? 'remote-copy-' . $run['remote'] });
         }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => match (true) {
                     $run['remote'] === 'failed' => 'Kept on this server. ' . (self::reasonAndNext($run['delivery_error'] ?: 's3-delivery-failed')[1] ?? self::error($run['delivery_error'])),
                     ($run['uploads'] ?? false) && $run['remote'] === 'none' => 'Not uploaded yet.',
+                    // The copy here is good, so only what happened to the S3 copy, not "use another backup".
+                    ($run['remote_error'] ?? null) !== null => self::reasonAndNext($run['remote_error'])[0],
                     default => null,
                 },
                 'retrieve' => 'Only in S3. Use Get from S3, then Download.',
