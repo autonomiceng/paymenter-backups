@@ -228,7 +228,7 @@ class Backups extends Page implements HasTable
         return [
             Sheet::section('What\'s in a backup')->id('backup-contents')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'Full backup: the database and Paymenter\'s folder, including .env, APP_KEY, uploads and extensions, without logs, caches, sessions, compiled views or debugbar data. Cron jobs are paused for the database and file copy; page requests can still change live data.',
+                    'Full backup: the database and Paymenter\'s folder, including .env, APP_KEY, uploads and extensions, without logs, caches, sessions, compiled views or debugbar data. The site stays online. Cron jobs are paused for the database and file copy; page requests can still change live data.',
                     'Database backup: the database only. The site stays online. To restore, you also need Paymenter\'s files, from a full backup or your own copy.',
                     'Backups contain customer data and secrets (.env, APP_KEY). Keep downloads private. Saved S3 keys, site passwords and recovery keys are never included.',
                 ]),
@@ -241,7 +241,7 @@ class Backups extends Page implements HasTable
                 Text::make('Copying needs HTTPS. Over HTTP, select the text to copy it.')->visible(fn () => !request()->isSecure()),
             ])),
             Sheet::section('What full backups need')->id('full-backups')->collapsible()->schema(Sheet::contentRows([
-                Text::make('The site stays online. If extension files change during a scheduled copy, it retries at the next full backup time.'),
+                Text::make('If extension files change during a scheduled copy, the backup retries at the next full backup time.'),
                 Text::make('A cron job without the required lock can keep writing during the backup. The database and files in the backup could then be from different times.'),
                 $bullets([
                     'Every Paymenter cron job uses a lock file. For the scheduler, use the line above.',
