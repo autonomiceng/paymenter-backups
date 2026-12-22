@@ -796,15 +796,15 @@ time.sleep(30)
         self.assertFalse(self.s3.trace)
 
     def test_destination_test_badge_matches_current_provider_format_and_key(self):
-        from paymenter_backups.presentation import request_entry
+        from paymenter_backups.presentation import destination_test_binding, storage_test
         result = storage.destination_test(self.state, self.envelope)
-        request = {'request_id': 'test-badge', 'action': 'destination-test', 'status': 'complete',
-                   'created_at': time.time(), 'result': dict(result, secret_canary=self.record['secret'])}
+        request = {'request_id': 'test-badge', 'installation_uuid': self.state.uuid, 'action': 'destination-test', 'status': 'complete',
+                   'created_at': time.time(), 'arguments': {}, 'result': dict(result, secret_canary=self.record['secret'])}
         def badge():
-            public = request_entry(request, self.state, self.envelope)
+            atomic_json(self.state.root / 'requests' / 'test-badge.json', request)
+            public = storage_test(self.state, self.envelope, destination_test_binding(self.state, self.envelope))
             self.assertNotIn(self.record['secret'], json.dumps(public))
-            self.assertNotIn('result', public)
-            return public['result_verified']
+            return public['state'] == 'passed'
         self.assertTrue(badge())
         namespace = self.envelope['archive_encryption_credentials']
         replacement = key_record('d' * 64)
@@ -839,8 +839,6 @@ time.sleep(30)
         self.assertFalse(badge())
         request['status'] = 'failed'
         self.assertFalse(badge())
-        ordinary = request_entry({'action': 'deliver', 'result': result}, self.state, self.envelope)
-        self.assertNotIn('result_verified', ordinary)
 
     def test_destination_test_badge_overview_whitelist(self):
         from paymenter_backups.presentation import overview
@@ -849,10 +847,11 @@ time.sleep(30)
         atomic_json(self.state.root / 'requests' / 'badge.json', {'request_id': 'badge', 'installation_uuid': self.state.uuid, 'action': 'destination-test',
                     'status': 'complete', 'created_at': time.time(), 'arguments': {}, 'result': result})
         public = overview(self.state, self.envelope, error='synthetic-settings-error')
-        self.assertTrue(public['requests'][0]['result_verified'])
+        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'passed')
         self.assertNotIn(self.record['secret'], json.dumps(public))
         self.envelope['archive_encryption_credentials']['active_fingerprint'] = None
-        self.assertFalse(overview(self.state, self.envelope, error='synthetic-settings-error')['requests'][0]['result_verified'])
+        public = overview(self.state, self.envelope, error='synthetic-settings-error')
+        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'stale')
 
     def test_overview_validates_current_test_key_once_for_many_historical_rows(self):
         from paymenter_backups.presentation import overview
@@ -868,7 +867,7 @@ time.sleep(30)
         with patch('paymenter_backups.encryption.key', wraps=encryption.key) as checked_key:
             public = overview(self.state, self.envelope, error='synthetic-settings-error')
         self.assertEqual(checked_key.call_count, 1)
-        self.assertTrue(all(request['result_verified'] for request in public['requests']))
+        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'passed')
         self.assertNotIn(self.record['secret'], json.dumps(public))
 
     def test_unknown_format_and_unicode_secret(self):

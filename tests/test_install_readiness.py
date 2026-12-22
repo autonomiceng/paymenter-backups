@@ -135,15 +135,21 @@ class InstallReadinessTests(PrivateFixture):
                 requests.worker(self.state, self.envelope, request['request_id'])
         test_storage(error=BackupError('destination-test-failed'))
         result = self.check()
+        self.assertEqual((result['storage_test']['state'], result['storage_test']['error']), ('failed', 'destination-test-failed'))
         self.assertEqual(result['checks']['offsite']['code'], 'storage-untested')
         self.assertIn('storage-untested', result['schedules']['database']['blockers'])
         test_storage()
         self.assertEqual(self.check()['checks']['offsite']['state'], 'ready')
         self.settings['s3_bucket'] = 'changed'
         self.assertEqual(self.check()['checks']['offsite']['state'], 'pending')
+        self.assertEqual(self.check()['storage_test']['state'], 'stale')
         test_storage(error=BackupError('destination-test-failed'))
         self.settings['s3_bucket'] = 'fixture'
         self.assertEqual(self.check()['checks']['offsite']['state'], 'ready', 'another bucket failed, not this one')
+        requests.create(self.state, 'destination-test')
+        result = self.check()
+        self.assertEqual((result['storage_test']['state'], result['storage_test']['waiting']), ('passed', True))
+        self.assertEqual(result['checks']['offsite']['state'], 'ready', 'a waiting test ends nothing')
 
     def test_schedule_gate_runs_before_native_publication_and_off_remains_savable(self):
         from types import SimpleNamespace

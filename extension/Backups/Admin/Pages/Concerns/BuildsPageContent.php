@@ -419,12 +419,12 @@ trait BuildsPageContent
             // An Off type is left out whatever its readiness: Schedule already says Off, and the head warns when both are.
             if (($this->scheduleFor($mode)['frequency'] ?? 'off') !== 'off') { $steps[] = ['label' => self::KIND_LABELS[$mode]] + $this->typeCheck($mode); }
         }
-        $test = $this->storageTest();
-        $steps[] = ['label' => 'Storage test'] + match ($this->storageTestState()) {
-            'passed' => ['state' => State::Ok, 'at' => isset($test['finished_at']) ? (int) $test['finished_at'] : null],
+        $test = $this->configuration()['installation']['storage_test'] ?? ['state' => 'none', 'waiting' => false];
+        $steps[] = ['label' => 'Storage test'] + match ($test['waiting'] ? 'waiting' : $test['state']) {
+            'waiting' => ['state' => State::Queued],
+            'passed' => ['state' => State::Ok, 'at' => $test['at'] === null ? null : (int) $test['at']],
             'stale' => ['state' => State::OutOfDate, 'reason' => 'Settings changed since the last test.'],
-            'failed' => ['state' => State::Failed, 'reason' => Messages::error($test['error'] ?? null)],
-            'queued' => ['state' => State::Queued],
+            'failed' => ['state' => State::Failed, 'reason' => Messages::error($test['error'])],
             default => ['state' => State::NotReadYet],
         };
         $checks = $this->configuration()['installation']['checks'] ?? [];
@@ -472,26 +472,4 @@ trait BuildsPageContent
 
     /** Newest backup of a mode with a proven copy. The engine decides. */
     private function lastGood(string $mode): ?array { return $this->run($this->overview()['last_good'][self::KINDS[$mode]] ?? null); }
-
-    /** The storage test that counts: a waiting one, else the newest for the current destination, as the engine's readiness
-     * reads it, else the newest. */
-    private function storageTest(): ?array
-    {
-        $tests = array_filter($this->overview()['requests'], static fn ($request) => $request['action'] === 'destination-test'
-            && in_array($request['status'], [...self::ACTIVE, 'complete', 'failed'], true));
-        $rank = static fn ($test) => [in_array($test['status'], self::ACTIVE, true), $test['result_current'] ?? false, $test['created_at']];
-        usort($tests, static fn ($a, $b) => $rank($b) <=> $rank($a));
-        return $tests[0] ?? null;
-    }
-
-    private function storageTestState(): string
-    {
-        $test = $this->storageTest();
-        return match (true) {
-            $test === null => 'none',
-            in_array($test['status'], self::ACTIVE, true) => 'queued',
-            !($test['result_current'] ?? false) => 'stale',
-            default => ($test['result_verified'] ?? false) ? 'passed' : 'failed',
-        };
-    }
 }

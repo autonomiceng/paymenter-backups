@@ -31,7 +31,7 @@ private root and fake credentials created by `tools/native_integration.py` or
 | Upload to S3 | More actions, Upload to S3 | Queued `deliver` | S3 protocol unit tests |
 | Get from S3 | Row action for S3-only backups | Queued `retrieve` | Contract test `download_anchor`; S3 fixture retrieval |
 | Delete | More actions, Delete, preview | `delete ID --location` preview; queued `delete` | Native `ui-history delete`, `delete-refused`; contract test `delete_gate` |
-| Storage test | This server row, Test storage; Setup item | Queued `destination-test`; `result_verified` decides "Passed" | Native `check` spools it |
+| Storage test | This server row, Test storage; Setup item | Queued `destination-test`; the engine's `installation.storage_test` decides the check | Native `check` spools it |
 | Run cleanup | Keep row, disabled with nothing to delete | Queued `retention` with `execute` | Native `check`: disabled with nothing to delete; `ui-history retention` |
 | First save | Save and finish setup with no field changed | `config check`, then `init`; rows unchanged | Contract test `first_use` |
 | Recovery, export, restore | Help, Command line and Restoring | CLI only | `test_cli`, restore drill |

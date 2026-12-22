@@ -128,10 +128,10 @@ def run_entry(state, item, active_runs, envelope=None):
     return entry
 
 
-def request_entry(item, state=None, envelope=None, destination_binding=None):
+def request_entry(item):
     arguments = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
     result = item.get("result") if isinstance(item.get("result"), dict) else {}
-    entry = {"request_id": identifier(item.get("request_id")), "action": code(item.get("action")),
+    return {"request_id": identifier(item.get("request_id")), "action": code(item.get("action")),
             "status": code(item.get("status")), "created_at": number(item.get("created_at")),
             "finished_at": number(item.get("finished_at") or item.get("updated_at")),
             "attempts": number(item.get("attempts")), "error": code(item.get("error")),
@@ -139,16 +139,9 @@ def request_entry(item, state=None, envelope=None, destination_binding=None):
             "scheduled": bool(item.get("slot")), "slot_at": number(item.get("slot_at")),
             "actor": arguments.get("actor") if type(arguments.get("actor")) is int else None,
             "location": code(arguments.get("location")),
-            "result_destination_id": identifier(result.get("destination_id")),
-            "skipped_count": len(result["skipped"]) if isinstance(result.get("skipped"), list) else None,
             "result_run_id": identifier(result.get("run_id")),
             "schedule_kind": item.get("schedule_kind") if item.get("schedule_kind") in ("full", "database") else None,
             "covered_by": identifier(item.get("covered_by"))}
-    if item.get("action") == "destination-test":
-        binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
-        entry["result_current"] = destination_test_matches(result, binding)
-        entry["result_verified"] = destination_test_current(state, envelope, item, result, binding)
-    return entry
 
 
 def destination_credentials_marker(state, envelope):
@@ -192,12 +185,19 @@ def destination_test_current(state, envelope, item, result, destination_binding=
         destination_binding if destination_binding is not None else destination_test_binding(state, envelope)))
 
 
-def destination_test_passed(state, envelope, binding):
-    """The newest finished test of the current destination decides. A later failure ends an earlier pass."""
-    from .requests import iter_evidence
-    newest = next((item for item in iter_evidence(state, actions=("destination-test",), statuses=("complete", "failed"), unreadable=[])
-                   if destination_test_matches(item.get("result") or {}, binding)), None)
-    return newest is not None and destination_test_current(state, envelope, newest, newest["result"], binding)
+def storage_test(state, envelope, binding):
+    """The storage test that counts, for readiness, the schedule gate and the page: the newest finished one of the
+    current destination, else the newest. A later failure ends an earlier pass. A waiting test ends nothing."""
+    waiting, newest, result = False, {}, "none"
+    for item in iter_evidence(state, actions=("destination-test",), statuses=(*ACTIVE, "complete", "failed"), unreadable=[]):
+        if item["status"] in ACTIVE:
+            waiting = True
+        elif destination_test_matches(item.get("result") or {}, binding):
+            newest, result = item, "passed" if destination_test_current(state, envelope, item, item["result"], binding) else "failed"
+            break
+        elif not newest:
+            newest, result = item, "stale"
+    return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}
 
 
 def destination_test_matches(result, binding):
@@ -464,7 +464,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
     active_runs = {(item.get("action"), (item.get("arguments") or {}).get("run_id")) for item in requests if item.get("status") in ACTIVE}
     runs = sorted((run_entry(state, item, active_runs, envelope) for item in journals), key=lambda item: item["created_at"] or 0, reverse=True)
     destination_binding = destination_test_binding(state, envelope)
-    ordered = sorted((request_entry(item, state, envelope, destination_binding) for item in requests), key=lambda item: item["created_at"] or 0, reverse=True)
+    ordered = sorted((request_entry(item) for item in requests), key=lambda item: item["created_at"] or 0, reverse=True)
     active = [item for item in ordered if item["status"] in ACTIVE]
     recent = [item for item in ordered if item["status"] not in ACTIVE][:REQUEST_HISTORY]
     pending_s3 = [item for item in journals if item.get("local_complete") and not item.get("remote_delivered") and not item.get("remote_pruned") and not item.get("retained_deleted")]

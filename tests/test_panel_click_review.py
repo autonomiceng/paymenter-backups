@@ -44,8 +44,8 @@ $page = new class extends Paymenter\Extensions\Others\Backups\Admin\Pages\Backup
 };
 $input = json_decode(file_get_contents('php://stdin'), true);
 $overview = ['initialized' => true, 'scheduler' => ['last_tick_at' => time(), 'scheduled_tick_at' => time()], 'runs' => $input['runs'] ?? [],
-    'requests' => $input['requests'] ?? [['action' => 'destination-test', 'status' => 'complete', 'result_current' => true, 'result_verified' => true, 'run_id' => null, 'created_at' => 1]],
-    'configuration' => ['available' => true, 'valid' => true, 'settings_version' => $input['settings_version'] ?? 2, 'checks' => $input['checks'] ?? [], 'storage' => $input['storage'] ?? [],
+    'requests' => $input['requests'] ?? [],
+    'configuration' => ['available' => true, 'valid' => true, 'settings_version' => $input['settings_version'] ?? 2, 'checks' => $input['checks'] ?? [], 'installation' => ['storage_test' => ['state' => 'passed', 'waiting' => false, 'at' => 1, 'error' => null]], 'storage' => $input['storage'] ?? [],
         'readiness' => ['full-quiesced' => ['state' => 'waiting', 'items' => [['code' => 'job-lock-busy']]],
                         'database-online' => ['state' => 'ready', 'items' => []]],
         'admission' => ['full-quiesced' => ['job-lock-busy'], 'database-online' => []]]];
@@ -406,8 +406,8 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(self.page('head', runs=runs, overview={**stale, **full}), ['failed', storage_fix])
         blocked = {'configuration': {'admission': {'full-quiesced': ['config-invalid'], 'database-online': ['config-invalid']}}}
         self.assertEqual(self.page('head', runs=runs, overview=blocked), ['needs_review', '#setup'])
-        failed_test = [{'action': 'destination-test', 'status': 'failed', 'result_current': True, 'run_id': None, 'created_at': 1}]
-        self.assertEqual(self.page('head', runs=runs, overview=blocked, requests=failed_test), ['failed', '#checks'])
+        blocked['configuration']['installation'] = {'storage_test': {'state': 'failed', 'error': 'destination-test-failed'}}
+        self.assertEqual(self.page('head', runs=runs, overview=blocked), ['failed', '#checks'])
 
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None,
@@ -511,24 +511,12 @@ class ClickReview(unittest.TestCase):
                 self.assertEqual(result['backups']['note'] and re.findall(r'\d+', result['backups']['note']), [str(need), str(total)] if need else None)
 
     def test_a_queued_storage_test_is_counted_but_needs_nobody(self):
-        checks = {status: self.page('checks', requests=[{'action': 'destination-test', 'status': status, 'error': 'destination-test-failed',
-                                       'result_current': status == 'failed', 'run_id': None, 'created_at': 1}])['backups']
+        checks = {status: self.page('checks', overview={'configuration': {'installation': {'storage_test': {
+                      'state': 'failed', 'waiting': status == 'pending', 'error': 'destination-test-failed'}}}})['backups']
                   for status in ('pending', 'failed')}
         need, total = (int(number) for number in re.findall(r'\d+', checks['failed']['note']))
         self.assertIn({'label': 'Storage test', 'state': 'queued'}, checks['pending']['steps'])
         self.assertEqual(re.findall(r'\d+', checks['pending']['note'] or ''), [str(need - 1), str(total)] if need > 1 else [])
-
-    def test_newest_storage_test_of_the_current_destination_decides(self):
-        def state(*tests):
-            requests = [{'action': 'destination-test', 'status': status, 'error': 'destination-test-failed', 'result_current': current,
-                         'result_verified': current and status == 'complete', 'run_id': None, 'created_at': at}
-                        for at, (status, current) in enumerate(tests)]
-            steps = self.page('checks', requests=requests)['backups']['steps']
-            return next(step['state'] for step in steps if step['label'] == 'Storage test')
-        self.assertEqual(state(('complete', True), ('failed', True)), 'failed')
-        self.assertEqual(state(('complete', True), ('failed', False)), 'ok', 'another bucket failed, not this one')
-        self.assertEqual(state(('failed', True), ('complete', True)), 'ok')
-        self.assertEqual(state(('complete', False)), 'out_of_date')
 
     def test_an_off_type_leaves_checks_whatever_its_readiness(self):
         recovery = {'readiness': {'full-quiesced': {'state': 'needs-recovery', 'items': [{'code': 'unresolved-run'}]}},

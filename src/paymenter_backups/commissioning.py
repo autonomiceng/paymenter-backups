@@ -85,7 +85,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
           destination_binding=None, encryption_key_status=None):
     from . import discovery, tools
     from .engine import plan
-    from .presentation import destination_test_binding, destination_test_passed
+    from .presentation import destination_test_binding, storage_test
     now = time.time() if now is None else now
     settings = envelope['settings']
     state.apply_policy(settings)
@@ -123,14 +123,15 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
         item('local_storage')
     except (OSError, BackupError) as failure:
         item('local_storage', failure.code if isinstance(failure, BackupError) else 'local-storage-not-ready')
+    binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
+    test = storage_test(state, envelope, binding)
     offsite_code = None
     if settings.get('upload_s3', settings['destination'] == 's3'):
         from . import encryption
         offsite_code = encryption.readiness(envelope, key_status=encryption_key_status)
         if not offsite_code and not ((envelope.get('credentials') or {}).get('access_key') and (envelope.get('credentials') or {}).get('secret_key')):
             offsite_code = 's3-credentials-required'
-        binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
-        if not offsite_code and not destination_test_passed(state, envelope, binding):
+        if not offsite_code and test['state'] != 'passed':
             offsite_code = 'storage-untested'
         item('offsite', offsite_code, pending=bool(offsite_code))
     else:
@@ -154,7 +155,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
             codes = ['job-locks-unverified']
         blockers = list(dict.fromkeys(shared + codes))
         schedules[kind] = {'ready': not blockers, 'blockers': blockers}
-    return {'schema_version': 1, 'checks': checks, 'schedules': schedules}
+    return {'schema_version': 1, 'checks': checks, 'schedules': schedules, 'storage_test': test}
 
 
 def require_ready(state, envelope, kinds):

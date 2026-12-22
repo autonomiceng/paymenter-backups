@@ -211,7 +211,7 @@ class HistoryPaging(PrivateFixture):
         self.assertNotIn(damaged, payloads)
         self.assertEqual(len(result['requests']), 30)
         self.assertEqual(result['history_errors'], [])
-        self.assertTrue(next(row for row in result['requests'] if row['request_id'] == current['request_id'])['result_verified'])
+        self.assertEqual(result['configuration']['installation']['storage_test']['at'], current['finished_at'])
         self.assertEqual(result['configuration']['installation']['checks']['offsite']['state'], 'ready')
 
     def test_s3_readiness_keeps_off_page_evidence_past_a_damaged_matching_test(self):

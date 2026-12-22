@@ -159,10 +159,12 @@ class IntegratedOverview(PrivateFixture):
                            'destination_id': binding['destination_id'],
                            'format': encryption.FORMAT, 'key_fingerprint': fingerprint,
                            'credentials_marker': binding['credentials_marker']}}
-        value = presentation.request_entry(item, self.state, self.envelope, binding)
-        self.assertTrue(value['result_verified'])
+        def current(request):
+            return presentation.destination_test_current(self.state, self.envelope, request, request['result'], binding)
+        self.assertTrue(current(item))
+        value = presentation.request_entry(item)
         self.assertEqual(value['schedule_kind'], 'database')
         self.assertEqual(value['covered_by'], 'covering-full')
         stale = copy.deepcopy(item)
         stale['result']['key_fingerprint'] = '0' * 64
-        self.assertFalse(presentation.request_entry(stale, self.state, self.envelope, binding)['result_verified'])
+        self.assertFalse(current(stale))
