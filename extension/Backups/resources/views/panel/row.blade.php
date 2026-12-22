@@ -3,6 +3,7 @@
 <div class="domains-panel-row" id="{{ $id }}" data-piece="{{ ['setting' => 'settings-row', 'notice' => 'notice'][$kind] ?? 'row' }}" data-domains-row="{{ $kind }}" @if ($waits) data-domains-wait @endif>
 @if ($kind !== 'notice')<div class="domains-panel-row-k">@if ($help !== null){{ $words[1] ?? '' }}<span class="domains-panel-nw">{{ $words[2] ?? $label }}{!! $help !!}</span>@else{{ $label }}@endif</div>@endif
 <div class="domains-panel-row-v">{{ $value }}@if ($result !== null){{ $result }}@endif
+@if ($link !== null)<div class="domains-panel-sub">{!! $link !!}</div>@endif
 @if ($blocked !== null)<div class="domains-panel-sub" id="{{ $why }}">{{ $blocked }}@if ($fix !== null) {!! $fix !!}@endif</div>@endif</div>
 <div class="domains-panel-row-a">@if ($live !== null){{ $live }}@elseif ($actions !== null){!! $actions !!}@endif</div>
 </div>

@@ -46,6 +46,7 @@ trait BuildsHistoryTable
         $uploads = $this->uploadsToS3();
         $running = false;
         $runs = array_merge($this->overview()['runs'], $extraRuns);
+        $skipped = $this->skippedRuns();
         foreach ($runs as $run) {
             if ($run['request_id']) { $started[$run['request_id']] = true; }
             $running = $running || $run['status'] === 'running';
@@ -94,7 +95,7 @@ trait BuildsHistoryTable
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color,
                 'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel, 'failed_task' => $failed,
-                'run_id' => $run['run_id'], 'run' => $run];
+                'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
         foreach ($this->overview()['unreadable'] ?? [] as $record) {
             $rows[] = self::unreadableHistoryRow($record['id'], null, $record['code'], $record['family'] === 'runs' ? 'Backup ID' : 'Task ID');
@@ -189,7 +190,7 @@ trait BuildsHistoryTable
             ->columnManagerTriggerAction(fn (Action $action) => $action->label('Columns')->button())
             // Merge, so the skin's shared table class set for every table stays.
             // On phones the rows stay rows: the table scrolls sideways inside its card, never the page.
-            ->extraAttributes(['class' => 'backups-own-table backups-history'], merge: true)
+            ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history'], merge: true)
             // No polling while a dialog is open: it would re-render the dialog, including a shown recovery key.
             ->poll(fn () => $this->hasActiveWork() && !$this->mountedActions ? '5s' : null)
             ->headerActions([

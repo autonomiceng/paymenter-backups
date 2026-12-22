@@ -298,6 +298,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertNotIn(self.object("old"), self.store.objects)
         self.assertIn(self.object("good"), self.store.objects)
         self.assertEqual(self.item("missing")["remote_observation"]["status"], "missing")
+        self.assertEqual(overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]["skipped"], ["missing"])
         self.assertEqual(missing.read_bytes(), expected)
         pointer = ("fixture", storage.prefix(self.state, self.envelope) + "lastmanifest.json")
         self.assertEqual(json.loads(self.store.objects[pointer])["run_id"], "good")
@@ -323,16 +324,16 @@ class RetentionLifecycle(unittest.TestCase):
             self.backup(run_id, at)
         def saved():
             value = overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]
-            return value["error"], value["skipped_count"]
+            return value["error"], value["skipped"]
         del self.store.objects[("fixture", storage.prefix(self.state, self.envelope) + "lastmanifest.json")]
         with patch.object(self.store, "put_object", side_effect=RuntimeError("synthetic refusal")):
             result = retention.retention(self.state, self.envelope, execute=True)
         self.assertIn(self.object("older"), self.store.objects)
         self.assertIn("retention-pointer-update-failed", [item["code"] for item in result["skipped"]])
-        self.assertEqual(saved(), ("retention-pointer-update-failed", 0), "no backup's own row has this reason")
+        self.assertEqual(saved(), ("retention-pointer-update-failed", []), "no backup's own row has this reason")
         retention.retention(self.state, self.envelope, execute=True)
         self.assertNotIn(self.object("older"), self.store.objects)
-        self.assertEqual(saved(), (None, 0))
+        self.assertEqual(saved(), (None, []))
 
     def test_an_s3_check_that_works_ends_the_cleanup_note(self):
         self.backup("only", time.time())

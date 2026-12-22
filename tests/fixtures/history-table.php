@@ -59,6 +59,10 @@ namespace {
         public array $fixture;
         private function overview(): array { return $this->fixture; }
         private function configuration(): array { return []; }
+        private function skippedRuns(): array { return $this->fixture['skipped'] ?? []; }
+        // The codes that Setup shows.
+        private function setupGroups(): array { return $this->fixture['setup'] ?? []; }
+        private function hasItem(array $codes, string $code): bool { return in_array($code, $codes, true); }
         private function formValues(): array { return ($this->fixture['settings'] ?? []) + ['retention_keep_full' => 7, 'retention_keep_database' => 24]; }
         private function uploadsToS3(): bool { return $this->fixture['uploads'] ?? true; }
         private function schedulerFresh(): bool { return true; }

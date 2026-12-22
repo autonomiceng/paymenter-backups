@@ -20,6 +20,7 @@ class Row extends Component implements HasEmbeddedView
     protected ?Value $result = null;
     protected ?string $blocked = null;
     protected ?Action $fix = null;
+    protected ?Action $link = null;
     protected ?Row $blockedBy = null;
     /** @var list<Action> */
     protected array $controls = [];
@@ -60,6 +61,8 @@ class Row extends Component implements HasEmbeddedView
     public function running(Value $state): static { $this->live = self::needsState($state); return $this; }
     /** What the last change did, under the value, such as Failed with what failed. The value itself stays true. */
     public function result(Value $state): static { $this->result = self::needsState($state); return $this; }
+    /** A second fact under the value that opens the records it counts, such as skipped backups. */
+    public function link(Action $link): static { $this->link = $link; return $this; }
     /** Only this row's actions are blocked: $reason says so and how to clear it, under the value, with $fix as its link. */
     public function blocked(string $reason, ?Action $fix = null): static { $this->blocked = $reason; $this->fix = $fix; $this->holdBlocked(); return $this; }
     /** Every change in the section is blocked, and the section's notice says why. */
@@ -108,7 +111,7 @@ class Row extends Component implements HasEmbeddedView
         return view('backups::panel.row', [
             'kind' => $this->kind, 'id' => $this->anchor(), 'label' => $this->rowLabel, 'value' => $this->rowValue,
             'help' => $tip === null ? null : HelpHint::make($tip, 'About '.$this->rowLabel)->toHtml(),
-            'live' => $this->live, 'result' => $this->result, 'waits' => $this->waits(),
+            'live' => $this->live, 'result' => $this->result, 'link' => $this->link?->toHtml(), 'waits' => $this->waits(),
             'blocked' => $this->blocked, 'fix' => $this->fix?->toHtml(), 'why' => $this->blocked !== null ? $why : null,
             'actions' => $shown === [] ? null : $this->getChildSchema()->toHtml(),
         ])->render();

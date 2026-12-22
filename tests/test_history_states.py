@@ -23,10 +23,10 @@ def run(run_id, **changes):
 
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
-    def output(self, runs, requests=(), details=None, uploads=True, settings=None, unreadable=()):
-        overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {}, unreadable=list(unreadable))
+    def output(self, runs, requests=(), details=None, uploads=True, settings=None, search=None, **more):
+        overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {}, **more)
         result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
-                                input=json.dumps(dict(overview=overview, details=details)),
+                                input=json.dumps(dict(overview=overview, details=details, search=search)),
                                 text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)

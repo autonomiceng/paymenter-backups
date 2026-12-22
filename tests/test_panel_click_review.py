@@ -136,7 +136,7 @@ if ($input['case'] === 'health') {
     foreach (['schedule' => 'scheduleSection', 'storage' => 'storageSection'] as $name => $method) {
         foreach ($call($method)->rows as $row) {
             $value = $part($row, 'rowValue');
-            $out[$name][] = ['key' => $row->getKey(false), 'label' => $part($row, 'rowLabel'), 'state' => ($value->state ?? $part($row, 'result')?->state)?->value, 'kind' => $value->kind,
+            $out[$name][] = ['key' => $row->getKey(false), 'label' => $part($row, 'rowLabel'), 'state' => ($value->state ?? $part($row, 'result')?->state)?->value, 'kind' => $value->kind, 'link' => $part($row, 'link')?->getUrl(),
                 'actions' => array_map(fn ($action) => ['name' => $action->getName(), 'url' => $action->getUrl()], $part($row, 'controls'))];
         }
     }
@@ -441,16 +441,16 @@ class ClickReview(unittest.TestCase):
     def test_a_full_disk_never_hides_waiting_uploads_plain_s3_copies_or_skipped_cleanup(self):
         storage = self.rows(settings_version=1, storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={
             's3_pending': {'count': 2}, 'configuration': {'space': {'state': 'full', 'used': 10, 'budget': 10}, 'encryption': {'enabled': False},
-                                                         'retention': {'last_apply': {'skipped_count': 3}}}})['storage']
+                                                         'retention': {'last_apply': {'skipped': ['one', 'two'], 'error': 'retention-pointer-update-failed'}}}})['storage']
         self.assertEqual(storage['notice-space']['state'], 'failed')
         self.assertEqual(storage['notice-space']['actions'], [{'name': 'alertSpace', 'url': '/admin/backups?tab=settings#storage'}])
         self.assertEqual(storage['This server']['state'], 'needs_review')
         self.assertEqual(storage['S3']['state'], 'needs_review')
         self.assertEqual(storage['S3']['actions'], [{'name': 'alertEncryption', 'url': '/admin/backups?tab=settings#s3'}])
-        self.assertEqual(storage['Keep']['state'], 'needs_review')
+        self.assertEqual((storage['Keep']['state'], storage['Keep']['link']), ('cleanup_failed', '/admin/backups?tab=backups&search=cleanup+skipped#history'))
         calm = self.rows(storage={'keep_local': True, 'upload_s3': False})['storage']
         self.assertFalse(any(key.startswith('notice-') for key in calm))
-        self.assertEqual({label: row['state'] for label, row in calm.items()}, {'This server': None, 'S3': None, 'Keep': None})
+        self.assertEqual({label: (row['state'], row['link']) for label, row in calm.items()}, {label: (None, None) for label in ('This server', 'S3', 'Keep')})
 
     def test_started_sorts_both_ways_and_defaults_to_newest_first(self):
         runs = [{'run_id': run_id, 'request_id': None, 'status': 'ready', 'mode': 'database-online', 'created_at': created,

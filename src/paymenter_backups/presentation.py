@@ -374,8 +374,8 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
     try:
         private_file(state.root / "retention.json")
         summary = read_json(state.root / "retention.json")
-        result["retention"]["last_apply"] = {key: number(summary.get(key)) for key in ("at", "skipped_count", "local_removed", "s3_removed")}
-        result["retention"]["last_apply"]["error"] = code(summary.get("error"))
+        result["retention"]["last_apply"] = {**{key: number(summary.get(key)) for key in ("at", "local_removed", "s3_removed")},
+                                             "error": code(summary.get("error")), "skipped": [identifier(run) for run in summary.get("skipped", [])]}
     except (OSError, BackupError):
         pass
     if state.initialized and error is None:

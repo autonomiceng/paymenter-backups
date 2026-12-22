@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Paymenter\Extensions\Others\Backups\Http\DownloadController;
 use Paymenter\Extensions\Others\Backups\Http\RecoveryKeyController;
 use Paymenter\Extensions\Others\Backups\Settings;
@@ -92,6 +93,9 @@ class Backups extends Page implements HasTable
     /** The key choice persists; the passphrase is write-only and reset on every response. */
     public ?array $encryptionInput = ['source' => 'generate', 'passphrase' => null];
     public bool $showDeleted = false;
+    /** A link can open the history on the backups it is about. */
+    #[Url(as: 'search')]
+    public $tableSearch = '';
     /** Nonsecret fingerprint of the recovery key this administrator was shown or created. */
     #[Locked]
     public ?string $recoveryFingerprint = null;

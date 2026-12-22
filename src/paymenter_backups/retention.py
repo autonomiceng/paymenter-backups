@@ -449,8 +449,9 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
 def save_summary(state, result):
     """A skip with no backup of its own stopped cleanup in S3, so no row gives its reason and the summary does."""
     codes = [skip["code"] for skip in result["skipped"] if skip["run_id"] is None]
+    skipped = sorted({skip["run_id"] for skip in result["skipped"]} - {None})
     atomic_json(state.root / "retention.json", {"at": time.time(), "error": codes[0] if codes else None,
-                                              "skipped_count": len(result["skipped"]) - len(codes),
+                                              "skipped": skipped,
                                               "local_removed": len(result["removed"]["local"]),
                                               "s3_removed": len(result["removed"]["s3"])})
 

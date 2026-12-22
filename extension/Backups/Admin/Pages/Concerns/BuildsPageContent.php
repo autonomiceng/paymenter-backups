@@ -155,7 +155,7 @@ trait BuildsPageContent
     {
         $storage = $this->storageValues();
         $states = [$this->spaceValue()?->state, $this->scheduleValue('full-quiesced')->state, $this->scheduleValue('database-online')->state,
-            $this->lockValue()?->state, $storage['server']->state, $storage['s3']->state, $storage['keep']->state, $storage['cleanup']?->state,
+            $this->lockValue()?->state, $storage['server']->state, $storage['s3']->state, $this->skippedRuns() ? State::NeedsReview : null, $storage['cleanup']?->state,
             ...array_column($this->checkSteps(), 'state')];
         foreach ($tones ?: [Tone::Failed, Tone::Attention] as $tone) {
             foreach ($states as $state) { if ($state !== null && $state->tone(Reader::Staff) === $tone) { return $state; } }
@@ -340,13 +340,8 @@ trait BuildsPageContent
         $keep = Fact::names([$this->settingsVersion() < 2
             ? 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' backups'
             : 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' full and ' . (int) ($values['retention_keep_database'] ?? 0) . ' database backups']);
-        $skipped = $this->skippedCount();
-        $keepValue = match (true) {
-            $skipped > 0 => Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup. It wasn\'t deleted. Its row says why.' : ' backups. They weren\'t deleted. Their rows say why.'), 'cleanup-skipped')->detail($keep),
-            default => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
-        };
         $error = $this->cleanupError();
-        return ['server' => $server, 's3' => $s3, 'keep' => $keepValue,
+        return ['server' => $server, 's3' => $s3, 'keep' => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
             'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Messages::error($error), 'cleanup-failed')];
     }
 
@@ -355,6 +350,9 @@ trait BuildsPageContent
         ['server' => $server, 's3' => $s3, 'keep' => $keepValue, 'cleanup' => $cleanup] = $this->storageValues();
         $keepRow = Row::make('Keep', $keepValue)->actions($this->applyRetentionAction()->button()->outlined()->size(Size::Small));
         if ($cleanup !== null) { $keepRow->result($cleanup); }
+        if ($skipped = count($this->skippedRuns())) {
+            $keepRow->link($this->link('cleanupSkipped', $skipped . ($skipped === 1 ? ' backup skipped' : ' backups skipped'), static::getUrl(['tab' => 'backups', 'search' => 'cleanup skipped']) . '#history'));
+        }
         if (!$this->cleanupUseful()) { $keepRow->blocked('Nothing to delete.'); }
         $serverRow = Row::make('This server', $server)->actions($this->testStorageAction()->button()->outlined()->size(Size::Small));
         if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('Wait for the current storage test to finish.'); }
@@ -458,7 +456,8 @@ trait BuildsPageContent
         };
     }
 
-    private function skippedCount(): int { return (int) ($this->configuration()['retention']['last_apply']['skipped_count'] ?? 0); }
+    /** Backups the last cleanup skipped. */
+    private function skippedRuns(): array { return $this->configuration()['retention']['last_apply']['skipped'] ?? []; }
 
     /** Schedule summary for a mode from the overview, or the legacy single schedule. */
     private function scheduleFor(string $mode): array
