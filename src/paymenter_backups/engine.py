@@ -95,7 +95,7 @@ class DiskReserve:
 
 def run_output_tool(state, settings, name, command, timeout, target, *, stdout=False, register=None, deadline_check=None, output_root=None, native_storage_changes=None):
     """Bound one child output without scanning private history on every poll."""
-    available, _ = output_limit(state, settings, output_root or target.parent)
+    available, code = output_limit(state, settings, output_root or target.parent)
     reserve = DiskReserve(state, settings, target.parent)
     def check(force=False):
         if deadline_check:
@@ -104,8 +104,9 @@ def run_output_tool(state, settings, name, command, timeout, target, *, stdout=F
             total = target.stat().st_size
         except FileNotFoundError:
             total = 0
-        if total > available:
-            raise BackupError('child-output-limit', name, {'tool': name})
+        # The process limit stops a file exactly here.
+        if total >= available:
+            raise BackupError(code)
         reserve.check(total, force=force)
     # Resolve the remaining duration after admission accounting, never before it.
     seconds = timeout() if callable(timeout) else timeout

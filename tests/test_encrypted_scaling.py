@@ -63,6 +63,14 @@ class EncryptedScaling(PrivateFixture):
         with self.assertRaisesRegex(BackupError, 'local-byte-budget-exceeded'):
             engine.run_output_tool(self.state, self.settings, 'dump', [script, str(other)], 10, target, stdout=True)
 
+    def test_a_dump_that_grows_past_the_room_left_names_the_limit(self):
+        # The process limit stops a file at the last byte that fits, before the next poll can see it.
+        script = self.script('growing-dump', "import sys\nsys.stdout.buffer.write(b'x'*65536)")
+        for code in ('local-byte-budget-exceeded', 'disk-reserve-exceeded'):
+            with self.subTest(code=code), patch.object(engine, 'output_limit', return_value=(4096, code)):
+                with self.assertRaisesRegex(BackupError, code):
+                    engine.run_output_tool(self.state, self.settings, 'dump', [script], 10, self.state.root / 'database.sql', stdout=True)
+
     def test_capture_deadline_checks_admission_and_stops_real_child(self):
         from paymenter_backups.process import group_members
         target = self.state.root / 'database.sql'
