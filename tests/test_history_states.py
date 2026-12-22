@@ -91,6 +91,8 @@ class HistoryStates(unittest.TestCase):
         bad = dict(away, status='damaged', download=None, remote='damaged', remote_error='remote-archive-checksum-mismatch')
         self.assertEqual(note(bad, task('verify', 'failed', 5.0, 'remote-archive-checksum-mismatch')), note(bad))
         self.assertTrue(note(bad, task('verify', 'failed', 5.0, 'archive-key-unavailable')).startswith('Verification failed. '))
+        kept = run('away', remote='failed', delivery_error='s3-delivery-failed')
+        self.assertEqual(note(kept, task('deliver', 'failed', 5.0, 's3-delivery-failed')), note(kept))
 
     def test_upload_is_offered_only_where_it_can_repair_the_copy(self):
         runs = [run(remote + '-' + format, remote=remote, remote_format=format) for remote in ('missing', 'damaged')

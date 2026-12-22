@@ -87,8 +87,8 @@ trait BuildsHistoryTable
                 // Only the newest finished task matters; a later success hides an older failure.
                 $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
-                // A failed check's reason is already the row's own note.
-                if (($done[0]['status'] ?? null) === 'failed' && !in_array($done[0]['error'], [$run['verification_error'] ?? null, $run['remote_error'] ?? null], true)) {
+                // The reason a check or an upload failed is already the row's own note.
+                if (($done[0]['status'] ?? null) === 'failed' && !in_array($done[0]['error'], [$run['verification_error'] ?? null, $run['remote_error'] ?? null, $run['remote'] === 'failed' ? $run['delivery_error'] : null], true)) {
                     $detail = Messages::taskProgress($done[0]['action'], 'failed') . ' ' . Messages::error($done[0]['error']);
                 }
             }
