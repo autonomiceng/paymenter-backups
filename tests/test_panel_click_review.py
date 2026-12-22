@@ -505,8 +505,15 @@ class ClickReview(unittest.TestCase):
                 matches = [step for step in steps if step['label'] == 'S3']
                 self.assertEqual([step['state'] for step in matches], [] if expected is None else [expected])
                 # The note counts what needs staff, then the checks with a state. Nothing to do means no note.
-                need, total = sum(step['state'] not in (None, 'ok') for step in steps), sum(step['state'] is not None for step in steps)
+                need, total = sum(step['state'] not in (None, 'ok', 'queued') for step in steps), sum(step['state'] is not None for step in steps)
                 self.assertEqual(result['backups']['note'] and re.findall(r'\d+', result['backups']['note']), [str(need), str(total)] if need else None)
+
+    def test_a_queued_storage_test_is_counted_but_needs_nobody(self):
+        checks = {status: self.page('checks', requests=[{'action': 'destination-test', 'status': status, 'run_id': None, 'created_at': 1}])['backups']
+                  for status in ('pending', 'failed')}
+        need, total = (int(number) for number in re.findall(r'\d+', checks['failed']['note']))
+        self.assertIn({'label': 'Storage test', 'state': 'queued'}, checks['pending']['steps'])
+        self.assertEqual(re.findall(r'\d+', checks['pending']['note'] or ''), [str(need - 1), str(total)] if need > 1 else [])
 
     def test_an_off_type_leaves_checks_whatever_its_readiness(self):
         recovery = {'readiness': {'full-quiesced': {'state': 'needs-recovery', 'items': [{'code': 'unresolved-run'}]}},

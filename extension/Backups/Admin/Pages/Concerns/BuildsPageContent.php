@@ -400,9 +400,9 @@ trait BuildsPageContent
         foreach ($steps as $step) {
             $trace->step($step['label'], $step['state'], $step['at'] ?? null, null, $step['reason'] ?? null, 'check-' . md5($step['label']));
         }
-        // Only a check with a state counts, and the note shows only when one needs staff.
+        // Only a check with a state counts, and the note shows only when one needs staff. A queued one runs by itself.
         $counted = count(array_filter($steps, static fn ($step) => $step['state'] !== null));
-        $need = count(array_filter($steps, static fn ($step) => !in_array($step['state'], [null, State::Ok], true)));
+        $need = count(array_filter($steps, static fn ($step) => !in_array($step['state'], [null, State::Ok, State::Queued], true)));
         $note = $need === 0 ? null : $need . ' of ' . $counted . ($need === 1 ? ' needs' : ' need') . ' attention.';
         return PanelSection::make(Messages::INSTALLATION_TITLE, [$trace], $note, 'checks')
             ->link($this->link('checksFull', 'Full backup diagnostics', $this->settingsUrl('full-backup-checks')));
