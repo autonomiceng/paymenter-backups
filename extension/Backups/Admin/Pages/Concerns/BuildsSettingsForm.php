@@ -53,7 +53,6 @@ trait BuildsSettingsForm
             ->rules(['array'])->nestedRecursiveRules(['in:0,1,2,3,4,5,6'])
             ->validationMessages(['required' => 'Choose at least one day.'])
             ->visibleJs("\$get('{$schedule}') === 'weekly'");
-        $keep = fn (string $key, string $label, ?string $help = null) => $integer($key, $label, 'backups', $help);
         $s3Policy = fn (string $type, string $label) => [
             Select::make('s3_retention_policy_' . $type)->label($label)->options(Settings::SELECTS['s3_retention_policy_' . $type])
                 ->required()->selectablePlaceholder(false),
@@ -84,7 +83,7 @@ trait BuildsSettingsForm
                             ->visible(fn () => !$this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                     ])),
 
-                Sheet::section('Schedule')->id('schedule')->description('A new or changed schedule starts at its next time. The site stays online while backups run.')->schema(Sheet::contentRows([
+                Sheet::section('Schedule')->id('schedule')->schema(Sheet::contentRows([
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Full backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
@@ -101,7 +100,7 @@ trait BuildsSettingsForm
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Database backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
                             Select::make('database_schedule')->label('Frequency')->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false)
-                                ->helperText('The database only, not Paymenter\'s files.'),
+                                ->helperText('Database only.'),
                             Grid::make(2)->schema([
                                 Select::make('database_every_hours')->label('Interval')->options(Settings::SELECTS['database_every_hours'])->required()->selectablePlaceholder(false)
                                     ->rules(['in:' . implode(',', Settings::EVERY_HOURS)]),
@@ -130,13 +129,13 @@ trait BuildsSettingsForm
                         $gib('minimum_free_bytes', 'Keep free', 'Backups stop if free disk space would drop below this.', false),
                     ]),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
-                        $keep('retention_keep_full', 'Full backups to keep', 'The newest verified backup of each type is always kept.'),
-                        $keep('retention_keep_database', 'Database backups to keep'),
+                        $integer('retention_keep_full', 'Full backups to keep', 'backups'),
+                        $integer('retention_keep_database', 'Database backups to keep', 'backups'),
                     ]),
                 ])),
 
                 Sheet::section('S3')->id('s3')->schema(Sheet::contentRows([
-                    Toggle::make('upload_s3')->label('Upload to S3')->helperText('AWS S3 or any S3-compatible storage.'),
+                    Toggle::make('upload_s3')->label('Upload to S3'),
                     Group::make([
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Bucket')->weight(FontWeight::SemiBold)->columnSpanFull(),
@@ -144,7 +143,7 @@ trait BuildsSettingsForm
                                 ->helperText('Leave empty for AWS. For other providers, enter their S3 API URL, for example https://s3.example.com.')
                                 ->rules(['nullable', 'regex:/^https:\/\/[^\s\/?#@]+(?:\/[^\s?#]*)?$/D'])->validationMessages(['regex' => 'Enter the provider\'s https:// API URL, without a username or query.']),
                             TextInput::make('s3_region')->label('Region')->placeholder('us-east-1'),
-                            TextInput::make('s3_bucket')->label('Bucket')->helperText('Bucket name, for example my-backups. It must already exist.')
+                            TextInput::make('s3_bucket')->label('Bucket')->helperText('Must already exist.')
                                 ->required(fn (Get $get) => (bool) $get('upload_s3'))->validationMessages(['required' => 'Enter the bucket name.']),
                             TextInput::make('s3_prefix')->label('Folder in bucket')->required()
                                 ->helperText(fn () => 'Backups go to FOLDER/' . ($this->overview()['installation_uuid'] ?? 'INSTALLATION-ID') . '/. Changing it doesn\'t move existing backups.')
@@ -194,7 +193,7 @@ trait BuildsSettingsForm
                         ->extraFieldWrapperAttributes(['id' => 'before-backups-run']),
                 ])),
 
-                Sheet::section('Advanced')->id('advanced')->description('Binary paths, time limits and folders. Most sites don\'t need to change these.')
+                Sheet::section('Advanced')->id('advanced')
                     ->collapsible()->collapsed()->schema(Sheet::contentRows([
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Binary paths')->weight(FontWeight::SemiBold)->columnSpanFull(),
@@ -224,9 +223,7 @@ trait BuildsSettingsForm
                         ]),
                     ])),
             ], [
-                Sheet::section('Full backup diagnostics')->id('full-backup-checks')
-                    ->description('Detected commands and storage settings, for debugging full backups.')
-                    ->schema(fn () => $this->detectedChecks()),
+                Sheet::section('Full backup diagnostics')->id('full-backup-checks')->schema(fn () => $this->detectedChecks()),
             ], end: [
                 // Save ends the sheet, so on a phone it comes before the diagnostics.
                 Actions::make([Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s'])]),

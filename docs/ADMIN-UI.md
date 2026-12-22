@@ -448,8 +448,8 @@ mode. The page adds:
   `backups::page` view. Filament 5 returns only the `action-modals` partial when
   an action mounts; without this view a confirmation opened from Settings would
   stay hidden inside the Backups tab.
-* Run cleanup stays on the Keep row, disabled with the tooltip "Nothing to
-  delete", so the row does not jump.
+* Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
+  the value, so the row does not jump.
 * Empty history: "No backups yet" with Create backup once a type is ready.
 * Engine unavailable: a danger callout "Backups can't start" with the reason and
   the offline overview command.

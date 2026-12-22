@@ -489,9 +489,9 @@ class ClickReview(unittest.TestCase):
                 steps = result['backups']['steps']
                 matches = [step for step in steps if step['label'] == 'S3']
                 self.assertEqual([step['state'] for step in matches], [] if expected is None else [expected])
-                # The note counts what needs staff, if any, then the checks with a state.
+                # The note counts what needs staff, then the checks with a state. Nothing to do means no note.
                 need, total = sum(step['state'] not in (None, 'ok') for step in steps), sum(step['state'] is not None for step in steps)
-                self.assertEqual(re.findall(r'\d+', result['backups']['note']), [str(need), str(total)] if need else [str(total)])
+                self.assertEqual(result['backups']['note'] and re.findall(r'\d+', result['backups']['note']), [str(need), str(total)] if need else None)
 
     def test_an_off_type_leaves_checks_whatever_its_readiness(self):
         recovery = {'readiness': {'full-quiesced': {'state': 'needs-recovery', 'items': [{'code': 'unresolved-run'}]}},

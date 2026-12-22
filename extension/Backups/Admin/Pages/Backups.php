@@ -234,14 +234,14 @@ class Backups extends Page implements HasTable
                 ]),
             ])),
             Sheet::section('How backups run')->id('how-backups-run')->collapsible()->schema(Sheet::contentRows([
-                Text::make('Backups runs from Paymenter\'s cron job, once a minute. If the cron job isn\'t running, nothing happens. Backups never edits your crontab or systemd units.'),
+                Text::make('Backups runs from Paymenter\'s cron job, once a minute. If the cron job isn\'t running, nothing happens.'),
                 Text::make(fn () => 'Add this line to the crontab of ' . ($this->checks()['jobs']['crontab_user'] ?? 'the user that owns Paymenter') . ' with crontab -e. If a scheduler entry is already there, replace it:'),
                 $this->command(fn () => $this->schedulerLine()),
                 Text::make('flock lets a full backup pause this job while it copies. Database backups work without it.'),
                 Text::make('Copying needs HTTPS. Over HTTP, select the text to copy it.')->visible(fn () => !request()->isSecure()),
             ])),
             Sheet::section('What full backups need')->id('full-backups')->collapsible()->schema(Sheet::contentRows([
-                Text::make('A full backup waits for running cron jobs, holds their lock files, and copies the database and files. The site stays online. If extension files change during a scheduled copy, it retries at the next full backup time.'),
+                Text::make('If extension files change during a scheduled copy, the backup retries at the next full backup time.'),
                 Text::make('A cron job without the required lock can keep writing during the backup. The database and files in the backup could then be from different times.'),
                 $bullets([
                     'Every Paymenter cron job uses a lock file. For the scheduler, use the line above.',
@@ -261,7 +261,7 @@ class Backups extends Page implements HasTable
             ])),
             Sheet::section('Schedules and missed backups')->id('schedules')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'A new or changed schedule starts at its next time. It doesn\'t run immediately. Changing one schedule doesn\'t affect the other.',
+                    'A new or changed schedule starts at its next time.',
                     'If the cron job was down and a backup was missed in the last 8 days, one backup of that type runs once it\'s back. Missed backups don\'t pile up.',
                     'When a full and a database backup are due together, the full backup runs first. If it succeeds, it also counts as the database backup.',
                     'Full backups never start close to Paymenter\'s daily billing run.',
@@ -271,7 +271,7 @@ class Backups extends Page implements HasTable
             ])),
             Sheet::section('Cleanup')->id('cleanup')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'After each backup, Backups deletes the oldest backups beyond the number to keep, per type, on this server and in S3.',
+                    'Automatic cleanup removes old backups from this server and S3 after each backup.',
                     'The newest verified backup in each place is always kept. So are backups not yet uploaded to S3, backups that failed verification, backups in an old S3 folder, and copies downloaded from S3 in the last 24 hours.',
                 ]),
             ])),
