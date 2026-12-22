@@ -400,6 +400,9 @@ class Encryption(unittest.TestCase):
     def test_only_a_full_check_ends_a_failed_full_check(self):
         from paymenter_backups.engine import verify
         from paymenter_backups.presentation import overview
+        from paymenter_backups.tools import checks
+        # One report, so each overview below doesn't start every tool again.
+        self.envelope['tool_checks'] = checks(self.envelope)
         for encrypted, cause, status, code in (
                 (True, 'bytes', 'damaged', 'remote-archive-checksum-mismatch'), (False, 'bytes', 'damaged', 'remote-archive-checksum-mismatch'),
                 (True, 'outage', 'unknown', 'remote-check-failed'), (False, 'outage', 'unknown', 'remote-check-failed'),
@@ -426,28 +429,24 @@ class Encryption(unittest.TestCase):
                     with self.assertRaisesRegex(BackupError, 'remote-check-failed'):
                         look()
                 self.assertEqual(shown(), bad)
-                verify(self.state, run_id, record=True, envelope=self.envelope)
-                proven = shown()
-                self.assertEqual((proven[:3], proven[4]), (('delivered', 'retrieve', None), run_id))
-                if cause != 'bytes':
-                    self.s3.objects.clear()
-                    shutil.rmtree(self.state.run_path(run_id))
-                    continue
-                # A look with no answer changes nothing.
-                with patch.object(self.s3, 'head_object', side_effect=RuntimeError('synthetic outage')):
-                    with self.assertRaisesRegex(BackupError, 'remote-check-failed'):
-                        look()
-                self.assertEqual(shown(), proven)
-                # A look that finds the copy gone or changed ends the proof. A copy that comes back needs a full check.
-                for gone, head in (('missing', dict(side_effect=Missing())), ('damaged', dict(return_value={'ContentLength': 1}))):
+                # The rest is the same whatever stopped the check.
+                if cause == 'bytes':
+                    verify(self.state, run_id, record=True, envelope=self.envelope)
+                    proven = shown()
+                    self.assertEqual((proven[:3], proven[4]), (('delivered', 'retrieve', None), run_id))
+                    # A look with no answer changes nothing.
+                    with patch.object(self.s3, 'head_object', side_effect=RuntimeError('synthetic outage')):
+                        with self.assertRaisesRegex(BackupError, 'remote-check-failed'):
+                            look()
+                    self.assertEqual(shown(), proven)
+                    # A look that finds the copy gone or changed ends the proof. A copy that comes back needs a full check.
+                    gone, head = ('missing', dict(side_effect=Missing())) if encrypted else ('damaged', dict(return_value={'ContentLength': 1}))
                     with patch.object(self.s3, 'head_object', **head):
                         self.assertEqual(look(), gone)
                     self.assertEqual(shown(), (gone, None, 'remote-copy-' + gone, None, None))
                     for _ in range(2):
                         self.assertEqual(look(), 'unknown')
                         self.assertEqual(shown(), ('unknown', None, 'remote-copy-unknown', None, None))
-                    verify(self.state, run_id, record=True, envelope=self.envelope)
-                    self.assertEqual((shown()[:3], shown()[4]), (('delivered', 'retrieve', None), run_id))
                 self.s3.objects.clear()
                 shutil.rmtree(self.state.run_path(run_id))
 

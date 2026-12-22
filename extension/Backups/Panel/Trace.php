@@ -13,7 +13,7 @@ use Paymenter\Extensions\Others\Backups\Panel\Presentation\{Fact, Reader, State}
  * data-domains-tone, so without a skin it reads as a plain numbered list. */
 final class Trace extends Component implements HasEmbeddedView
 {
-    /** @var list<array{label:string,state:?State,at:?Fact,by:?string,reason:?string,record:?string,fix:?Action}> */
+    /** @var list<array{label:string,state:?State,at:?Fact,by:?string,reason:?string,record:?string,link:?Action}> */
     private array $steps = [];
     final public function __construct(private Reader $reader) {}
     public static function make(Reader $reader): self
@@ -25,18 +25,18 @@ final class Trace extends Component implements HasEmbeddedView
     /** $label is the event as history names it ("Renewal sent to Enom TEST"). $state is null for an event with no
      * state of its own. $by is who did it ("the customer",
      * "Sam"). $reason is a sentence with no time. $record names the step, so a skin sweeps it only on a real change.
-     * $fix links to where the reason and its fix are shown. */
-    public function step(string $label, ?State $state, int|\DateTimeInterface|null $at = null, ?string $by = null, ?string $reason = null, ?string $record = null, ?Action $fix = null): self
+     * $link opens where the reason and its fix are shown. */
+    public function step(string $label, ?State $state, int|\DateTimeInterface|null $at = null, ?string $by = null, ?string $reason = null, ?string $record = null, ?Action $link = null): self
     {
         if (trim($label) === '') { throw new \InvalidArgumentException('A step needs its label.'); }
         if ($reason !== null && (trim($reason) === '' || Fact::isWord($reason))) { throw new \InvalidArgumentException('A reason is a sentence, never a state or plain word.'); }
         $this->steps[] = ['label' => $label, 'state' => $state, 'at' => $at === null ? null : Fact::date($at, $this->reader),
-            'by' => $by === null || trim($by) === '' ? null : trim($by), 'reason' => $reason, 'record' => $record, 'fix' => $fix];
+            'by' => $by === null || trim($by) === '' ? null : trim($by), 'reason' => $reason, 'record' => $record, 'link' => $link];
         return $this;
     }
     public function toEmbeddedHtml(): string
     {
         return view('backups::panel.trace', ['steps' => array_map(fn (array $step): array => [...$step,
-            'tone' => $step['state']?->tone($this->reader), 'word' => $step['state']?->label(), 'fix' => $step['fix']?->toHtml()], $this->steps)])->render();
+            'tone' => $step['state']?->tone($this->reader), 'word' => $step['state']?->label(), 'link' => $step['link']?->toHtml()], $this->steps)])->render();
     }
 }

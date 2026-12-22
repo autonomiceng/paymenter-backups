@@ -189,7 +189,7 @@ if ($input['case'] === 'health') {
         }, $components);
     };
     $checks = $call('checksSection');
-    $steps = array_map(fn ($step) => ['label' => $step['label'], 'state' => $step['state']?->value] + ($step['fix'] ? ['fix' => $step['fix']->getUrl(), 'reason' => $step['reason']] : []), $part($checks->rows[0], 'steps'));
+    $steps = array_map(fn ($step) => ['label' => $step['label'], 'state' => $step['state']?->value] + ($step['link'] ? ['link' => $step['link']->getUrl(), 'reason' => $step['reason']] : []), $part($checks->rows[0], 'steps'));
     echo json_encode(['sections' => $sections, 'backups' => ['steps' => $steps, 'note' => $checks->note, 'link' => $checks->link?->getUrl()],
         'diagnostics' => $serialize(Filament\Schemas\Schema::make($page)->components($call('detectedChecks'))->getComponents())]);
 } elseif ($input['case'] === 'settings') {
@@ -538,7 +538,7 @@ class ClickReview(unittest.TestCase):
             return next(step for step in steps if step['label'] == 'This server')
         self.assertEqual(server(), {'label': 'This server', 'state': 'failed'}, 'Setup shows nothing to link to')
         configuration['readiness'] = {'full-quiesced': {'state': 'needs-setup', 'items': [{'code': code}]}}
-        self.assertEqual(server(), {'label': 'This server', 'state': 'failed', 'fix': '#setup', 'reason': None})
+        self.assertEqual(server(), {'label': 'This server', 'state': 'failed', 'link': '#setup', 'reason': None})
 
     def test_diagnostics_keep_unknown_failed_and_stale_inventory_visible(self):
         for jobs, expected in ((None, 'Not checked'), ({'state': 'failed'}, 'Failed'),
