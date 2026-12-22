@@ -572,9 +572,13 @@ class SchedulerTests(PrivateFixture):
         saved = self.store.objects.pop(key)
         requests.reconcile_coverage(self.state, self.envelope)
         self.assertEqual(read_json(requests.path(self.state, request['request_id']))['status'], 'pending')
+        checked = self.item('remote-full')
+        self.assertEqual((checked['remote_observation']['status'], checked['remote_verification']), ('missing', {}))
         self.store.objects[key] = saved
         requests.reconcile_coverage(self.state, self.envelope)
         self.assertEqual(read_json(requests.path(self.state, request['request_id']))['status'], 'satisfied')
+        checked = self.item('remote-full')
+        self.assertEqual((checked['remote_observation']['status'], checked['remote_verification']['source']), ('delivered', 's3-verify'))
 
     def test_tick_uses_current_local_verification_and_launches_without_expensive_proof(self):
         slot = instant('2026-10-02T03:00:00+00:00')

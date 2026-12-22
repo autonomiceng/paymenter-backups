@@ -342,6 +342,30 @@ class RetentionLifecycle(unittest.TestCase):
         retention.retention(self.state, self.envelope, execute=True)
         self.assertNotIn("retention_error", self.item("only"))
 
+    def test_cleanup_keeps_what_its_own_checks_found(self):
+        for run_id, at in (("oldest", 10), ("middle", 20), ("newest", 30)):
+            self.backup(run_id, at)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.envelope["settings"]["s3_retention_policy"] = "local-count"
+        # Sizes and small files still read, but no archive does. The oldest is checked as a survivor, then is itself due.
+        def outage(Bucket, Key, get=self.store.get_object):
+            if Key.endswith(".tar.gz"):
+                raise RuntimeError("synthetic outage")
+            return get(Bucket=Bucket, Key=Key)
+        with patch.object(self.store, "get_object", side_effect=outage):
+            retention.retention(self.state, self.envelope, execute=True)
+        item = self.item("oldest")
+        self.assertEqual((item["remote_verification"], item["remote_observation"]["error"]), ({}, "remote-check-failed"))
+        self.assertEqual(item["retention_error"]["code"], "delete-no-verified-s3-survivor")
+
+    def test_cleanup_keeps_a_new_local_check_beside_an_s3_copy(self):
+        self.backup("only", time.time())
+        item = self.item("only")
+        item.pop("verification", None)
+        self.state.save(item)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertTrue(self.item("only")["verification"])
+
     def test_remote_retrieval_recreates_exact_bytes_with_download_lease(self):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)

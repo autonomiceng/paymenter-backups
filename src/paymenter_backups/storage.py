@@ -42,17 +42,19 @@ def remote_state(code):
 def save_check(state, item, error=None, proof=None):
     """Save what a check of the S3 copy found and return the copy's status.
 
-    Only a full check (read, decrypt, compare) proves a copy, and only a full
-    check replaces a full check's result. It passes its proof, or an empty one
-    when it failed. A look at sizes passes none.
+    A full check (read, decrypt, compare) that works passes its proof. Any check
+    with an error ends the proof. A look at sizes that finds nothing wrong
+    changes no other check's result, except that a copy that came back is unchecked.
     """
     known = item.get("remote_observation") or {}
+    if error is None and proof is None and known.get("error") and not item.get("remote_verification"):
+        if known["error"] not in ("remote-copy-missing", "remote-copy-damaged"):
+            return known["status"]
+        error = BackupError("remote-copy-unknown")
     status = remote_state(error.code) if error else "delivered" if proof else "present"
-    if proof is None and status in ("present", "unknown") and known.get("error") and not item.get("remote_verification"):
-        return known["status"]
     item["remote_observation"] = {"status": status, "checked_at": time.time(), **({"error": error.code} if error else {})}
-    if proof is not None:
-        item["remote_verification"] = proof
+    if error or proof:
+        item["remote_verification"] = {} if error else {"verified_at": time.time(), **proof}
     # Cleanup's note about an S3 check is over once a check works.
     if error is None and (item.get("retention_error") or {}).get("code", "").startswith(("remote-", "archive-")):
         item.pop("retention_error")
@@ -163,10 +165,9 @@ def observe_remote(state, envelope, item):
             raise BackupError("remote-copy-damaged")
     except Exception as error:
         error = read_error(error)
-        save_check(state, item, error)
         if remote_state(error.code) == "unknown":
             raise error from None
-        return remote_state(error.code)
+        return save_check(state, item, error)
     return save_check(state, item)
 
 
@@ -247,10 +248,10 @@ def checked_remote(state, envelope, item, record=False, save=None):
     except Exception as error:
         error = read_error(error)
         if record and error.code not in LOCAL:
-            save_check(state, item, error, proof={})
+            save_check(state, item, error)
         raise error from None
     if record:
-        save_check(state, item, proof={"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
+        save_check(state, item, proof={"source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
                                        **({"level": "restore", "format": encryption.FORMAT, "key_fingerprint": remote["key_fingerprint"]} if encrypted else {})})
     return manifest
 
@@ -449,6 +450,7 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
         encoded = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
         target = {"bucket": bucket, "archive_key": archive_key, "manifest_key": manifest_key,
                   "scope": remote_scope(state, envelope)}
+        proof = {"source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}
         recorded = journal.get("delivery_intent") or journal.get("remote")
         if recorded:
             if any(recorded.get(key) != target[key] for key in ("bucket", "archive_key", "manifest_key")) or (recorded.get("scope") and recorded["scope"] != target["scope"]):
@@ -477,10 +479,9 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
                     verified = whole_hash(s3, bucket, archive_key, limit=manifest["archive"]["size"]) == (manifest["archive"]["sha256"], manifest["archive"]["size"])
                     verified = verified and whole_hash(s3, bucket, manifest_key, limit=len(encoded)) == (hashlib.sha256(encoded).hexdigest(), len(encoded))
                     if verified:
-                        journal.update({"remote": dict(target, delivered_at=time.time()), "remote_observation": {"status": "delivered", "checked_at": time.time()},
-                                        "remote_verification": {"verified_at": time.time(), "source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}})
+                        journal["remote"] = dict(target, delivered_at=time.time())
                         journal.pop("delivery_intent", None)
-                        state.save(journal)
+                        save_check(state, journal, proof=proof)
                         return {"run_id": run_id, "remote_delivered": True, "already_delivered": True}
                 except Exception:
                     pass
@@ -499,13 +500,10 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
                      and item["remote"].get("manifest_key") == base + item["run_id"] + ".manifest.json"]
             if not newer:
                 publish_pointer(state, s3, dict(journal, remote=target))
-            journal.update({"remote_delivered": True, "delivery_error": None,
-                            "remote": dict(target, delivered_at=time.time()),
-                            "remote_observation": {"status": "delivered", "checked_at": time.time()},
-                            "remote_verification": {"verified_at": time.time(), "source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}})
+            journal.update({"remote_delivered": True, "delivery_error": None, "remote": dict(target, delivered_at=time.time())})
             journal.pop("delivery_intent", None)
             journal.pop("remote_pruned", None)
-            state.save(journal)
+            save_check(state, journal, proof=proof)
             return {"run_id": run_id, "remote_delivered": True}
         except Exception as error:
             journal["delivery_error"] = error.code if isinstance(error, BackupError) else "s3-delivery-failed"

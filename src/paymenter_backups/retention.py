@@ -308,6 +308,7 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
                     # rechecks the bytes under the run lock before deleting.
                     if execute or artifacts.download_state(state, item) != 'ready':
                         verify(state, item['run_id'], record=execute)
+                        item = artifacts.journal(state, item['run_id'])
                     checked_local[item['run_id']] = None
                 except (BackupError, OSError) as error:
                     code = error.code if isinstance(error, BackupError) else 'retention-local-verification-failed'
@@ -395,6 +396,8 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
         # Remote first when both policies remove a copy: failure preserves local source.
         failed_remote = set()
         for item in remote_candidates:
+            # An earlier candidate may have checked this copy as its survivor.
+            item = artifacts.journal(state, item["run_id"])
             try:
                 if good_remote and item["run_id"] == good_remote["run_id"]:
                     result["protected"].append({"run_id": item["run_id"], "location": "s3", "code": "retention-last-good-s3-copy"})

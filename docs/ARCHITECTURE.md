@@ -306,12 +306,14 @@ use the same-run remote proof for cleanup. This exception never applies to
 manual Delete. Budgets still include staging, retrievals and older directories.
 Provider lifecycle rules can independently remove remote copies.
 
-Only a full check of an S3 copy (read, decrypt, compare) proves it, and only a
-full check replaces a full check's result. A full check that fails or can't
-finish, for example without the recovery key, removes the proof, so the copy is
-not the last good one until a full check works. Cleanup's look at sizes can
-report a copy missing, changed or unreachable, and leaves the proof alone. A
-retrieval stopped by space on this server records nothing about the copy.
+Only a full check of an S3 copy (read, decrypt, compare) proves it, and any "no"
+ends the proof. A full check that fails or can't finish, for example without the
+recovery key, is a "no". So is a look at sizes, by cleanup, that finds the copy
+missing or changed. The copy is then not the last good one until a full check
+works; one that comes back reads as unchecked. A look that gets no answer
+changes nothing. A retrieval stopped by space on this server records nothing
+about the copy. The worker's coverage check of an S3 copy saves its result;
+`verify` without `--record` never does.
 
 For each kind, independent S3 policies are
 `local-count`, `count`, `age` and `keep-all`. The compatibility default
