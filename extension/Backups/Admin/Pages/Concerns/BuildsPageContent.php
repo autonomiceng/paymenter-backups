@@ -16,11 +16,10 @@ use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\Size;
 use Illuminate\Contracts\Support\Htmlable;
 use Paymenter\Extensions\Others\Backups\Messages;
-use Paymenter\Extensions\Others\Backups\Admin\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\Panel\{Head, Row, Trace, Value};
 use Paymenter\Extensions\Others\Backups\Panel\Page\Section as PanelSection;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\{Fact, Plain, Reader, StaffTime, State, Tone};
-use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet as PanelSheet;
+use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 
 trait BuildsPageContent
 {
@@ -70,7 +69,7 @@ trait BuildsPageContent
                 ->extraAlpineAttributes(['x-effect' => 'backupsTab = tab'])
                 ->tabs([
                     Tab::make('Backups')->id('backups')->key('backups', isInheritable: false)->schema([
-                        PanelSheet::split([
+                        Sheet::split([
                             $this->setupSection(),
                             // Each section is its own sheet column, so the sheet draws the line between them.
                             Group::make(fn () => [$this->scheduleSection()->toSchema()]),

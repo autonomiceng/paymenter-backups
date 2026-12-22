@@ -15,10 +15,14 @@ use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\Size;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Illuminate\Support\HtmlString;
-use Paymenter\Extensions\Others\Backups\Admin\Support\{HistorySearch, Sheet, StatusTone};
+use Paymenter\Extensions\Others\Backups\Admin\Support\{HistorySearch, StatusTone};
+use Paymenter\Extensions\Others\Backups\Panel\Head;
+use Paymenter\Extensions\Others\Backups\Panel\Presentation\Reader;
+use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\Runtime;
 
 trait BuildsHistoryTable
@@ -356,17 +360,17 @@ trait BuildsHistoryTable
     }
 
     /** The status line under a backup's title. */
-    private function detailsLine(array $record): HtmlString
+    private function detailsLine(array $record): Htmlable
     {
         $run = $record['run'];
-        if ($run === null) { return Sheet::headLine($record['status_color'], $record['status_label'], $record['detail']); }
-        $took = $this->took($run);
-        $line = match (true) {
+        $took = $run === null ? null : $this->took($run);
+        $sentence = match (true) {
+            $run === null => $record['detail'],
             $record['status_label'] === 'Verified' && $run['verified_at'] => new HtmlString(e($run['verification_source'] === 'capture' ? 'Checked when it was made, ' : 'Checked ') . $this->moment($run['verified_at']) . '.'),
             $run['status'] === 'failed' && $took !== null => 'Stopped after ' . $took . '.',
             default => $record['detail'],
         };
-        return Sheet::headLine($record['status_color'], $record['status_label'], $line);
+        return Head::make('Details', Reader::Staff)->badge($record['status_label'], $record['status_color'], $sentence)->line();
     }
 
     /** "41 seconds" between start and finish, or null when the finish wasn't recorded. */

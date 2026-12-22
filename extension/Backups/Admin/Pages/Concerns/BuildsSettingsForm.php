@@ -21,7 +21,7 @@ use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
-use Paymenter\Extensions\Others\Backups\Admin\Support\Sheet;
+use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
 use Paymenter\Extensions\Others\Backups\Settings;
 
@@ -227,7 +227,7 @@ trait BuildsSettingsForm
                 Sheet::section('Full backup diagnostics')->id('full-backup-checks')
                     ->description('Detected commands and storage settings, for debugging full backups.')
                     ->schema(fn () => $this->detectedChecks()),
-            ], [
+            ], end: [
                 // Save ends the sheet, so on a phone it comes before the diagnostics.
                 Actions::make([Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s'])]),
             ])])->livewireSubmitHandler('saveSettings'),

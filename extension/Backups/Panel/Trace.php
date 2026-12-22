@@ -23,7 +23,7 @@ final class Trace extends Component implements HasEmbeddedView
     }
     /** $label is the event as history names it ("Renewal sent to Enom TEST"). $state is null for an event with no
      * state of its own. $by is who did it ("the customer",
-     * "Ilya"). $reason is a sentence with no time. $record names the step, so a skin sweeps it only on a real change. */
+     * "Sam"). $reason is a sentence with no time. $record names the step, so a skin sweeps it only on a real change. */
     public function step(string $label, ?State $state, int|\DateTimeInterface|null $at = null, ?string $by = null, ?string $reason = null, ?string $record = null): self
     {
         if (trim($label) === '') { throw new \InvalidArgumentException('A step needs its label.'); }

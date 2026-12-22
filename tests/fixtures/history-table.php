@@ -40,13 +40,13 @@ namespace {
     function filled($value) { return !($value === null || $value === [] || (is_string($value) && trim($value) === '')); }
     function e($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
     function request() { return new class { public function isSecure() { return true; } }; }
-    // Views render as their state word, enough to read the status line.
-    function view($name, $data = []) { return new class($data) { public function __construct(private array $data) {} public function render() { return '[' . ($this->data['slot'] ?? '') . ']'; } }; }
+    // The head line renders as its badge word and sentence, enough to read the status line.
+    function view($name, $data = []) { return new class($data) { public function __construct(private array $data) {} public function render() { return '[' . $this->data['badge']['label'] . '] ' . $this->data['badge']['sentence']; } }; }
 
     $root = $argv[1];
     require $root . '/extension/Backups/Messages.php';
-    foreach (['HistorySearch', 'StatusTone', 'Sheet'] as $name) {
-        $file = $root . '/extension/Backups/Admin/Support/' . $name . '.php';
+    foreach (['Admin/Support/HistorySearch', 'Admin/Support/StatusTone', 'Panel/Support/Sheet', 'Panel/Presentation/Reader', 'Panel/Presentation/Tone', 'Panel/Head'] as $name) {
+        $file = $root . '/extension/Backups/' . $name . '.php';
         if (is_file($file)) { require $file; }
     }
     require $root . '/extension/Backups/Admin/Pages/Concerns/BuildsHistoryTable.php';

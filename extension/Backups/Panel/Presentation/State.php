@@ -4,56 +4,56 @@ declare(strict_types=1);
 namespace Paymenter\Extensions\Others\Backups\Panel\Presentation;
 use Filament\Support\Contracts\HasLabel;
 /** The closed list of status words on Backups pages, owned here and never synced. The shared block (results and the
- * availability states) keeps Domains' words and tones; the rest are the words Backups already shows, merged as the
- * design rules say (Waiting and Starting into Queued, Done into Completed, Interrupted and Didn't start into Failed,
+ * availability states) keeps Domains' words and tones; the rest are the words Backups already shows, with near
+ * duplicates merged (Waiting and Starting into Queued, Done into Completed, Interrupted and Didn't start into Failed,
  * Test again into Out of date). A page passes a case and never types the word, colour or mark. Only staff read these
  * pages, so every case has one tone. HasLabel only: a State is never a Filament colour. */
 enum State: string implements HasLabel
 {
-    #[Entry([State::Verified, State::Completed], 'A check that passed. Verified is a backup and Completed is a task.', 'Shared block. DESIGN.md Panels, Nov 12, 2026.')]
+    #[Entry([State::Verified, State::Completed], 'A check that passed. Verified is a backup and Completed is a task.', 'Shared block. Nov 12, 2026.')]
     case Ok = 'ok';
-    #[Entry([State::Ok, State::InS3], 'A backup on this server whose copy passed its check, so it can be downloaded.', 'Backups\' existing word. DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Ok, State::InS3], 'A backup on this server whose copy passed its check, so it can be downloaded.', 'Backups\' existing word. Nov 12, 2026.')]
     case Verified = 'verified';
     #[Entry([State::Verified], 'A verified backup kept only in S3. Get from S3 brings it back to download.', 'Backups\' existing word.')]
     case InS3 = 'in_s3';
-    #[Entry([State::Ok, State::Verified], 'A task that finished. OK is a check that passed.', 'Done merged into it. DESIGN.md Panels, Nov 12, 2026.')]
+    #[Entry([State::Ok, State::Verified], 'A task that finished. OK is a check that passed.', 'Done merged into it. Nov 12, 2026.')]
     case Completed = 'completed';
 
-    #[Entry([State::Checking, State::CouldntRead], 'A value never read, or waiting its turn. Checking is a read happening now.', 'Shared block. Ilya, Nov 12, 2026, decision 4.')]
+    #[Entry([State::Checking, State::CouldntRead], 'A value never read, or waiting its turn. Checking is a read happening now.', 'Shared block. Nov 12, 2026.')]
     case NotReadYet = 'not_read_yet';
-    #[Entry([State::NotSupported], 'Something we don\'t offer by choice.', 'Shared block. Ilya, Nov 12, 2026, decision 2.')]
+    #[Entry([State::NotSupported], 'Something we don\'t offer by choice.', 'Shared block. Nov 12, 2026.')]
     case NotForSale = 'not_for_sale';
-    #[Entry([State::NotForSale], 'Something this server can\'t do at all.', 'Shared block. Ilya, Nov 12, 2026, decisions 2 and 3.')]
+    #[Entry([State::NotForSale], 'Something this server can\'t do at all.', 'Shared block. Nov 12, 2026.')]
     case NotSupported = 'not_supported';
-    #[Entry([State::NotReadYet, State::CouldntRead], 'The runner sent a status we have not mapped, and the code shows under it.', 'Backups\' existing word, shared by every repo. DESIGN.md Panels, Nov 12, 2026.')]
+    #[Entry([State::NotReadYet, State::CouldntRead], 'The runner sent a status we have not mapped, and the code shows under it.', 'Backups\' existing word, shared by every repo. Nov 12, 2026.')]
     case NotRecognized = 'not_recognized';
-    #[Entry([State::Skipped, State::Cancelled], 'A backup deleted on purpose, by cleanup or by staff.', 'Backups\' existing word. DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Skipped, State::Cancelled], 'A backup deleted on purpose, by cleanup or by staff.', 'Backups\' existing word. Nov 12, 2026.')]
     case Deleted = 'deleted';
-    #[Entry([State::Cancelled, State::Covered], 'A task that did not run because it wasn\'t needed.', 'Backups\' existing word. DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Cancelled, State::Covered], 'A task that did not run because it wasn\'t needed.', 'Backups\' existing word. Nov 12, 2026.')]
     case Skipped = 'skipped';
-    #[Entry([State::Skipped, State::Failed], 'A task stopped on purpose before it ran.', 'DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Skipped, State::Failed], 'A task stopped on purpose before it ran.', 'Nov 12, 2026.')]
     case Cancelled = 'cancelled';
     #[Entry([State::Skipped, State::Completed], 'A task another backup already did, such as a database backup a full backup covered.', 'Backups\' existing word.')]
     case Covered = 'covered';
 
-    #[Entry([State::Queued, State::Running], 'A read or check waiting on something outside this server now.', 'Shared block. Ilya, Nov 12, 2026, M0 rounds 4 and 5.')]
+    #[Entry([State::Queued, State::Running], 'A read or check waiting on something outside this server now.', 'Shared block. Nov 12, 2026.')]
     case Checking = 'checking';
-    #[Entry([State::Running, State::Checking], 'Waiting to start. The reason says what it waits for.', 'Waiting and Starting merged into it. DESIGN.md Panels, Nov 12, 2026.')]
+    #[Entry([State::Running, State::Checking], 'Waiting to start. The reason says what it waits for.', 'Waiting and Starting merged into it. Nov 12, 2026.')]
     case Queued = 'queued';
-    #[Entry([State::Queued, State::Deleting], 'A backup or task running on this server now.', 'DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Queued, State::Deleting], 'A backup or task running on this server now.', 'Nov 12, 2026.')]
     case Running = 'running';
-    #[Entry([State::Running, State::Deleted], 'A backup being deleted now.', 'Backups\' existing word. DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Running, State::Deleted], 'A backup being deleted now.', 'Backups\' existing word. Nov 12, 2026.')]
     case Deleting = 'deleting';
 
-    #[Entry([State::NeedsReview, State::NotReadYet], 'A setting staff must choose is empty, such as S3 keys for uploads.', 'Shared block. Replaces Missing on settings. Ilya, Nov 12, 2026, decision 4.')]
+    #[Entry([State::NeedsReview, State::NotReadYet], 'A setting staff must choose is empty, such as S3 keys for uploads.', 'Shared block. Replaces Missing on settings. Nov 12, 2026.')]
     case NotSet = 'not_set';
-    #[Entry([State::NotSet, State::Failed], 'A check found something staff must fix before backups can run, and nothing broke.', 'Not ready and Not saved merged into it. DESIGN.md Panels, Nov 12, 2026.')]
+    #[Entry([State::NotSet, State::Failed], 'A check found something staff must fix before backups can run, and nothing broke.', 'Not ready and Not saved merged into it. Nov 12, 2026.')]
     case NeedsReview = 'needs_review';
-    #[Entry([State::NeedsReview, State::Failed], 'Paymenter\'s cron job has not run lately, so nothing scheduled starts.', 'DESIGN.md Panels stock words, Nov 12, 2026.')]
+    #[Entry([State::NeedsReview, State::Failed], 'Paymenter\'s cron job has not run lately, so nothing scheduled starts.', 'Nov 12, 2026.')]
     case NotRunning = 'not_running';
-    #[Entry([State::NotSet, State::NotRunning], 'Both backup types are off, so no backup runs on its own. Not set would read as a missing value, and the cron job is fine.', 'Ilya, Dec 16, 2026, UI decisions DB7.')]
+    #[Entry([State::NotSet, State::NotRunning], 'Both backup types are off, so no backup runs on its own. Not set would read as a missing value, and the cron job is fine.', 'Dec 16, 2026.')]
     case NoSchedule = 'no_schedule';
-    #[Entry([State::NotReadYet, State::NeedsReview], 'A result that was true once but settings changed since, like the storage test.', 'Stale and Test again merged into it. DESIGN.md Panels, Nov 12, 2026.')]
+    #[Entry([State::NotReadYet, State::NeedsReview], 'A result that was true once but settings changed since, like the storage test.', 'Stale and Test again merged into it. Nov 12, 2026.')]
     case OutOfDate = 'out_of_date';
     #[Entry([State::Verified, State::Damaged], 'A backup whose copy has not been checked since it changed.', 'Backups\' existing word.')]
     case NotVerified = 'not_verified';
@@ -68,19 +68,19 @@ enum State: string implements HasLabel
     #[Entry([State::S3CopyMissing, State::NotVerified], 'An S3 copy not yet checked against this backup.', 'Backups\' existing word.')]
     case S3CopyUnchecked = 's3_copy_unchecked';
 
-    #[Entry([State::Failed, State::NotReadYet], 'The last read of a value failed.', 'Shared block. Ilya, Nov 12, 2026, decision 4.')]
+    #[Entry([State::Failed, State::NotReadYet], 'The last read of a value failed.', 'Shared block. Nov 12, 2026.')]
     case CouldntRead = 'couldnt_read';
-    #[Entry([State::CouldntRead, State::UploadFailed], 'A backup, task or check that broke. The reason says what.', 'Interrupted and Didn\'t start merged into it. DESIGN.md Panels, Nov 12, 2026.')]
+    #[Entry([State::CouldntRead, State::UploadFailed], 'A backup, task or check that broke. The reason says what.', 'Interrupted and Didn\'t start merged into it. Nov 12, 2026.')]
     case Failed = 'failed';
-    #[Entry([State::Failed], 'A backup kept here whose S3 upload failed. Red, because nothing off this server holds it.', 'Ilya, Nov 12, 2026, plan r2 decision 4.')]
+    #[Entry([State::Failed], 'A backup kept here whose S3 upload failed. Red, because nothing off this server holds it.', 'Nov 12, 2026.')]
     case UploadFailed = 'upload_failed';
-    #[Entry([State::Failed, State::S3CopyDamaged], 'A backup on this server that failed its check.', 'DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Failed, State::S3CopyDamaged], 'A backup on this server that failed its check.', 'Nov 12, 2026.')]
     case Damaged = 'damaged';
     #[Entry([State::Damaged], 'The S3 copy failed its check.', 'Backups\' existing word.')]
     case S3CopyDamaged = 's3_copy_damaged';
-    #[Entry([State::Damaged, State::Failed], 'A backup with no usable copy anywhere.', 'DESIGN.md Panels seed list, Nov 12, 2026.')]
+    #[Entry([State::Damaged, State::Failed], 'A backup with no usable copy anywhere.', 'Nov 12, 2026.')]
     case NotUsable = 'not_usable';
-    #[Entry([State::Failed, State::Cancelled], 'A task that waited past its limit and won\'t run. Red for every reader.', 'Ilya, Nov 12, 2026, plan r2 decision 4.')]
+    #[Entry([State::Failed, State::Cancelled], 'A task that waited past its limit and won\'t run. Red for every reader.', 'Nov 12, 2026.')]
     case Expired = 'expired';
 
     /** The block every repo shares with Domains: results and the six availability states. */
