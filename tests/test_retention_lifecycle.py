@@ -22,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 import test_admin_contracts as archive_fixture
 import test_engine as capture_fixture
-from paymenter_backups import artifacts, requests, retention, retrieval, storage
+from paymenter_backups import artifacts, discovery, requests, retention, retrieval, storage
 from paymenter_backups import engine
 from paymenter_backups import cli
 from paymenter_backups.common import BackupError, State, atomic_json, read_json
@@ -89,6 +89,8 @@ class RetentionLifecycle(unittest.TestCase):
             s3_endpoint="https://first.invalid", plaintext_offsite_acknowledged=True,
             minimum_free_bytes=0, local_byte_budget=1024**3, retention_keep=1,
             s3_retention_policy="keep-all")}
+        # Slots and copies are the subject here, never the jobs of the host that runs the test.
+        self.enterContext(patch.object(discovery, "refresh_cache"))
         self.store = ObjectStore()
         patched = patch.object(storage, "client", return_value=self.store)
         patched.start()
@@ -730,15 +732,21 @@ class AdmissionChecks(unittest.TestCase):
 
     def test_busy_scheduler_refuses_configuration_before_any_native_write(self):
         args = types.SimpleNamespace(php=self.fixture.envelope["tools"]["php"])
-        started = time.monotonic()
+        started = now = time.monotonic()
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+
         with self.fixture.state.lock("tick.lock"), \
+                patch.object(time, "monotonic", side_effect=lambda: now), patch.object(time, "sleep", side_effect=wait), \
                 patch.object(cli, "bridge", side_effect=lambda *_args: copy.deepcopy(self.fixture.envelope)), \
                 patch.object(cli, "run_native_writer") as native_writer:
             with self.assertRaisesRegex(BackupError, "busy"):
                 cli.set_config(args, self.fixture.state, {"settings": {"enabled": True, "mode": "database-online"}})
             native_writer.assert_not_called()
-        self.assertGreaterEqual(time.monotonic() - started, 9.9)
-        self.assertLess(time.monotonic() - started, 12)
+        self.assertGreaterEqual(now - started, 9.9)
+        self.assertLess(now - started, 12)
 
     def test_credentials_rechecked_against_locked_origin_before_any_save(self):
         locked = copy.deepcopy(self.fixture.envelope)

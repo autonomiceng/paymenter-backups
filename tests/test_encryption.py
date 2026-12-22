@@ -1,6 +1,7 @@
 """Small synthetic archives exercise the actual GnuPG transport without capture."""
 import hashlib
 import contextlib
+import functools
 import io
 import json
 import os
@@ -18,6 +19,10 @@ import test_storage
 from paymenter_backups import artifacts, encryption, remote_artifacts, retention, retrieval, storage
 from paymenter_backups.common import BackupError, State, atomic_json
 from paymenter_backups.config import DEFAULTS, redact
+
+
+# Every key check hashes the same few secrets slowly. Each real hash runs once here.
+PBKDF2 = functools.lru_cache(hashlib.pbkdf2_hmac)
 
 
 def key_record(secret='a' * 64):
@@ -60,6 +65,7 @@ class MemoryS3:
 
 class Encryption(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(hashlib, 'pbkdf2_hmac', PBKDF2))
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = pathlib.Path(self.tmp.name)
