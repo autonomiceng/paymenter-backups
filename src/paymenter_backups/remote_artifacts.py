@@ -334,7 +334,8 @@ def deliver(state, envelope, item, manifest):
             raise BackupError('delivery-ciphertext-unavailable')
         encryption.key(envelope, remote['key_fingerprint'])
         validate_descriptor(remote['descriptor'], state.uuid, item['run_id'], remote)
-        item['delivery_intent'] = remote
+        if not item.get('remote_delivered'):
+            item['delivery_intent'] = remote
     else:
         remote = prepare(state, envelope, item, manifest)
     s3 = storage.client(envelope)
@@ -359,7 +360,7 @@ def deliver(state, envelope, item, manifest):
             if observed != (expected['sha256'], expected['size']):
                 if item.get('remote_delivered'):
                     # Never replace a committed randomized generation.
-                    raise BackupError('s3-readback-mismatch')
+                    raise BackupError('remote-copy-damaged' if observed else 'remote-copy-missing')
                 storage.upload(s3, remote['bucket'], remote[field], _spool_reader(state, item, kind), item, state)
                 changed = True
             if storage.whole_hash(s3, remote['bucket'], remote[field], expected['size']) != (expected['sha256'], expected['size']):
@@ -467,7 +468,7 @@ def destination_test(state, envelope):
         try:
             s3.delete_object(Bucket=bucket, Key=name)
         except Exception:
-            failure = 'destination-probe-cleanup-failed'
+            failure = failure or 'destination-probe-cleanup-failed'
     if failure:
         raise BackupError(failure)
     return {'destination': 's3', 'destination_id': storage.destination_id(state, envelope),

@@ -301,7 +301,8 @@ Paymenter's scheduled event within five minutes; a manual `tick --execute` does
 not count, so start the cron job or timer and wait for one tick. Full readiness retains the existing cooperative-job and
 host-assumption requirements. The independent observer must have checked backup
 state within 15 minutes with this installation's incident ledger; Missing means
-it has never run, while stale or blind checks need attention. A recent manual
+it has never run, while stale or blind checks need attention, and so does
+incident mail unsent for 15 minutes. A recent manual
 invocation proves it ran, not that a recurring host job is installed: verify the
 separate five-minute cron line above and monitor it through the host. No host
 service is edited because Backups does not know its ownership or service manager.

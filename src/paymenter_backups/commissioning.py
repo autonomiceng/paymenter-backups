@@ -115,6 +115,9 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
     observer_path = state.root / 'incidents.json'
     observer_code = None if recent(observer_path, 'checked_at', now, 900, state.uuid) else (
         'observer-stale' if observer_path.exists() else 'observer-not-run')
+    if observer_code is None and any(incident.get('sent_at') is None and now - incident.get('opened_at', now) > 900
+                                     for incident in dict(read_json(observer_path)['active']).values()):
+        observer_code = 'staff-mail-not-configured'
     item('observer', observer_code)
     try:
         local_storage(state, envelope, prepare)
@@ -134,7 +137,8 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
         item('offsite', offsite_code, pending=bool(offsite_code))
     else:
         item('offsite', pending=True)
-    shared = [value['code'] for value in checks.values() if value['code']]
+    # Unsent mail is told, but never stops a schedule.
+    shared = [value['code'] for value in checks.values() if value['code'] not in (None, 'staff-mail-not-configured')]
     schedules = {}
     for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
         try:

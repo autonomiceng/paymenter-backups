@@ -62,7 +62,7 @@ namespace {
         private function formValues(): array { return ($this->fixture['settings'] ?? []) + ['retention_keep_full' => 7, 'retention_keep_database' => 24]; }
         private function uploadsToS3(): bool { return $this->fixture['uploads'] ?? true; }
         private function schedulerFresh(): bool { return true; }
-        private function tasksFor(string $id): array { return []; }
+        private function tasksFor(string $id): array { return array_values(array_filter($this->fixture['requests'], static fn ($request) => ($request['run_id'] ?? null) === $id)); }
         private function activeRequest(string $action, ?string $runId = null): ?array { return null; }
         private function moment(?float $timestamp): string { return $timestamp === null ? '—' : 'at ' . $timestamp; }
         private function ago(?float $timestamp): string { return $timestamp === null ? '' : 'ago ' . $timestamp; }
@@ -115,6 +115,10 @@ namespace {
     $output['stacked'] = array_key_exists('stackedOnMobile', $table->options);
     // The smallest screen each column shows on; null shows everywhere.
     $output['columns'] = array_map(static fn ($column) => ['name' => $column->args[0], 'from' => $column->options['visibleFrom'][0] ?? null], $table->options['columns'][0]);
+    // The rows whose menu offers an upload.
+    $menu = array_values(array_filter($table->options['recordActions'][0], static fn ($action) => $action instanceof \Filament\Actions\ActionGroup))[0]->args[0];
+    $upload = array_values(array_filter($menu, static fn ($action) => $action->args[0] === 'copy'))[0]->options['visible'][0];
+    $output['uploads'] = array_column(array_filter($result->items, $upload), '__key');
     if (isset($input['details'])) {
         $record = array_values(array_filter($result->items, static fn ($row) => $row['__key'] === $input['details']))[0];
         $output['details'] = (fn () => ['line' => (string) $this->detailsLine($record), 'sections' => sections($this->detailsSchema($record))])->call($page);

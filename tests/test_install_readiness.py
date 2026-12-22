@@ -58,6 +58,18 @@ class InstallReadinessTests(PrivateFixture):
         self.envelope['tools']['crontab'] = self.script('crontab', "print('# no scheduler')")
         self.assertEqual(self.check()['checks']['scheduler']['code'], 'scheduler-missing')
 
+    def test_unsent_incident_mail_fails_the_health_check_but_no_schedule(self):
+        ready = self.check()['schedules']
+        def code(sent_at, age):
+            atomic_json(self.state.root / 'incidents.json', {'schema_version': 1, 'installation_uuid': self.state.uuid, 'checked_at': self.now,
+                'active': {'database:local': {'id': 'synthetic', 'opened_at': self.now - age, 'reason': 'backup-failed', 'sent_at': sent_at}}})
+            result = self.check(False)
+            self.assertEqual(result['schedules'], ready)
+            return result['checks']['observer']['code']
+        self.assertEqual(code(None, 901), 'staff-mail-not-configured')
+        self.assertIsNone(code(None, 60), 'the next host check may still send it')
+        self.assertIsNone(code(self.now - 800, 901))
+
     def tick(self, *extra):
         with patch('paymenter_backups.cli.load', return_value=self.envelope):
             cli.dispatch(cli.parser().parse_args(['--app', str(self.app), '--private-root', str(self.state.root),

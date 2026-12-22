@@ -302,6 +302,29 @@ class RetentionLifecycle(unittest.TestCase):
         pointer = ("fixture", storage.prefix(self.state, self.envelope) + "lastmanifest.json")
         self.assertEqual(json.loads(self.store.objects[pointer])["run_id"], "good")
 
+    def test_failed_cleanup_is_saved_until_a_cleanup_works(self):
+        self.backup("only", time.time())
+        def saved():
+            return overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]
+        def fails(code):
+            with patch.object(retention, "available_runs", side_effect=BackupError(code)):
+                with self.assertRaisesRegex(BackupError, code):
+                    retention.retention(self.state, self.envelope, execute=True)
+        fails("state-unreadable")
+        self.assertEqual(saved()["error"], "state-unreadable")
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertIsNone(saved()["error"])
+        fails("busy")
+        self.assertIsNone(saved()["error"], "busy work tries again next minute")
+
+    def test_an_s3_check_that_works_ends_the_cleanup_note(self):
+        self.backup("only", time.time())
+        with patch.object(self.store, "head_object", side_effect=RuntimeError("synthetic outage")):
+            retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(self.item("only")["retention_error"]["code"], "remote-check-failed")
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertNotIn("retention_error", self.item("only"))
+
     def test_remote_retrieval_recreates_exact_bytes_with_download_lease(self):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)

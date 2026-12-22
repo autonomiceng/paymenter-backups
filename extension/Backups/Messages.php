@@ -41,8 +41,8 @@ final class Messages
         }
         $state = $reason === 'backup-failed' ? 'have failed' : 'are overdue';
         $next = str_ends_with($key, ':offsite')
-            ? 'Open Backups, check task history and the S3 connection and keys, then let automatic delivery retry. Confirm a new offsite copy finishes.'
-            : 'Open Backups, check task history and free storage space, and fix the reported problem. Check scheduler and worker logs if a task is stuck, then confirm a new backup finishes.';
+            ? 'Open Backups, read the newest backup\'s note, check the S3 connection and keys, then let automatic delivery retry. Confirm a new offsite copy finishes.'
+            : 'Open Backups, read the newest backup\'s note, check free storage space, and fix the reported problem. Check scheduler and worker logs if a task is stuck, then confirm a new backup finishes.';
         return ['subject' => 'Backups: ' . strtolower($labels[$key]) . ' need attention',
             'body' => $labels[$key] . ' ' . $state . '. Automatic recovery has not produced a current usable copy. ' . $next];
     }
@@ -579,7 +579,7 @@ final class Messages
     public static function taskProgress(string $action, string $status): string
     {
         $label = match ($action) { 'verify' => 'Verification', 'deliver' => 'Upload to S3', 'retrieve' => 'Get from S3', 'delete' => 'Deletion', 'retention' => 'Cleanup', default => self::TASKS[$action] ?? 'Task' };
-        return $label . match ($status) { 'pending' => ' queued.', 'deferred' => ' waiting.', 'launching' => ' starting.', default => ' in progress.' };
+        return $label . match ($status) { 'pending' => ' queued.', 'deferred' => ' waiting.', 'launching' => ' starting.', 'failed' => ' failed.', default => ' in progress.' };
     }
 
     /** [label, Filament color] for a task row. */

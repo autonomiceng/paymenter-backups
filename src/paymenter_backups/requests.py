@@ -501,7 +501,7 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
     from .engine import capture, verify
     from .retention import delete_run, retention
     from .retrieval import retrieve
-    from .storage import deliver, destination_test
+    from .storage import deliver, destination_test, remote_state
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
         if item["status"] != "launching":
@@ -553,7 +553,9 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
     except BackupError as error:
         item["status"] = "deferred" if error.code in TRANSIENT_ERRORS else "failed"
         if item["action"] == "deliver":
-            item["status"] = "deferred"
+            # Another try can't repair a copy S3 answered for.
+            answered = error.code.startswith("remote-") and remote_state(error.code) in ("missing", "damaged")
+            item["status"] = "failed" if answered else "deferred"
         elif item["action"] == "run" and error.code in CAPTURE_RETRY_ERRORS and item.get("capture_attempts", 0) < CAPTURE_ATTEMPTS:
             item["status"] = "deferred"
         if item["action"] == "run" and item.get("slot") and error.code == "extension-files-changed":

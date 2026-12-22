@@ -654,7 +654,7 @@ configuration.retention:
    database:{local_keep:integer, s3_policy, s3_keep:integer, s3_days:integer},
    pending:{full:{local:integer|null,s3:integer|null},
             database:{local:integer|null,s3:integer|null}},
-   last_apply:{at,skipped_count,local_removed,s3_removed}|null}
+   last_apply:{at,skipped_count,local_removed,s3_removed,error}|null}
 configuration.readiness:
   full-quiesced|database-online:
     {state:ready|waiting|needs-setup|needs-recovery,

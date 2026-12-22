@@ -10,7 +10,7 @@ import json
 import time
 
 from . import artifacts, encryption, remote_artifacts, requests, storage
-from .common import BackupError, atomic_json
+from .common import BackupError, TRANSIENT_ERRORS, atomic_json
 from .engine import verify
 
 
@@ -446,11 +446,20 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
 
 
 def retention(state, envelope, execute=False, locked=False, local_only=False, envelope_loader=None):
+    try:
+        return _apply(state, envelope, execute, locked, local_only, envelope_loader)
+    except BackupError as error:
+        if execute and error.code not in TRANSIENT_ERRORS:
+            atomic_json(state.root / "retention.json", {"at": time.time(), "error": error.code})
+        raise
+
+
+def _apply(state, envelope, execute, locked, local_only, envelope_loader):
     if envelope_loader is not None:
         with contextlib.nullcontext() if locked else state.lock(create=execute):
             current = envelope_loader()
             state.apply_policy(current['settings'])
-            return retention(state, current, execute, True, local_only)
+            return _apply(state, current, execute, True, local_only, None)
     if envelope['settings'].get('settings_version', 1) == 1:
         return _retention(state, envelope, execute, locked, local_only)
     with contextlib.nullcontext() if locked else state.lock(create=execute):

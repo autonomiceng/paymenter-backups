@@ -73,6 +73,30 @@ class HistoryStates(unittest.TestCase):
         rows, _, _ = self.render([dict(away, local=True, download='ready', status='ready', remote_error='remote-copy-missing')])
         self.assertEqual((rows['away']['status_label'], rows['away']['detail']), ('Verified', 'The S3 copy is missing.'))
 
+    def test_newest_failed_task_shows_on_the_backup_it_was_for(self):
+        def task(action, status, at, error=None):
+            return dict(request_id=action + str(at), action=action, status=status, error=error, created_at=at, run_id='away', scheduled=False, result_run_id=None)
+        away = run('away', local=False, download='retrieve', remote='delivered', remote_checked_at=1.0)
+        full = task('retrieve', 'failed', 5.0, 'local-byte-budget-exceeded')
+        def note(item, *tasks):
+            return self.render([item], requests=tasks)[0]['away']['detail']
+        quiet = note(away)
+        self.assertTrue(note(away, full).startswith('Get from S3 failed. '))
+        self.assertIn('/admin/backups?tab=settings#storage', note(away, full))
+        # A cancelled retry proves nothing, an older failure stays older, and a later success ends it.
+        self.assertEqual(note(away, full, task('retrieve', 'cancelled', 6.0)), note(away, full))
+        self.assertEqual(note(away, full, task('delete', 'failed', 4.0, 'delete-last-backup')), note(away, full))
+        self.assertEqual(note(away, full, task('verify', 'complete', 6.0)), quiet)
+        # The row already gives the reason a check failed.
+        bad = dict(away, status='damaged', download=None, remote='damaged', remote_error='remote-archive-checksum-mismatch')
+        self.assertEqual(note(bad, task('verify', 'failed', 5.0, 'remote-archive-checksum-mismatch')), note(bad))
+        self.assertTrue(note(bad, task('verify', 'failed', 5.0, 'archive-key-unavailable')).startswith('Verification failed. '))
+
+    def test_upload_is_offered_only_where_it_can_repair_the_copy(self):
+        runs = [run(remote + '-' + format, remote=remote, remote_format=format) for remote in ('missing', 'damaged')
+                for format in ('plaintext-v1', 'openpgp-symmetric-aes256-seipd-v1')] + [run('never', remote='none', remote_format=None)]
+        self.assertEqual(sorted(self.output(runs)['uploads']), ['damaged-plaintext-v1', 'missing-plaintext-v1', 'never'])
+
     def test_failed_backup_details_lead_with_reason_and_next_step(self):
         failed = run('broken', status='failed', download='none', local=False, size=None, verified_at=None,
                      error='database-inventory-failed', finished_at=1012.0)

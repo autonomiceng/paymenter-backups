@@ -200,6 +200,37 @@ class Encryption(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, 'delivery-ciphertext-unavailable'):
             storage.deliver(self.state, self.envelope, item['run_id'])
         self.assertTrue(pathlib.Path(item['archive_path']).exists())
+    def test_storage_test_tells_the_first_failure(self):
+        for encrypted in (True, False):
+            self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
+            with self.subTest(encrypted=encrypted), patch.object(self.s3, 'delete_object', side_effect=RuntimeError('synthetic refusal')):
+                with self.assertRaisesRegex(BackupError, 'destination-probe-cleanup-failed'):
+                    storage.destination_test(self.state, self.envelope)
+                with patch.object(self.s3, 'put_object', side_effect=RuntimeError('synthetic wrong key')):
+                    with self.assertRaisesRegex(BackupError, 'destination-test-failed'):
+                        storage.destination_test(self.state, self.envelope)
+
+    def test_upload_ends_when_it_cannot_repair_the_copy(self):
+        from paymenter_backups import requests
+        from paymenter_backups.common import read_json
+        self.envelope['settings']['automatic_retention'] = False
+        for cause, code in (('missing', 'remote-copy-missing'), ('damaged', 'remote-copy-damaged')):
+            with self.subTest(cause):
+                item = self.archive(cause)
+                storage.deliver(self.state, self.envelope, cause)
+                archive = artifacts.journal(self.state, cause)['remote']['archive_key']
+                self.s3.objects[archive] = self.s3.objects[archive][:-1] + b'x'
+                if cause == 'missing':
+                    del self.s3.objects[archive]
+                request = requests.create(self.state, action='deliver', arguments={'run_id': cause})
+                saved = requests.path(self.state, request['request_id'])
+                atomic_json(saved, dict(read_json(saved), status='launching'))
+                requests.worker(self.state, self.envelope, request['request_id'])
+                ended = read_json(saved)
+                self.assertEqual((ended['status'], ended['error'], ended.get('retry_at')), ('failed', code, None))
+                self.assertNotIn('delivery_intent', artifacts.journal(self.state, cause))
+                self.assertTrue(pathlib.Path(item['archive_path']).exists())
+
     def test_encrypted_probe_and_budget_refusal(self):
         self.assertEqual(storage.destination_test(self.state, self.envelope)['format'], encryption.FORMAT)
         self.assertFalse(self.s3.objects)

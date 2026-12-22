@@ -341,9 +341,12 @@ trait BuildsPageContent
             ? 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' backups'
             : 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' full and ' . (int) ($values['retention_keep_database'] ?? 0) . ' database backups']);
         $skipped = $this->skippedCount();
-        $keepValue = $skipped > 0
-            ? Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup' : ' backups') . '. They weren\'t deleted. Their rows say why.', 'cleanup-skipped')->detail($keep)
-            : Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.');
+        $error = $this->configuration()['retention']['last_apply']['error'] ?? null;
+        $keepValue = match (true) {
+            $error !== null => Value::state(State::NeedsReview, Reader::Staff, Messages::taskProgress('retention', 'failed') . ' ' . Messages::error($error), 'cleanup-failed')->detail($keep),
+            $skipped > 0 => Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup' : ' backups') . '. They weren\'t deleted. Their rows say why.', 'cleanup-skipped')->detail($keep),
+            default => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
+        };
         return ['server' => $server, 's3' => $s3, 'keep' => $keepValue];
     }
 

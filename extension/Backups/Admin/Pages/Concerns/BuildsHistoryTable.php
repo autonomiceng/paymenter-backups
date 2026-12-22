@@ -83,17 +83,19 @@ trait BuildsHistoryTable
                 }
                 $detail = Messages::taskProgress($task['action'], $task['status']) . ($detail ? ' ' . $detail : '');
                 if (in_array($task['status'], ['pending', 'deferred'], true)) { $cancel = $task['request_id']; }
-            } elseif ($run['status'] === 'ready') {
-                // Only the newest finished delete matters; a later success hides an older failure.
-                $latest = null;
-                foreach ($tasks as $task) {
-                    if ($task['action'] === 'delete' && ($latest === null || $task['created_at'] > $latest['created_at'])) { $latest = $task; }
+            } elseif (in_array($run['status'], ['ready', 'damaged'], true)) {
+                // Only the newest finished task matters; a later success hides an older failure.
+                $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
+                usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
+                // A failed check's reason is already the row's own note.
+                if (($done[0]['status'] ?? null) === 'failed' && !in_array($done[0]['error'], [$run['verification_error'] ?? null, $run['remote_error'] ?? null], true)) {
+                    $detail = Messages::taskProgress($done[0]['action'], 'failed') . ' ' . Messages::error($done[0]['error']);
                 }
-                if ($latest && $latest['status'] === 'failed') { $detail = 'The last deletion didn\'t finish. ' . Messages::error($latest['error']); }
             }
-            // "Settings" in an upload failure's next step links to the S3 settings.
-            if ($run['remote'] === 'failed' && is_string($detail) && str_contains($detail, ' in Settings,')) {
-                $detail = new HtmlString(str_replace(' in Settings,', ' in <a class="underline" href="' . e($this->settingsUrl('s3')) . '">Settings</a>,', e($detail)));
+            // "Settings" in a next step links to the section it names.
+            if (is_string($detail) && str_contains($detail, ' in Settings,')) {
+                $section = str_contains($detail, ' in Settings, This server') ? 'storage' : 's3';
+                $detail = new HtmlString(str_replace(' in Settings,', ' in <a class="underline" href="' . e($this->settingsUrl($section)) . '">Settings</a>,', e($detail)));
             }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
@@ -243,7 +245,9 @@ trait BuildsHistoryTable
                         ->visible(fn (array $record) => $isRun($record) && self::verifiesInMenu($record['run']) && !$this->activeRequest('verify', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('verify', ['run_id' => $record['run_id']], 'Verification queued')),
                     Action::make('copy')->label('Upload to S3')->icon('ri-upload-cloud-2-line')
+                        // A new upload never replaces an encrypted copy, so it can't repair one.
                         ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$inS3($record)
+                            && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
                             && $record['run']['remote'] !== 'failed' && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
                     Action::make('cancelTask')->label(fn (array $record) => 'Cancel ' . strtolower($this->pendingTaskLabel($record)))->icon('ri-close-circle-line')

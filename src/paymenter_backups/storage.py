@@ -39,6 +39,14 @@ def remote_state(code):
     return "damaged" if code in DAMAGED else "unknown" if code == "remote-check-failed" else None
 
 
+def record_success(state, item, status):
+    item["remote_observation"] = {"status": status, "checked_at": time.time()}
+    # Cleanup's note about an S3 check is over once a check works.
+    if remote_state((item.get("retention_error") or {}).get("code")):
+        item.pop("retention_error")
+    state.save(item)
+
+
 def record_failure(state, item, error):
     """Save S3's answer only. An outage never hides known damage."""
     status = remote_state(error.code)
@@ -160,8 +168,7 @@ def observe_remote(state, envelope, item):
         return remote_state(error.code)
     if known == "damaged":
         return known
-    item["remote_observation"] = {"status": "present", "checked_at": time.time()}
-    state.save(item)
+    record_success(state, item, "present")
     return "present"
 
 
@@ -245,10 +252,9 @@ def checked_remote(state, envelope, item, record=False, save=None):
             record_failure(state, item, error)
         raise error from None
     if record:
-        item["remote_observation"] = {"status": "delivered", "checked_at": time.time()}
         item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
                                        **({"level": "restore", "format": encryption.FORMAT, "key_fingerprint": remote["key_fingerprint"]} if encrypted else {})}
-        state.save(item)
+        record_success(state, item, "delivered")
     return manifest
 
 
@@ -550,7 +556,7 @@ def _destination_test(state, envelope):
         try:
             s3.delete_object(Bucket=bucket, Key=key)
         except Exception:
-            failure = "destination-probe-cleanup-failed"
+            failure = failure or "destination-probe-cleanup-failed"
     if failure:
         raise BackupError(failure)
     return {"destination": "s3", "destination_id": destination_id(state, envelope), "verified": True, "format": remote_artifacts.PLAINTEXT}

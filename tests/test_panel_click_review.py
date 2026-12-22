@@ -428,6 +428,14 @@ class ClickReview(unittest.TestCase):
         daily = {'last_good': {'database': None}, 'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
         self.assertNotEqual(self.page('head', runs=[run], overview=daily)[0], 'ok')
 
+    def test_a_failed_cleanup_shows_on_keep_and_in_the_head(self):
+        failed = {'last_good': {'database': 'fixture-good'}, 'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}},
+                  'retention': {'last_apply': {'at': 1_700_000_000, 'error': 'state-unreadable'}}}}
+        run = {'run_id': 'fixture-good', 'request_id': None, 'mode': 'database-online', 'status': 'ready', 'created_at': 1_700_000_000,
+               'finished_at': None, 'verified_at': None, 'remote': 'none', 'local': True, 'size': 1, 'download': 'ready'}
+        self.assertEqual(self.rows(runs=[run], overview=failed)['storage']['Keep']['state'], 'needs_review')
+        self.assertEqual(self.page('head', runs=[run], overview=failed)[0], 'needs_review')
+
     def test_a_full_disk_never_hides_waiting_uploads_plain_s3_copies_or_skipped_cleanup(self):
         storage = self.rows(settings_version=1, storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={
             's3_pending': {'count': 2}, 'configuration': {'space': {'state': 'full', 'used': 10, 'budget': 10}, 'encryption': {'enabled': False},

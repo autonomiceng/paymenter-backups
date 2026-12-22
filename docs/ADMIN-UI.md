@@ -245,7 +245,9 @@ These rules bind the page to the engine. The engine stays authoritative.
    from 0.3: see [ARCHITECTURE.md](ARCHITECTURE.md#artifact-resolution-download-and-per-backup-delete).
    Download needs a recorded
    verification; S3-only copies use Get from S3 first; Delete previews the
-   selected location and requires a verified survivor in each place.
+   selected location and requires a verified survivor in each place. A backup's
+   note shows its newest finished task when that task failed. Upload to S3 is not
+   offered for a missing or damaged encrypted copy, which an upload can't replace.
 
 ## Administrator page contracts
 
@@ -284,7 +286,8 @@ respects the system mail disable switch. A private `incidents.json` ledger and
 observer-only lock serialize checks. One incident key per type/location stays
 open through subsequent failed slots/retries and closes after a healthy check;
 the next failure gets a new key. Mail transport failure retains an unsent
-incident for the next host check. A failed engine read preserves existing
+incident for the next host check. Mail still unsent after 15 minutes fails the
+Health check without stopping schedules. A failed engine read preserves existing
 incidents and alerts on a later host check after a four-minute hold-off. This
 allows for command runtime so the next five-minute check can send mail. The
 observer does not restart unknown host processes or override recovery guards:
