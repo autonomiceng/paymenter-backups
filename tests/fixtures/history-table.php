@@ -115,6 +115,9 @@ namespace {
     $output['stacked'] = array_key_exists('stackedOnMobile', $table->options);
     // The smallest screen each column shows on; null shows everywhere.
     $output['columns'] = array_map(static fn ($column) => ['name' => $column->args[0], 'from' => $column->options['visibleFrom'][0] ?? null], $table->options['columns'][0]);
+    // Filament draws a cell's status and note only when the cell has a state.
+    $phone = array_values(array_filter($table->options['columns'][0], static fn ($column) => $column->args[0] === 'phone'))[0];
+    $output['phone'] = array_map(static fn ($row) => $phone->options['state'][0]($row) !== null, $result->items);
     // The rows whose menu offers an upload.
     $menu = array_values(array_filter($table->options['recordActions'][0], static fn ($action) => $action instanceof \Filament\Actions\ActionGroup))[0]->args[0];
     $upload = array_values(array_filter($menu, static fn ($action) => $action->args[0] === 'copy'))[0]->options['visible'][0];

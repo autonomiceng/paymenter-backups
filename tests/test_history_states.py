@@ -114,7 +114,9 @@ class HistoryStates(unittest.TestCase):
 
     def test_an_unreadable_record_is_a_row_that_names_it(self):
         records = [dict(family='runs', id='broken', code='private-state-permissions'), dict(family='requests', id='task', code='state-unreadable')]
-        items = self.output([run('good')], unreadable=records)['page']['items']
+        output = self.output([run('good')], unreadable=records)
+        items = output['page']['items']
+        self.assertEqual(output['phone'], [True] * 3)
         rows = {row['__key']: row for row in items}
         self.assertEqual(items[2]['__key'], 'good', 'what stops new backups comes first')
         self.assertNotEqual(rows['broken']['detail'].replace('broken', 'task').split(':')[0], rows['task']['detail'].split(':')[0], 'each gives its own reason')

@@ -202,7 +202,8 @@ trait BuildsHistoryTable
                     ->formatStateUsing(fn ($state) => $this->moment($state)),
                 // A phone shows the date, status and note together; the other columns stay a slide away.
                 TextColumn::make('phone')->label('Started')->hiddenFrom('sm')->sortable()
-                    ->state(fn (array $record) => $record['created_at'])->formatStateUsing(fn ($state) => $this->moment($state))
+                    // A cell with no state shows no status or note either.
+                    ->state(fn (array $record) => $record['created_at'] ?? '—')->formatStateUsing(fn (array $record) => $this->moment($record['created_at']))
                     ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record, 'tone' => StatusTone::forLabel($record['status_label'])]))
                     ->extraAttributes(['style' => 'width: calc(100vw - 4rem); white-space: normal']),
                 TextColumn::make('type')->label('Type')->toggleable(),

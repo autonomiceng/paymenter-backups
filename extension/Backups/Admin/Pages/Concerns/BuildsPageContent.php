@@ -342,7 +342,7 @@ trait BuildsPageContent
             : 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' full and ' . (int) ($values['retention_keep_database'] ?? 0) . ' database backups']);
         $skipped = $this->skippedCount();
         $keepValue = match (true) {
-            $skipped > 0 => Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup' : ' backups') . '. They weren\'t deleted. Their rows say why.', 'cleanup-skipped')->detail($keep),
+            $skipped > 0 => Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup. It wasn\'t deleted. Its row says why.' : ' backups. They weren\'t deleted. Their rows say why.'), 'cleanup-skipped')->detail($keep),
             default => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
         };
         $error = $this->cleanupError();
