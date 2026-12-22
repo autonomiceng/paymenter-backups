@@ -376,13 +376,17 @@ def deliver(state, envelope, item, manifest):
             changed = True
         if storage.whole_hash(s3, remote['bucket'], remote['manifest_key'], DESCRIPTOR_LIMIT) != (expected['sha256'], expected['size']):
             raise BackupError('s3-manifest-readback-mismatch')
+        if item.get('remote_delivered'):
+            # Right ciphertext hashes don't show that the copy still decrypts here.
+            storage.checked_remote(state, envelope, item, record=True)
+        else:
+            # These are the bytes that preparation decrypted and checked.
+            item.update(remote_observation={'status': 'delivered', 'checked_at': time.time()},
+                        remote_verification={'verified_at': time.time(), 'source': 's3-delivery',
+                                             'sha256': manifest['archive']['sha256'], 'scope': remote['scope'],
+                                             'level': 'restore', 'format': FORMAT, 'key_fingerprint': remote['key_fingerprint']})
         # Lost spools are safe only when all exact frozen remote bytes survived.
-        item.update(remote_delivered=True, delivery_error=None,
-                    remote=dict(remote, delivered_at=time.time()),
-                    remote_observation={'status': 'delivered', 'checked_at': time.time()},
-                    remote_verification={'verified_at': time.time(), 'source': 's3-delivery',
-                                         'sha256': manifest['archive']['sha256'], 'scope': remote['scope'],
-                                         'level': 'restore', 'format': FORMAT, 'key_fingerprint': remote['key_fingerprint']})
+        item.update(remote_delivered=True, delivery_error=None, remote=dict(remote, delivered_at=time.time()))
         item.pop('delivery_intent', None)
         item.pop('remote_pruned', None)
         state.save(item)

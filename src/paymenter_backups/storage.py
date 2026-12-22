@@ -19,6 +19,8 @@ CONTENT_ERRORS = frozenset(("archive-integrity-failed", "archive-unreadable", "a
                             "archive-manifest-mismatch", "archive-payload-mismatch"))
 DAMAGED = CONTENT_ERRORS | {"remote-copy-damaged", "remote-archive-size-mismatch", "remote-archive-checksum-mismatch",
                             "remote-object-too-large", "remote-descriptor-invalid"}
+# A Get can stop for this server's own space, which says nothing about the copy.
+LOCAL = frozenset(("local-byte-budget-exceeded", "disk-reserve-exceeded", "local-storage-not-ready"))
 
 
 def absent(error):
@@ -33,29 +35,29 @@ def read_error(error):
 
 
 def remote_state(code):
-    """What a failed check proves about the S3 copy, or None when the cause is on this server."""
-    if code == "remote-copy-missing":
-        return "missing"
-    return "damaged" if code in DAMAGED else "unknown" if code == "remote-check-failed" else None
+    """What a failed check says about the S3 copy."""
+    return "missing" if code == "remote-copy-missing" else "damaged" if code in DAMAGED else "unknown"
 
 
-def record_success(state, item, status):
-    item["remote_observation"] = {"status": status, "checked_at": time.time()}
+def save_check(state, item, error=None, proof=None):
+    """Save what a check of the S3 copy found and return the copy's status.
+
+    Only a full check (read, decrypt, compare) proves a copy, and only a full
+    check replaces a full check's result. It passes its proof, or an empty one
+    when it failed. A look at sizes passes none.
+    """
+    known = item.get("remote_observation") or {}
+    status = remote_state(error.code) if error else "delivered" if proof else "present"
+    if proof is None and status in ("present", "unknown") and known.get("error") and not item.get("remote_verification"):
+        return known["status"]
+    item["remote_observation"] = {"status": status, "checked_at": time.time(), **({"error": error.code} if error else {})}
+    if proof is not None:
+        item["remote_verification"] = proof
     # Cleanup's note about an S3 check is over once a check works.
-    if remote_state((item.get("retention_error") or {}).get("code")):
+    if error is None and (item.get("retention_error") or {}).get("code", "").startswith(("remote-", "archive-")):
         item.pop("retention_error")
     state.save(item)
-
-
-def record_failure(state, item, error):
-    """Save S3's answer only. An outage never hides known damage."""
-    status = remote_state(error.code)
-    if status is None or status == "unknown" and (item.get("remote_observation") or {}).get("status") == "damaged":
-        return
-    item["remote_observation"] = {"status": status, "checked_at": time.time(), "error": error.code}
-    if status != "unknown":
-        item.pop("remote_verification", None)
-    state.save(item)
+    return status
 
 
 def clean_environment():
@@ -142,7 +144,7 @@ def remote_readiness(state, envelope, item):
 
 
 def observe_remote(state, envelope, item):
-    """Check sizes and the small description file. The archive stays unread, so known damage stays until a full check."""
+    """Check sizes and the small description file. The archive stays unread."""
     remote = item.get("remote") or item["delivery_intent"]
     if remote_artifacts.format_of(remote) == encryption.FORMAT:
         objects = {remote["archive_key"]: remote["archive_ciphertext"], remote["recovery_key"]: remote["recovery_ciphertext"],
@@ -152,7 +154,6 @@ def observe_remote(state, envelope, item):
         objects = {remote["archive_key"]: manifest["archive"],
                    remote["manifest_key"]: remote_artifacts.digest(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")}
     s3 = client(envelope)
-    known = (item.get("remote_observation") or {}).get("status")
     try:
         for key, expected in objects.items():
             if s3.head_object(Bucket=remote["bucket"], Key=key)["ContentLength"] != expected["size"]:
@@ -162,14 +163,11 @@ def observe_remote(state, envelope, item):
             raise BackupError("remote-copy-damaged")
     except Exception as error:
         error = read_error(error)
-        record_failure(state, item, error)
+        save_check(state, item, error)
         if remote_state(error.code) == "unknown":
             raise error from None
         return remote_state(error.code)
-    if known == "damaged":
-        return known
-    record_success(state, item, "present")
-    return "present"
+    return save_check(state, item)
 
 
 class RemoteReader:
@@ -235,8 +233,8 @@ def checked_remote(state, envelope, item, record=False, save=None):
     if not scope_matches(state, envelope, item):
         raise BackupError("remote-scope-changed" if (item.get("remote") or {}).get("scope") else "remote-location-unbound")
     manifest = owned_manifest(state, item)
-    s3 = client(envelope)
     try:
+        s3 = client(envelope)
         with (remote_artifacts.open_encrypted(state, envelope, item, s3, remote, manifest) if encrypted
                 else open_plaintext(s3, remote, manifest)) as archive:
             if save is None:
@@ -248,13 +246,12 @@ def checked_remote(state, envelope, item, record=False, save=None):
                     raise BackupError("local-storage-not-ready") from None
     except Exception as error:
         error = read_error(error)
-        if record:
-            record_failure(state, item, error)
+        if record and error.code not in LOCAL:
+            save_check(state, item, error, proof={})
         raise error from None
     if record:
-        item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
-                                       **({"level": "restore", "format": encryption.FORMAT, "key_fingerprint": remote["key_fingerprint"]} if encrypted else {})}
-        record_success(state, item, "delivered")
+        save_check(state, item, proof={"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
+                                       **({"level": "restore", "format": encryption.FORMAT, "key_fingerprint": remote["key_fingerprint"]} if encrypted else {})})
     return manifest
 
 
