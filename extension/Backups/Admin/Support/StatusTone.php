@@ -14,10 +14,5 @@ final class StatusTone
         'S3 copy damaged' => 'err', 'Not usable' => 'err',
     ];
 
-    /** Filament colors => marks, for words that come with their color. */
-    public const COLORS = ['success' => 'ok', 'gray' => 'off', 'info' => 'prog', 'warning' => 'warn', 'danger' => 'err'];
-
     public static function forLabel(string $label): ?string { return self::LABELS[$label] ?? null; }
-
-    public static function forColor(?string $color): ?string { return self::COLORS[$color] ?? null; }
 }

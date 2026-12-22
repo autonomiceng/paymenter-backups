@@ -2,8 +2,8 @@
 // MIT, Copyright (c) 2026 Autonomic Engineering.
 declare(strict_types=1);
 namespace Paymenter\Extensions\Others\Backups\Panel\Presentation;
-/** The dictionary entry every State and Plain case carries: the nearest existing words, why none of them fits, and who
- * decided it and when. The coverage test fails for a case without one, so a new word cannot arrive without its reason. */
+/** The dictionary entry every State and Plain case carries: the nearest existing words, why none of them fits, and when
+ * that was decided, so a new word arrives with its reason. */
 #[\Attribute(\Attribute::TARGET_CLASS_CONSTANT)]
 final class Entry
 {

@@ -7,7 +7,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
-use Paymenter\Extensions\Others\Backups\Admin\Support\Sheet;
+use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 
 if (!class_exists(Schema::class)) {
     require $argv[1] . '/vendor/autoload.php';
@@ -15,12 +15,12 @@ if (!class_exists(Schema::class)) {
 }
 if (isset($sheetInstalled)) {
     // No checkout fallback: a package without Sheet.php must fail here.
-    $sheetFile = $sheetInstalled . '/Admin/Support/Sheet.php';
+    $sheetFile = $sheetInstalled . '/Panel/Support/Sheet.php';
     if (!class_exists(Sheet::class)) {
         throw new RuntimeException('installed Sheet class did not load from ' . $sheetFile);
     }
 } else {
-    $sheetFile = dirname(__DIR__, 2) . '/extension/Backups/Admin/Support/Sheet.php';
+    $sheetFile = dirname(__DIR__, 2) . '/extension/Backups/Panel/Support/Sheet.php';
     if (!class_exists(Sheet::class, false)) {
         require_once $sheetFile;
     }
