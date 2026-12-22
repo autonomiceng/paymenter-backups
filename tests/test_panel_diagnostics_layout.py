@@ -30,7 +30,7 @@ $command='* * * * * /usr/bin/flock -n /home/fixture/paymenter-backups-private/qu
 $overview=['initialized'=>true,'configuration'=>['available'=>true,'valid'=>true,'checks'=>['jobs'=>['state'=>'ok','crontab_user'=>'fixture','items'=>[['kind'=>'queue-worker','command'=>$command,'coordination'=>'uncoordinated','source'=>'crontab']],'suggestions'=>['scheduler'=>$command.' --scheduler','queue'=>$command.' --queue']],'stores'=>[]]]];
 (new ReflectionProperty($page,'overviewCache'))->setValue($page,$overview);
 $rows=(new ReflectionMethod($page,'detectedChecks'))->invoke($page);
-$section=Paymenter\Extensions\Others\Backups\Panel\Support\Sheet::section('Full backup diagnostics')->description('Detected commands and storage settings, for debugging full backups.')->schema($rows);
+$section=Paymenter\Extensions\Others\Backups\Panel\Support\Sheet::section('Full backup diagnostics')->schema($rows);
 $body=Filament\Schemas\Schema::make($page)->components([$section])->toHtml();
 $css=file_get_contents($base.'/vendor/filament/filament/dist/theme.css');
 echo '<!doctype html><html class="dark"><head><meta charset="utf-8"><style>'.$css.'</style><style>body{background:#0b132b;color:#f7fbff}main{width:280px;margin:32px}h1{font-size:18px;margin-bottom:20px}</style></head><body><main class="domains-rail"><h1>Full backup diagnostics</h1>'.$body.'</main></body></html>';

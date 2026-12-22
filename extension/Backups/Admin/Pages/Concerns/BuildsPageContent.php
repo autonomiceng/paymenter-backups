@@ -315,7 +315,6 @@ trait BuildsPageContent
     /** @return array{server: Value, s3: Value, keep: Value} */
     private function storageValues(): array
     {
-        $count = count(array_filter($this->overview()['runs'], static fn ($run) => $run['local']));
         $pending = (int) ($this->overview()['s3_pending']['count'] ?? 0);
         $local = (bool) ($this->storage()['keep_local'] ?? true);
         $space = $this->configuration()['space'] ?? null;
@@ -326,7 +325,7 @@ trait BuildsPageContent
                 . ' uploaded to S3 yet. They\'re kept on this server. Use Upload to S3 in each row\'s menu.', 's3-pending'),
             !$local => Value::plain(Plain::Off, 'Each backup is deleted here once its S3 copy is verified.'),
             $used === null => Value::plain(Plain::None, 'No backups are stored here yet.'),
-            default => Value::fact($used, $count . ' ' . ($count === 1 ? 'backup' : 'backups') . ' here.'),
+            default => Value::fact($used),
         };
         if ($server->state !== null && $used !== null) { $server = $server->detail($used); }
         $bucket = $this->storage()['s3_bucket'] ?? null;
@@ -344,7 +343,7 @@ trait BuildsPageContent
         $skipped = $this->skippedCount();
         $keepValue = $skipped > 0
             ? Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup' : ' backups') . '. They weren\'t deleted. Their rows say why.', 'cleanup-skipped')->detail($keep)
-            : Value::fact($keep, ($values['automatic_retention'] ?? true) ? 'Cleanup runs after each backup.' : 'Automatic cleanup is off.');
+            : Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.');
         return ['server' => $server, 's3' => $s3, 'keep' => $keepValue];
     }
 
@@ -352,7 +351,6 @@ trait BuildsPageContent
     {
         ['server' => $server, 's3' => $s3, 'keep' => $keepValue] = $this->storageValues();
         $keepRow = Row::make('Keep', $keepValue)->actions($this->applyRetentionAction()->button()->outlined()->size(Size::Small));
-        if (array_sum($this->retentionPending()) === 0) { $keepRow->blocked('Nothing to delete yet.'); }
         $serverRow = Row::make('This server', $server)->actions($this->testStorageAction()->button()->outlined()->size(Size::Small));
         if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('Wait for the current storage test to finish.'); }
         $s3Link = $this->plainS3() ? $this->link('alertEncryption', 'Go to S3 settings', $this->settingsUrl('s3'))
@@ -398,10 +396,10 @@ trait BuildsPageContent
         foreach ($steps as $step) {
             $trace->step($step['label'], $step['state'], $step['at'] ?? null, null, $step['reason'] ?? null, 'check-' . md5($step['label']));
         }
-        // Only a check with a state counts. The same sentence as a Domains registrar account.
+        // Only a check with a state counts, and the note shows only when one needs staff.
         $counted = count(array_filter($steps, static fn ($step) => $step['state'] !== null));
         $need = count(array_filter($steps, static fn ($step) => !in_array($step['state'], [null, State::Ok], true)));
-        $note = $need === 0 ? 'All ' . $counted . ' checks OK.' : $need . ' of ' . $counted . ($need === 1 ? ' needs' : ' need') . ' attention.';
+        $note = $need === 0 ? null : $need . ' of ' . $counted . ($need === 1 ? ' needs' : ' need') . ' attention.';
         return PanelSection::make(Messages::INSTALLATION_TITLE, [$trace], $note, 'checks')
             ->link($this->link('checksFull', 'Full backup diagnostics', $this->settingsUrl('full-backup-checks')));
     }
