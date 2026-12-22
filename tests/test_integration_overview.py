@@ -4,7 +4,7 @@ import json
 import os
 from unittest.mock import MagicMock, patch
 
-from paymenter_backups import config, encryption, engine, presentation, retention
+from paymenter_backups import config, encryption, engine, presentation, requests, retention
 from paymenter_backups.common import BackupError
 from test_encryption import key_record
 from test_engine_schedules import PrivateFixture
@@ -48,6 +48,21 @@ class IntegratedOverview(PrivateFixture):
         # Undelivered local sources remain protected by the S3 policy.
         self.assertEqual(value['configuration']['retention']['pending']['database']['local'], 0)
         self.assertTrue(all(run['download'] == 'ready' for run in value['runs']))
+
+    def test_unreadable_records_never_hide_the_others(self):
+        for run_id in ('good', 'older'):
+            self.backup(run_id, 'database-online')
+        request = requests.create(self.state, action='verify', arguments={'run_id': 'good'})['request_id']
+        (self.state.run_path('older') / 'journal.json').chmod(0o640)
+        requests.path(self.state, request).write_text('{broken')
+        value = presentation.overview(self.state, self.envelope)
+        self.assertEqual([run['run_id'] for run in value['runs']], ['good'])
+        self.assertEqual(value['last_good']['database'], 'good')
+        self.assertIsNotNone(value['configuration']['space']['used'])
+        self.assertEqual(value['unreadable'], [{'family': 'runs', 'id': 'older', 'code': 'private-state-permissions'},
+                                               {'family': 'requests', 'id': request, 'code': 'state-unreadable'}])
+        # A backup can't show that nothing else is running, so it still stops, and the page says so.
+        self.assertIn('private-state-permissions', value['configuration']['admission']['database-online'])
 
     def test_symlink_scan_preserves_internal_external_and_broken_link_checks(self):
         (self.app / 'inside').mkdir()

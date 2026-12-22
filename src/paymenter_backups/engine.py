@@ -35,14 +35,14 @@ def usage(path):
     return total
 
 
-def storage_usage(state, settings, output_root=None):
+def storage_usage(state, settings, output_root=None, unreadable=None):
     """Count all journaled private artifact directories across setting changes."""
     directories = [state.root]
     if settings.get("local_path"):
         directories.append(pathlib.Path(settings["local_path"]).resolve())
     if output_root:
         directories.append(pathlib.Path(output_root).resolve())
-    for item in state.journals():
+    for item in state.journals(unreadable=unreadable):
         if not item.get("archive_path"):
             continue
         try:

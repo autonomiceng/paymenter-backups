@@ -195,7 +195,7 @@ def destination_test_current(state, envelope, item, result, destination_binding=
 def destination_test_passed(state, envelope, binding):
     """The newest finished test of the current destination decides. A later failure ends an earlier pass."""
     from .requests import iter_evidence
-    newest = next((item for item in iter_evidence(state, actions=("destination-test",), statuses=("complete", "failed"))
+    newest = next((item for item in iter_evidence(state, actions=("destination-test",), statuses=("complete", "failed"), unreadable=[])
                    if destination_test_matches(item.get("result") or {}, binding)), None)
     return newest is not None and destination_test_current(state, envelope, newest, newest["result"], binding)
 
@@ -364,7 +364,7 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
     result['installation'] = installation_check(state, envelope, inventory=jobs, mode_readiness=result['readiness'],
         destination_binding=destination_binding, encryption_key_status={'code': result['encryption']['readiness_code']})
     if state.root.exists():
-        used = storage_usage(state, settings)
+        used = storage_usage(state, settings, unreadable=[])
         result["space"]["used"] = used
         result["space"]["state"] = "full" if used >= settings["local_byte_budget"] else "ok"
     result["retention"]["pending"] = {kind: {"local": None, "s3": None} for kind in ("full", "database")}
@@ -455,8 +455,9 @@ def database_job_coordination(state):
 
 
 def overview(state, envelope=None, error=None, writer_cause=None):
-    journals = state.journals() if state.initialized else []
-    requests = list_requests(state, history=False) if state.initialized else []
+    unreadable = []
+    journals = state.journals(unreadable=unreadable) if state.initialized else []
+    requests = list_requests(state, history=False, unreadable=unreadable) if state.initialized else []
     from .history import recent_page, recent_index
     page = recent_page(state, 'requests') if state.initialized else {'items': [], 'errors': []}
     requests += page['items']
@@ -477,7 +478,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
     from .history import TERMINAL
     # A request that finished before the last recovered capture cannot carry a later wait time.
     wait_evidence = iter_evidence(state, actions={'run'}, statuses=set(ACTIVE) | TERMINAL | {'failed'},
-                                  terminal_after=recovered_capture_at(journals)) if state.initialized else ()
+                                  terminal_after=recovered_capture_at(journals), unreadable=[]) if state.initialized else ()
     return {"schema_version": 1, "generated_at": time.time(), "initialized": state.initialized,
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
             "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
@@ -485,7 +486,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
                                             writer_cause=writer_cause, destination_binding=destination_binding), "runs": runs,
             "last_good": last_good,
             "recent_runs": [{'run_id': row['id'], 'created_at': row['created_at']} for row in recent_index(state, 'runs') if row['id'] is not None] if state.initialized else [],
-            "history_errors": page['errors'],
+            "history_errors": page['errors'], "unreadable": unreadable,
             "job_wait_overdue": job_wait_overdue(wait_evidence, journals, time.time()),
             "database_job_coordination": database_job_coordination(state),
             "s3_pending": {"count": len(pending_s3) if envelope and envelope["settings"]["destination"] == "s3" else 0,

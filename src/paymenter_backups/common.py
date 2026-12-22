@@ -242,9 +242,9 @@ class State:
             raise BackupError("private-state-permissions")
         return path
 
-    def journals(self, only=None):
+    def journals(self, only=None, unreadable=None):
         from .history import active_records
-        return active_records(self, 'runs', only)
+        return active_records(self, 'runs', only, unreadable)
 
     def save(self, journal):
         journal["updated_at"] = time.time()

@@ -95,7 +95,10 @@ trait BuildsHistoryTable
                 'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel,
                 'run_id' => $run['run_id'], 'run' => $run];
         }
-        usort($rows, static fn ($a, $b) => ($b['created_at'] ?? 0) <=> ($a['created_at'] ?? 0));
+        foreach ($this->overview()['unreadable'] ?? [] as $record) {
+            $rows[] = self::unreadableHistoryRow($record['id'], null, $record['code'], $record['family'] === 'runs' ? 'Backup ID' : 'Task ID');
+        }
+        usort($rows, static fn ($a, $b) => ($b['created_at'] ?? INF) <=> ($a['created_at'] ?? INF));
         return $rows;
     }
 
@@ -148,7 +151,7 @@ trait BuildsHistoryTable
         foreach ($recent as $entry) {
             $rows[] = ['__key' => $entry['run_id'], 'created_at' => $entry['created_at'], 'history_pending' => true];
         }
-        usort($rows, static fn ($a, $b) => (($b['created_at'] ?? 0) <=> ($a['created_at'] ?? 0)) ?: strcmp($b['__key'], $a['__key']));
+        usort($rows, static fn ($a, $b) => (($b['created_at'] ?? INF) <=> ($a['created_at'] ?? INF)) ?: strcmp($b['__key'], $a['__key']));
         if ($ascending) { $rows = array_reverse($rows); }
         $total = count($rows);
         $rows = array_slice($rows, ($page - 1) * $perPage, $perPage);
@@ -161,11 +164,11 @@ trait BuildsHistoryTable
         return new LengthAwarePaginator($rows, $total, $perPage, $page);
     }
 
-    private static function unreadableHistoryRow(string $id, ?float $createdAt): array
+    private static function unreadableHistoryRow(string $id, ?float $createdAt, string $code = 'state-unreadable', string $name = 'Backup ID'): array
     {
         return ['__key' => $id, 'kind' => 'history-error', 'run_id' => null, 'run' => null,
             'request_id' => null, 'created_at' => $createdAt, 'type' => 'Unknown', 'origin' => null,
-            'status_label' => 'Unreadable', 'status_color' => 'danger', 'detail' => Messages::error('state-unreadable') . ' Backup ID: ' . $id,
+            'status_label' => 'Unreadable', 'status_color' => 'danger', 'detail' => Messages::error($code) . ' ' . $name . ': ' . $id,
             'size' => null, 'size_label' => '—', 'location' => '—', 'cancel_request' => null];
     }
 

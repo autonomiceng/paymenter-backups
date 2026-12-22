@@ -23,8 +23,8 @@ def run(run_id, **changes):
 
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
-    def output(self, runs, requests=(), details=None, uploads=True, settings=None):
-        overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {})
+    def output(self, runs, requests=(), details=None, uploads=True, settings=None, unreadable=()):
+        overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {}, unreadable=list(unreadable))
         result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
                                 input=json.dumps(dict(overview=overview, details=details)),
                                 text=True, capture_output=True, timeout=5)
@@ -97,6 +97,17 @@ class HistoryStates(unittest.TestCase):
         self.assertEqual(note(away, task('deliver', 'failed', 5.0, 's3-delivery-failed')).count('failed'), 1)
         self.assertEqual(note(away, task('delete', 'failed', 5.0, 'delete-remote-delete-failed')).count('failed'), 1)
         self.assertTrue(note(away, task('delete', 'failed', 5.0, 'delete-last-backup')).startswith('Deletion failed. '))
+
+    def test_an_unreadable_record_is_a_row_that_names_it(self):
+        records = [dict(family='runs', id='broken', code='private-state-permissions'), dict(family='requests', id='task', code='state-unreadable')]
+        items = self.output([run('good')], unreadable=records)['page']['items']
+        rows = {row['__key']: row for row in items}
+        self.assertEqual(items[2]['__key'], 'good', 'what stops new backups comes first')
+        self.assertNotEqual(rows['broken']['detail'].replace('broken', 'task').split(':')[0], rows['task']['detail'].split(':')[0], 'each gives its own reason')
+        for record in records:
+            row = rows[record['id']]
+            self.assertEqual(row['kind'], 'history-error')
+            self.assertIn(record['id'], row['detail'])
 
     def test_too_little_disk_space_links_to_its_own_setting(self):
         failed = dict(request_id='r', action='retrieve', status='failed', error='disk-reserve-exceeded', created_at=5.0, run_id='away', result_run_id=None)

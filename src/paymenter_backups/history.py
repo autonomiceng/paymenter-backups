@@ -400,8 +400,11 @@ def cool(state, root, before, requests, unknown_requests, report):
                     'code': error.code if isinstance(error, BackupError) else 'history-io-failed'})
 
 
-def active_records(state, family, only=None):
-    """A concurrent terminal rename may disappear, never unresolved work. A refusal names its record."""
+def active_records(state, family, only=None, unreadable=None):
+    """A concurrent terminal rename may disappear, never unresolved work. A refusal names its record.
+
+    A caller that only shows records passes a list for the ones it can't read.
+    """
     folder = state.root / family
     directory(folder)
     if only is not None:
@@ -425,6 +428,8 @@ def active_records(state, family, only=None):
                 key_family = 'run-keys' if family == 'runs' else 'request-keys'
                 owned(state, root / key_family / (identifier + '.json'), family, identifier)
         except BackupError as error:
-            error.detail = {'record': family + '/' + identifier}
-            raise
+            if unreadable is None:
+                error.detail = {'record': family + '/' + identifier}
+                raise
+            unreadable.append({'family': family, 'id': identifier, 'code': error.code})
     return rows
