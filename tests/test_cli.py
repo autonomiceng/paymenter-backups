@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import test_engine
+from paymenter_backups import requests
 from paymenter_backups.common import BackupError, read_json
 from paymenter_backups.engine import capture, export
 from paymenter_backups.cli import dispatch, parser
@@ -46,6 +47,21 @@ class CLITests(unittest.TestCase):
         self.assertEqual(self.cli("list")[0]["run_id"], journal["run_id"])
         self.assertFalse(self.cli("status")["unresolved"])
         self.assertEqual(self.cli("recover", "--execute"), [])
+
+    def test_lists_show_what_reads_and_name_what_does_not(self):
+        self.fixture.settings["mode"] = "database-online"
+        state = self.fixture.state
+        good, bad = (capture(state, self.fixture.envelope)["run_id"] for _ in range(2))
+        task, broken = requests.create(state, "verify", {"run_id": good})["request_id"], requests.create(state, "retention")["request_id"]
+        (state.run_path(bad) / "journal.json").chmod(0o640)
+        requests.path(state, broken).write_text("{")
+        def named(records):
+            return [record.get("run_id") or record.get("request_id") or (record["family"], record["id"], record["code"]) for record in records]
+        run, request = ("runs", bad, "private-state-permissions"), ("requests", broken, "state-unreadable")
+        self.assertEqual(named(self.cli("list")), [good, run])
+        self.assertEqual(named(self.cli("requests", "list")), [task, request])
+        status = self.cli("status")
+        self.assertEqual((named(status["runs"]), named(status["requests"]), named(status["unreadable"])), ([good], [task], [run, request]))
 
     def start_slow_capture(self):
         fixture = self.fixture

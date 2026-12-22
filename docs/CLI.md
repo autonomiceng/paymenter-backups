@@ -34,7 +34,7 @@ field/detail diagnostics to stderr and exit 1.
 | `run` | Plan only |
 | `run --execute` | Foreground capture using configured mode, then delivery; `remote_delivered: true` follows S3 readback |
 | `run --execute --mode database-online` | Transactional SQL snapshot only |
-| `list`, `status` | Offline durable runs, recovery state and requests |
+| `list`, `status` | Offline durable runs, recovery state and requests. A record that can't be read is `{family, id, code}`: last in `list`, under `unreadable` in `status` |
 | `overview [--offline]` | Whitelisted backups, tasks and readiness; no archive paths, manifests or results |
 | `verify ID [--show]` | Offline whole archive, gzip trailer and payload verification |
 | `verify ID --record` | Same check under the run lock; records the identity that enables admin download |
@@ -44,7 +44,7 @@ field/detail diagnostics to stderr and exit 1.
 | `retrieve ID [--execute]` | Preview or retrieve and verify an S3-only backup for local download |
 | `destination-test` | Owned local/S3 probe, readback, cleanup |
 | `requests create --action ACTION` | Durable admin-style request; JSON stdin arguments, including `delete` |
-| `requests list`, `requests cancel ID` | Inspect or cancel pending/deferred requests |
+| `requests list`, `requests cancel ID` | Inspect or cancel pending/deferred requests. `requests list` ends with the records that can't be read, as `list` does |
 | `tick --execute` | Check-in (readiness counts only the scheduled event's), guarded recovery, then launch one eligible request; stops while maintenance is active; leaves the billing guard unchanged |
 | `recover` | Offline recovery preview |
 | `recover --execute`, `recover --auto` | Guarded offline recovery |
