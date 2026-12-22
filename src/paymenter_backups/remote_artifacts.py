@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import json
+import os
 import re
 
 from .common import BackupError
@@ -119,7 +120,6 @@ def validate_recovery(value, installation, run_id, remote, manifest):
 
 def _location(state, item):
     from . import artifacts
-    import os
     path = state.run_path(item['run_id'])
     descriptor = artifacts.open_directory(path)
     try:
@@ -133,7 +133,6 @@ def _location(state, item):
 
 def _spool_reader(state, item, kind):
     from . import artifacts
-    import os
     location = _location(state, item)
     receipt = item['delivery_intent']['spools'][kind]
     @contextlib.contextmanager
@@ -156,7 +155,6 @@ def _spool_reader(state, item, kind):
 def _write_spool(state, envelope, item, kind, chunks):
     from . import artifacts
     from .engine import output_limit, space
-    import os
     location = _location(state, item)
     name = 'delivery.' + kind + '.gpg'
     directory = artifacts.open_directory(location[0])
@@ -206,7 +204,6 @@ def _write_spool(state, envelope, item, kind, chunks):
 
 def cleanup_spools(state, item, remote):
     from . import artifacts
-    import os
     location = _location(state, item)
     expected = {value['name']: value['identity'] for value in remote.get('spools', {}).values()}
     artifacts.remove_owned(location, list(expected), expected)
@@ -216,13 +213,21 @@ def prepare(state, envelope, item, manifest):
     try:
         return _prepare(state, envelope, item, manifest)
     except Exception:
-        remote = item.get('delivery_intent') or {}
-        # No provider call precedes preparation. A caught failure may discard
-        # only receipts we created; a process crash leaves a refusing intent.
-        cleanup_spools(state, item, remote)
-        item.pop('delivery_intent', None)
-        state.save(item)
+        discard_preparation(state, item)
         raise
+
+
+def discard_preparation(state, item):
+    """Drop unfinished encrypted files, recorded or not. Nothing reaches S3 before preparation ends."""
+    from . import artifacts
+    location = _location(state, item)
+    seen = {}
+    for path in location[1:3]:
+        if os.path.lexists(path):
+            artifacts.stat_owned(location, path.name, seen)
+    artifacts.remove_owned(location, list(seen), seen)
+    item.pop('delivery_intent', None)
+    state.save(item)
 
 
 class HashReader:
@@ -258,7 +263,7 @@ def _prepare(state, envelope, item, manifest):
     remote = dict(inventory(scope['prefix'], item['run_id'], FORMAT), bucket=scope['bucket'], scope=scope,
                   format=FORMAT, key=record['fingerprint'], key_fingerprint=record['fingerprint']['value'], spools={})
     item['delivery_intent'] = remote
-    # A crash during preparation refuses automatic regeneration of this generation.
+    # A process that stops here leaves this mark, and the next upload starts again.
     item['delivery_intent']['preparing'] = True
     state.save(item)
     with artifacts.open_archive(state, item['run_id'], item) as artifact:
@@ -326,12 +331,12 @@ def validate_remote_metadata(state, envelope, item, s3, remote, manifest):
 def deliver(state, envelope, item, manifest):
     from . import artifacts, encryption, storage
     import time
+    if (item.get('delivery_intent') or {}).get('preparing'):
+        discard_preparation(state, item)
     remote = item.get('delivery_intent') or item.get('remote')
     if remote:
         if format_of(remote) != FORMAT or not owned(remote, storage.remote_scope(state, envelope), item['run_id']):
             raise BackupError('delivery-destination-changed')
-        if remote.get('preparing'):
-            raise BackupError('delivery-ciphertext-unavailable')
         encryption.key(envelope, remote['key_fingerprint'])
         validate_descriptor(remote['descriptor'], state.uuid, item['run_id'], remote)
         if not item.get('remote_delivered'):
@@ -446,7 +451,6 @@ def remove(state, s3, bucket, base, item, intent_key, failure, preverified):
 def destination_test(state, envelope):
     from . import encryption, storage
     import io
-    import os
     record = encryption.key(envelope, active=True)
     payload = os.urandom(1024)
     cipher = b''.join(encryption.transform(envelope, io.BytesIO(payload), record['secret'], maximum=16384, timeout=proof_timeout(16384)))

@@ -474,9 +474,9 @@ Retries reuse frozen bytes; missing or altered required spools refuse rather
 than regenerating a committed generation. After exact successful delivery,
 identity-checked spools are removed and immutable transport metadata remains;
 an idempotent retry accepts missing spools only if all required remote bytes
-already match. A process crash during unfinished preparation retains a refusing
-intent for operator resolution; caught preparation failures remove only owned
-unpublished spools. Upload/readback order is archive,
+already match. Nothing reaches S3 before preparation ends, so a failed or
+interrupted preparation drops its owned unpublished spools and the next attempt
+encrypts again. Upload/readback order is archive,
 encrypted recovery document, then descriptor. Deletion reverses publication:
 descriptor first, recovery document next, archive last, with journaled resumable
 absence handling. An interrupted uncommitted generation can be removed only

@@ -200,6 +200,26 @@ class Encryption(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, 'delivery-ciphertext-unavailable'):
             storage.deliver(self.state, self.envelope, item['run_id'])
         self.assertTrue(pathlib.Path(item['archive_path']).exists())
+    def test_upload_cut_off_while_encrypting_starts_again(self):
+        def stop_in_archive(*args):
+            with os.fdopen(os.open(folder / 'delivery.archive.gpg', os.O_WRONLY | os.O_CREAT, 0o600), 'wb') as output:
+                output.write(b'unfinished')
+            raise SystemExit('synthetic restart')
+        for name, target, stop in (('archive', 'paymenter_backups.remote_artifacts._write_spool', stop_in_archive),
+                                   ('recovery', 'paymenter_backups.remote_artifacts._spool_reader', SystemExit('synthetic restart'))):
+            with self.subTest(name):
+                self.archive(name)
+                folder = self.state.run_path(name)
+                (folder / 'unrelated.bin').write_bytes(b'keep')
+                with patch(target, side_effect=stop), self.assertRaises(SystemExit):
+                    storage.deliver(self.state, self.envelope, name)
+                self.assertTrue((folder / 'delivery.archive.gpg').exists())
+                self.assertFalse([key for _, key in self.s3.trace if '/' + name + '.' in key])
+                self.assertTrue(storage.deliver(self.state, self.envelope, name)['remote_delivered'])
+                self.assertFalse(list(folder.glob('delivery.*')))
+                self.assertEqual((folder / 'unrelated.bin').read_bytes(), b'keep')
+                storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, name))
+
     def test_storage_test_tells_the_first_failure(self):
         for encrypted in (True, False):
             self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
