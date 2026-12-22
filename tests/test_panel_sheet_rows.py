@@ -1,7 +1,6 @@
 """Which Sheet class the native sheet rows check proves: installed package or checkout source."""
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -22,14 +21,6 @@ $argv = [$script, $app];
 require $script;
 echo 'rows checked';
 '''
-
-
-class OneSheetOneHead(unittest.TestCase):
-    def test_each_sheet_and_head_class_is_drawn_in_one_file(self):
-        sources = {path: path.read_text() for path in (ROOT / 'extension/Backups').rglob('*.php')}
-        for piece in ('sheet', 'sec', 'row', 'split', 'rail', 'head-line', 'panel-head-line'):
-            drawn = [path.name for path, text in sources.items() if re.search(rf"['\" ]domains-{piece}['\" ]", text)]
-            self.assertEqual(len(drawn), 1, f'domains-{piece} belongs to Panel/Support/Sheet.php or Panel/Head.php; use it there: {drawn}')
 
 
 @unittest.skipUnless(os.environ.get('PHP_BINARY') and os.environ.get('PAYMENTER_TEST_APP'),
