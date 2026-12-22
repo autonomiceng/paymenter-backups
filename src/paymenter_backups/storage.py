@@ -7,13 +7,18 @@ import hashlib
 import contextlib
 import json
 import os
-import pathlib
 import time
 import uuid
 
 from . import artifacts, encryption, remote_artifacts
 from .common import BackupError, atomic_json, read_json
-from .engine import verify
+from .engine import check_archive, verify
+
+# A full check that ends in one of these read bytes that are not the backup.
+DAMAGED = frozenset((
+    "remote-copy-damaged", "remote-archive-size-mismatch", "remote-archive-checksum-mismatch", "remote-object-too-large",
+    "remote-descriptor-invalid", "archive-integrity-failed", "archive-unreadable", "archive-layout-invalid",
+    "archive-manifest-mismatch", "archive-payload-mismatch"))
 
 
 def clean_environment():
@@ -169,125 +174,51 @@ class RemoteReader:
 
 
 @contextlib.contextmanager
-def checked_remote(state, envelope, item, record=False, directory=None, directory_fd=None):
-    """Bounded private spool, complete object/manifest/archive check, no publication."""
-    from .engine import DiskReserve, check_archive, output_limit, space
-    if remote_artifacts.format_of(item.get("remote") or item.get("delivery_intent") or {}) == encryption.FORMAT:
-        with remote_artifacts.checked_remote(state, envelope, item, record, directory, directory_fd) as result:
-            yield result
-        return
+def open_plaintext(s3, remote, manifest):
+    """Yield the archive stream of an unencrypted copy once its manifest in S3 matches."""
+    expected = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+    found = hash_or_missing(s3, remote["bucket"], remote["manifest_key"], artifacts.MANIFEST_LIMIT)
+    if found != (hashlib.sha256(expected).hexdigest(), len(expected)):
+        raise BackupError("remote-copy-missing" if found is None else "remote-copy-damaged")
+    with RemoteReader(s3, remote, manifest["archive"]) as archive:
+        yield archive
+
+
+def checked_remote(state, envelope, item, record=False, save=None):
+    """Read and check one whole S3 copy, encrypted or not, and return its manifest.
+
+    Retrieval passes save(stream, manifest) to keep the plaintext it reads, and
+    checks that file itself. Every other caller checks the archive in the stream.
+    """
+    remote = item.get("remote") or item.get("delivery_intent") or {}
+    encrypted = remote_artifacts.format_of(remote) == encryption.FORMAT
     if not scope_matches(state, envelope, item):
         raise BackupError("remote-scope-changed" if (item.get("remote") or {}).get("scope") else "remote-location-unbound")
     manifest = owned_manifest(state, item)
-    remote = item.get("remote") or item["delivery_intent"]
     s3 = client(envelope)
-    temporary = pathlib.Path(directory) / (".remote-" + uuid.uuid4().hex + ".partial") if directory else None
-    temporary_fd = None
-    status = "unknown"
     try:
-        expected = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
-        manifest_hash = hash_or_missing(s3, remote["bucket"], remote["manifest_key"], artifacts.MANIFEST_LIMIT)
-        if manifest_hash != (hashlib.sha256(expected).hexdigest(), len(expected)):
-            status = "missing" if manifest_hash is None else "damaged"
-            raise BackupError("remote-copy-" + status)
-        if not directory:
-            try:
-                check_archive(lambda: RemoteReader(s3, remote, manifest["archive"]), manifest)
-            except Exception as error:
-                if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-                    status = "missing"
-                    raise BackupError("remote-copy-missing") from None
-                status = "damaged"
-                raise
-            status = "delivered"
-            if record:
-                item["remote_observation"] = {"status": status, "checked_at": time.time()}
-                item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"]}
-                state.save(item)
-            yield None, manifest
-            return
-        available = output_limit(state, envelope["settings"], pathlib.Path(directory))
-        if manifest["archive"]["size"] > available:
-            raise BackupError("local-byte-budget-exceeded")
-        try:
-            body = s3.get_object(Bucket=remote["bucket"], Key=remote["archive_key"])["Body"]
-        except Exception as error:
-            if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-                status = "missing"
-                raise BackupError("remote-copy-missing") from None
-            raise
-        hasher = hashlib.sha256()
-        size = 0
-        try:
-            if directory_fd is None:
-                raise BackupError("artifact-location-invalid")
-            item["retrieve_work"] = {"temporary": temporary.name, "scope": remote["scope"], "identity": None}
+        with (remote_artifacts.open_encrypted(state, envelope, item, s3, remote, manifest) if encrypted
+                else open_plaintext(s3, remote, manifest)) as archive:
+            if save is None:
+                check_archive(lambda: contextlib.nullcontext(archive), manifest)
+            else:
+                save(archive, manifest)
+    except Exception as error:
+        code = error.code if isinstance(error, BackupError) else "remote-check-failed"
+        if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+            code = "remote-copy-missing"
+        if record:
+            status = "missing" if code == "remote-copy-missing" else "damaged" if code in DAMAGED and not encrypted else "unknown"
+            item["remote_observation"] = {"status": status, "checked_at": time.time(), "error": code}
+            item.pop("remote_verification", None)
             state.save(item)
-            temporary_fd = os.open(temporary.name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory_fd)
-            item["retrieve_work"]["identity"] = artifacts.identity(os.fstat(temporary_fd))
-            state.save(item)
-            reserve = DiskReserve(state, envelope["settings"], pathlib.Path(directory))
-            with os.fdopen(os.dup(temporary_fd), "wb") as output:
-                for chunk in iter(lambda: body.read(1024 * 1024), b""):
-                    size += len(chunk)
-                    if size > manifest["archive"]["size"] or size > available:
-                        raise BackupError("remote-archive-size-mismatch")
-                    output.write(chunk)
-                    output.flush()
-                    reserve.check(size)
-                    hasher.update(chunk)
-                output.flush()
-                os.fsync(output.fileno())
-            reserve.check(size, force=True)
-        finally:
-            body.close()
-        if (hasher.hexdigest(), size) != (manifest["archive"]["sha256"], manifest["archive"]["size"]):
-            status = "damaged"
-            raise BackupError("remote-archive-checksum-mismatch")
-        def reader():
-            os.lseek(temporary_fd, 0, os.SEEK_SET)
-            return os.fdopen(os.dup(temporary_fd), "rb")
-        check_archive(reader, manifest)
-        checked_identity = artifacts.identity(os.fstat(temporary_fd))
-        if artifacts.identity(os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)) != checked_identity:
-            raise BackupError("retrieve-spool-changed")
-        item["retrieve_work"]["verified_identity"] = checked_identity
+        raise BackupError(code) from None
+    if record:
+        item["remote_observation"] = {"status": "delivered", "checked_at": time.time()}
+        item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
+                                       **({"level": "restore", "format": encryption.FORMAT, "key_fingerprint": remote["key_fingerprint"]} if encrypted else {})}
         state.save(item)
-        space(state, envelope["settings"])
-        status = "delivered"
-        if record:
-            item["remote_observation"] = {"status": status, "checked_at": time.time()}
-            item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"]}
-            state.save(item)
-        yield temporary, manifest
-    except BackupError as error:
-        if record:
-            item["remote_observation"] = {"status": status if status != "unknown" else "unknown", "checked_at": time.time(), "error": error.code}
-            item.pop("remote_verification", None)
-            state.save(item)
-        raise
-    except Exception:
-        if record:
-            item["remote_observation"] = {"status": "unknown", "checked_at": time.time(), "error": "remote-check-failed"}
-            item.pop("remote_verification", None)
-            state.save(item)
-        raise BackupError("remote-check-failed") from None
-    finally:
-        work_done = temporary is None
-        if temporary:
-            if directory_fd is not None:
-                try:
-                    named = os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)
-                    if temporary_fd is not None and artifacts.identity(named) == artifacts.identity(os.fstat(temporary_fd)):
-                        os.unlink(temporary.name, dir_fd=directory_fd)
-                        work_done = True
-                except FileNotFoundError:
-                    work_done = True
-        if temporary_fd is not None:
-            os.close(temporary_fd)
-        if work_done and directory is not None and item.get("retrieve_work", {}).get("temporary") == temporary.name:
-            item.pop("retrieve_work", None)
-            state.save(item)
+    return manifest
 
 
 def whole_hash(s3, bucket, key, limit=None):
@@ -355,7 +286,6 @@ def recover_legacy_delivery_source(state, item):
     intent = item.get("retention_delete_intent")
     if not intent or item.get("copy_state_version") == 2 or item.get("retained_deleted"):
         return
-    from .engine import check_archive
     manifest = intent.get("manifest")
     artifacts.validate_manifest(state, item, manifest)
     location = artifacts.locations(state, item)
@@ -419,8 +349,7 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None):
         if envelope['settings']['destination'] == 's3' and item.get('remote_delivered') and scope_matches(state, envelope, item):
             # Remote-only retries cannot require a local source.
             try:
-                with checked_remote(state, envelope, item, record=True):
-                    pass
+                checked_remote(state, envelope, item, record=True)
             except BackupError:
                 if not item.get('local_complete') or item.get('staging_removal_intent'):
                     raise

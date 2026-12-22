@@ -5,7 +5,7 @@ import pathlib
 import time
 from unittest.mock import patch
 
-from paymenter_backups import engine, remote_artifacts, storage
+from paymenter_backups import artifacts, engine, remote_artifacts, retrieval, storage
 from paymenter_backups.common import BackupError
 from test_engine_schedules import PrivateFixture
 
@@ -47,9 +47,10 @@ class EncryptedScaling(PrivateFixture):
         directory_fd = os.open(archive.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
             with patch.object(engine, 'storage_usage', wraps=engine.storage_usage) as accounting:
-                with storage.checked_remote(self.state, fixture.envelope, item, directory=archive.parent, directory_fd=directory_fd) as (temporary, manifest):
-                    self.assertEqual(temporary.read_bytes(), archive.read_bytes())
-                    self.assertEqual(manifest['archive']['size'], archive.stat().st_size)
+                manifest = storage.checked_remote(self.state, fixture.envelope, item, save=lambda source, manifest: retrieval.save_archive(
+                    self.state, fixture.envelope, item, artifacts.locations(self.state, item), directory_fd, source, manifest))
+                self.assertEqual((archive.parent / item['retrieve_work']['temporary']).read_bytes(), archive.read_bytes())
+                self.assertEqual(manifest['archive']['size'], archive.stat().st_size)
             self.assertEqual(accounting.call_count, 2)
         finally:
             os.close(directory_fd)
@@ -170,8 +171,8 @@ class EncryptedScaling(PrivateFixture):
         fixture.envelope['settings']['capture_timeout'] = 0.001
         storage.deliver(fixture.state, fixture.envelope, run_id)
         item = next(item for item in fixture.state.journals() if item['run_id'] == run_id)
-        with remote_artifacts.checked_remote(fixture.state, fixture.envelope, item, record=True) as (_, manifest):
-            self.assertEqual(manifest['archive'], item['manifest']['archive'])
+        manifest = storage.checked_remote(fixture.state, fixture.envelope, item, record=True)
+        self.assertEqual(manifest['archive'], item['manifest']['archive'])
 
     def test_failed_spool_budget_keeps_other_files_and_removes_unpublished_output(self):
         item = {'run_id': 'failed-spool', 'installation_uuid': self.state.uuid, 'created_at': 1,

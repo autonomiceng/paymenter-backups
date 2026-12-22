@@ -237,8 +237,7 @@ class Encryption(unittest.TestCase):
         committed = artifacts.journal(self.state, item['run_id'])['remote']
         self.assertEqual(committed['key_fingerprint'], self.fp)
         self.assertEqual(committed['archive_ciphertext'], original['archive_ciphertext'])
-        with storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, item['run_id'])):
-            pass
+        storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, item['run_id']))
 
     def test_each_object_upload_interruption_and_descriptor_repair(self):
         for index, suffix in enumerate(('.tar.gz.gpg', '.recovery.json.gpg', '.manifest.json')):
@@ -565,7 +564,7 @@ time.sleep(30)
         import signal
         class Drip:
             def read(self, count):
-                time.sleep(2)
+                time.sleep(.5)
                 return b'x'
         self.envelope['settings']['capture_timeout'] = 0.15
         started = time.monotonic()

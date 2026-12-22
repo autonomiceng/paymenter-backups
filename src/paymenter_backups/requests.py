@@ -486,8 +486,7 @@ def _reconcile_coverage(state, envelope, cheap_only):
                         pass
                     if not proofs[run_id] and not cheap_only and envelope is not None and run.get("remote_delivered"):
                         try:
-                            with checked_remote(state, envelope, run) as (_path, manifest):
-                                proofs[run_id] = manifest.get("mode") == "full-quiesced"
+                            proofs[run_id] = checked_remote(state, envelope, run).get("mode") == "full-quiesced"
                         except BackupError:
                             pass
                 if proofs[run_id]:

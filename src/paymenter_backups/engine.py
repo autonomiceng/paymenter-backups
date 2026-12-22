@@ -731,8 +731,8 @@ def verify(state, run_id, show=False, record=False, envelope=None):
         if envelope is None:
             raise BackupError("remote-configuration-required")
         from .storage import checked_remote
-        with checked_remote(state, envelope, journal, record=record) as (_path, manifest):
-            return manifest if show else {"run_id": run_id, "verified": True, "location": "s3", "sha256": manifest["archive"]["sha256"]}
+        manifest = checked_remote(state, envelope, journal, record=record)
+        return manifest if show else {"run_id": run_id, "verified": True, "location": "s3", "sha256": manifest["archive"]["sha256"]}
     try:
         with artifacts.open_archive(state, run_id) as artifact:
             manifest = artifact.manifest

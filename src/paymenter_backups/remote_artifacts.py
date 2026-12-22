@@ -1,4 +1,5 @@
 """Fixed remote inventory and bounded, canonical transport/recovery documents."""
+import contextlib
 import hashlib
 import json
 import re
@@ -132,7 +133,6 @@ def _location(state, item):
 
 def _spool_reader(state, item, kind):
     from . import artifacts
-    import contextlib
     import os
     location = _location(state, item)
     receipt = item['delivery_intent']['spools'][kind]
@@ -399,98 +399,16 @@ def deliver(state, envelope, item, manifest):
         raise BackupError(item['delivery_error']) from None
 
 
-def checked_remote(state, envelope, item, record=False, directory=None, directory_fd=None):
-    """Context manager yielding only a fully verified plaintext retrieval spool."""
-    import contextlib
-    import os
-    import pathlib
-    import time
-    import uuid
-    from . import artifacts, encryption, storage
-    from .engine import check_archive, output_limit, space
-    @contextlib.contextmanager
-    def checked():
-        if not storage.scope_matches(state, envelope, item):
-            raise BackupError('remote-scope-changed')
-        remote = item.get('remote') or item['delivery_intent']
-        manifest = storage.owned_manifest(state, item)
-        s3 = storage.client(envelope)
-        temporary = None
-        fd = None
-        try:
-            record_key = validate_remote_metadata(state, envelope, item, s3, remote, manifest)
-            with storage.RemoteReader(s3, remote, remote['archive_ciphertext']) as source:
-                with encryption.Reader(encryption.transform(envelope, source, record_key['secret'], decrypt=True,
-                                       maximum=manifest['archive']['size'], timeout=proof_timeout(remote['archive_ciphertext']['size']))) as raw:
-                    with HashReader(raw, manifest['archive']) as plain:
-                        if directory is None:
-                            check_archive(lambda: contextlib.nullcontext(plain), manifest)
-                        else:
-                            if directory_fd is None:
-                                raise BackupError('artifact-location-invalid')
-                            available = output_limit(state, envelope['settings'], pathlib.Path(directory))
-                            if manifest['archive']['size'] > available:
-                                raise BackupError('local-byte-budget-exceeded')
-                            reserve = DiskReserve(state, envelope['settings'], pathlib.Path(directory))
-                            total = 0
-                            temporary = pathlib.Path(directory) / ('.remote-' + uuid.uuid4().hex + '.partial')
-                            item['retrieve_work'] = {'temporary': temporary.name, 'scope': remote['scope'], 'identity': None}
-                            state.save(item)
-                            fd = os.open(temporary.name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                         0o600, dir_fd=directory_fd)
-                            item['retrieve_work']['identity'] = artifacts.identity(os.fstat(fd))
-                            state.save(item)
-                            with os.fdopen(os.dup(fd), 'wb') as output:
-                                for chunk in iter(lambda: plain.read(65536), b''):
-                                    total += len(chunk)
-                                    if total > available:
-                                        raise BackupError('local-byte-budget-exceeded')
-                                    output.write(chunk)
-                                    output.flush()
-                                    reserve.check(total)
-                                os.fsync(output.fileno())
-                            reserve.check(total, force=True)
-                            space(state, envelope['settings'])
-            if fd is not None:
-                def reader():
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    return os.fdopen(os.dup(fd), 'rb')
-                check_archive(reader, manifest)
-                identity = artifacts.identity(os.fstat(fd))
-                if artifacts.identity(os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)) != identity:
-                    raise BackupError('retrieve-spool-changed')
-                item['retrieve_work']['verified_identity'] = identity
-                state.save(item)
-            if record:
-                item['remote_observation'] = {'status': 'delivered', 'checked_at': time.time()}
-                item['remote_verification'] = {'verified_at': time.time(), 'source': 's3-verify', 'level': 'restore',
-                    'format': FORMAT, 'key_fingerprint': remote['key_fingerprint'],
-                    'sha256': manifest['archive']['sha256'], 'scope': remote['scope']}
-                state.save(item)
-            yield temporary, manifest
-        except Exception as error:
-            code = error.code if isinstance(error, BackupError) else 'remote-check-failed'
-            if getattr(error, 'response', {}).get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
-                code = 'remote-copy-missing'
-            if record:
-                item.pop('remote_verification', None)
-                item['remote_observation'] = {'status': 'missing' if code == 'remote-copy-missing' else 'unknown',
-                                              'checked_at': time.time(), 'error': code}
-                state.save(item)
-            raise BackupError(code) from None
-        finally:
-            if fd is not None:
-                try:
-                    named = os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)
-                    if artifacts.identity(named) == artifacts.identity(os.fstat(fd)):
-                        os.unlink(temporary.name, dir_fd=directory_fd)
-                except FileNotFoundError:
-                    pass
-                os.close(fd)
-                if item.get('retrieve_work', {}).get('temporary') == temporary.name:
-                    item.pop('retrieve_work', None)
-                    state.save(item)
-    return checked()
+@contextlib.contextmanager
+def open_encrypted(state, envelope, item, s3, remote, manifest):
+    """Yield the decrypted archive stream once its metadata in S3 matches."""
+    from . import encryption, storage
+    record = validate_remote_metadata(state, envelope, item, s3, remote, manifest)
+    with storage.RemoteReader(s3, remote, remote['archive_ciphertext']) as source:
+        with encryption.Reader(encryption.transform(envelope, source, record['secret'], decrypt=True, maximum=manifest['archive']['size'],
+                               timeout=proof_timeout(remote['archive_ciphertext']['size']))) as raw:
+            with HashReader(raw, manifest['archive']) as plain:
+                yield plain
 
 
 def observe(state, envelope, item):

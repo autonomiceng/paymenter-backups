@@ -21,8 +21,7 @@ def check_remote_once(state, envelope, item, checked):
             raise BackupError(checked[key])
         return
     try:
-        with storage.checked_remote(state, envelope, item, record=True):
-            pass
+        storage.checked_remote(state, envelope, item, record=True)
         checked[key] = None
     except BackupError as error:
         checked[key] = error.code
@@ -48,8 +47,7 @@ def staging_removal(state, envelope, item, remote_proven=False):
     if not item.get('remote_delivered') or not storage.scope_matches(state, envelope, item):
         raise BackupError('staging-removal-remote-proof-required')
     if not remote_proven:
-        with storage.checked_remote(state, envelope, item, record=True):
-            pass
+        storage.checked_remote(state, envelope, item, record=True)
     manifest = storage.owned_manifest(state, item)
     intent = item.get('staging_removal_intent')
     # Verify present files before creating an intent; an absent file only counts
@@ -263,8 +261,7 @@ def remove_copy(state, envelope, item, location, reason, request_id=None, remote
                 if item.get("delivery_intent") and not item.get("remote_delivered"):
                     remote_artifacts.check_pending_source(state, envelope, item, manifest)
                 else:
-                    with storage.checked_remote(state, envelope, item, record=True):
-                        pass
+                    storage.checked_remote(state, envelope, item, record=True)
             intent["remote_verified"] = True
             intent["verification_level"] = "restore"
             state.save(item)

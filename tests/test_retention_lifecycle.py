@@ -348,6 +348,19 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertTrue(replaced)
         self.assertEqual(list(exposed.iterdir()), [], "Retrieval wrote archive bytes through a replaced parent into the document root")
 
+    def test_local_failure_after_a_full_check_keeps_the_s3_proof(self):
+        older, _ = self.backup("older", 10)
+        self.backup("newer", 20)
+        retention.retention(self.state, self.envelope, execute=True)
+        with patch("paymenter_backups.retrieval.os.link", side_effect=OSError("controlled local failure")):
+            with self.assertRaises(BackupError):
+                retrieval.retrieve(self.state, self.envelope, "older")
+        item = self.item("older")
+        self.assertEqual(item["remote_observation"]["status"], "delivered")
+        self.assertEqual(item["remote_verification"]["source"], "s3-verify")
+        self.assertEqual([path.name for path in older.parent.iterdir() if path.name.startswith(".remote-")], [])
+        self.assertTrue(retrieval.retrieve(self.state, self.envelope, "older")["retrieved"])
+
     def test_retrieval_bounds_oversized_remote_manifest_before_publication(self):
         older, _ = self.backup("older", 10)
         self.backup("newer", 20)
