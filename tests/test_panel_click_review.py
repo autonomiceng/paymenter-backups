@@ -471,8 +471,8 @@ class ClickReview(unittest.TestCase):
 
     def test_storage_actions_are_blocked_only_while_their_reasons_apply(self):
         blocked = self.page('blocked', requests=[{'action': 'destination-test', 'status': 'pending', 'run_id': None}])
-        self.assertTrue(blocked['This server']['reason'])
         for row in blocked.values():
+            self.assertTrue(row['reason'])
             self.assertTrue(row['disabled'])
         ready = self.page('blocked', overview={'configuration': {'retention': {'pending': {'local': 1}}}})
         for row in ready.values():
@@ -491,7 +491,7 @@ class ClickReview(unittest.TestCase):
                 self.assertEqual([step['state'] for step in matches], [] if expected is None else [expected])
                 # The note counts what needs staff, then the checks with a state. Nothing to do means no note.
                 need, total = sum(step['state'] not in (None, 'ok') for step in steps), sum(step['state'] is not None for step in steps)
-                self.assertEqual(re.findall(r'\d+', result['backups']['note'] or ''), [str(need), str(total)] if need else [])
+                self.assertEqual(result['backups']['note'] and re.findall(r'\d+', result['backups']['note']), [str(need), str(total)] if need else None)
 
     def test_an_off_type_leaves_checks_whatever_its_readiness(self):
         recovery = {'readiness': {'full-quiesced': {'state': 'needs-recovery', 'items': [{'code': 'unresolved-run'}]}},

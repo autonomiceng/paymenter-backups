@@ -351,6 +351,7 @@ trait BuildsPageContent
     {
         ['server' => $server, 's3' => $s3, 'keep' => $keepValue] = $this->storageValues();
         $keepRow = Row::make('Keep', $keepValue)->actions($this->applyRetentionAction()->button()->outlined()->size(Size::Small));
+        if (array_sum($this->retentionPending()) === 0) { $keepRow->blocked('Nothing to delete.'); }
         $serverRow = Row::make('This server', $server)->actions($this->testStorageAction()->button()->outlined()->size(Size::Small));
         if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('Wait for the current storage test to finish.'); }
         $s3Link = $this->plainS3() ? $this->link('alertEncryption', 'Go to S3 settings', $this->settingsUrl('s3'))
