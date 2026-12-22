@@ -209,7 +209,7 @@ final class Messages
         'capture-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-failed' => 'A backup tool failed. Check binary paths and file permissions. Keep application files unchanged during the backup.',
-        'child-output-limit' => 'A backup tool failed. Check binary paths and file permissions. Keep application files unchanged during the backup.',
+        'child-output-limit' => 'A backup tool produced too much output.',
         'capture-failed' => 'The backup failed unexpectedly.',
         'capture-interrupted' => 'The backup stopped, for example because the server restarted.',
         'failed-work-cleanup-failed' => 'Temporary files from a failed backup couldn\'t be removed safely. Check who owns them, then try again.',
@@ -276,8 +276,8 @@ final class Messages
         'legacy-manifest-replaced' => 'This older backup\'s record changed. Verify it, then try again.',
         'retrieve-local-copy-changed' => 'The downloaded copy changed before it was ready, so it isn\'t offered. Try again.',
         'retrieve-intent-invalid' => 'An earlier download from S3 left a damaged record. Check the data directory.',
-        'retention-pointer-update-failed' => 'Couldn\'t update the "latest backup" file in S3. Check the keys can write, then run cleanup again.',
-        'remote-copy-missing' => 'The S3 copy is missing. A bucket lifecycle rule may have removed it. Use another backup.',
+        'retention-pointer-update-failed' => 'Couldn\'t update the "latest backup" file in S3. Check that the S3 keys allow writes, then run cleanup again.',
+        'remote-copy-missing' => 'The S3 copy is missing. Check the bucket\'s lifecycle rules.',
         'remote-copy-damaged' => 'The S3 copy doesn\'t match its backup record. Use another backup.',
         'remote-copy-unknown' => 'The S3 copy hasn\'t been checked yet. Verify it.',
         'remote-copy-error' => 'The S3 copy couldn\'t be checked. Check the S3 settings and keys, then try again.',
@@ -476,10 +476,10 @@ final class Messages
 
     public static function type(?string $mode): string { return self::TYPES[$mode] ?? 'Backup'; }
 
-    /** [label, Filament color] for an S3 copy that can't be used as it is. */
+    /** [label, Filament color, word beside an S3 label] for an S3 copy that can't be used as it is. */
     public const S3_COPY = [
-        'missing' => ['S3 copy missing', 'warning'], 'damaged' => ['S3 copy damaged', 'danger'],
-        'scope-changed' => ['Old S3 folder', 'warning'], 'unbound' => ['S3 copy unchecked', 'warning'], 'unknown' => ['S3 copy unchecked', 'warning'],
+        'missing' => ['S3 copy missing', 'warning', 'Missing'], 'damaged' => ['S3 copy damaged', 'danger', 'Damaged'],
+        'scope-changed' => ['Old S3 folder', 'warning', 'Old folder'], 'unbound' => ['S3 copy unchecked', 'warning', 'Unchecked'], 'unknown' => ['S3 copy unchecked', 'warning', 'Unchecked'],
     ];
 
     /** [label, Filament color] for a backup row. */
@@ -699,6 +699,8 @@ final class Messages
         $queueFix = filled($suggest['queue'] ?? null) ? [['lead' => 'Run queue jobs from cron instead, with their own lock file:', 'code' => $suggest['queue']]] : [];
 
         switch ($code) {
+            case 'private-state-permissions':
+                return $item('File permissions', self::error($code));
             case 'installation-not-initialized':
             case 'installation-missing':
                 return $item('Save your settings', 'This creates the private data directory for backup history and saved keys.', [], $settings('Go to Settings', 'settings'), 'info');

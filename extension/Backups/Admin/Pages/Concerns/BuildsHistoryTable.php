@@ -98,7 +98,8 @@ trait BuildsHistoryTable
                 'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
         foreach ($this->overview()['unreadable'] ?? [] as $record) {
-            $rows[] = self::unreadableHistoryRow($record['id'], null, $record['code'], $record['family'] === 'runs' ? 'Backup ID' : 'Task ID');
+            $rows[] = self::unreadableHistoryRow($record['id'], null, $record['code'], $record['family'] === 'runs' ? 'Backup ID' : 'Task ID',
+                $this->hasItem($this->setupGroups(), $record['code']) ? '#setup' : null);
         }
         usort($rows, static fn ($a, $b) => ($b['created_at'] ?? INF) <=> ($a['created_at'] ?? INF));
         return $rows;
@@ -166,11 +167,12 @@ trait BuildsHistoryTable
         return new LengthAwarePaginator($rows, $total, $perPage, $page);
     }
 
-    private static function unreadableHistoryRow(string $id, ?float $createdAt, string $code = 'state-unreadable', string $name = 'Backup ID'): array
+    /** $fix is where the page already shows the reason and what to do. Without one, the note says it. */
+    private static function unreadableHistoryRow(string $id, ?float $createdAt, string $code = 'state-unreadable', string $name = 'Backup ID', ?string $fix = null): array
     {
         return ['__key' => $id, 'kind' => 'history-error', 'run_id' => null, 'run' => null,
             'request_id' => null, 'created_at' => $createdAt, 'type' => 'Unknown', 'origin' => null,
-            'status_label' => 'Unreadable', 'status_color' => 'danger', 'detail' => Messages::error($code) . ' ' . $name . ': ' . $id,
+            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Messages::error($code)) . '<br>') . $name . ': ' . e($id)),
             'size' => null, 'size_label' => '—', 'location' => '—', 'cancel_request' => null];
     }
 
@@ -208,7 +210,7 @@ trait BuildsHistoryTable
                     ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record, 'tone' => StatusTone::forLabel($record['status_label'])]))
                     ->extraAttributes(['style' => 'width: calc(100vw - 4rem); white-space: normal']),
                 TextColumn::make('type')->label('Type')->toggleable(),
-                TextColumn::make('status_label')->label('Status')->badge()->color(fn (array $record) => $record['status_color'])
+                TextColumn::make('status_label')->label('Status')->badge()->color(fn (array $record) => $record['status_color'])->url(fn (array $record) => $record['status_url'] ?? null)
                     ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => StatusTone::forLabel($record['status_label'])])->visibleFrom('sm')->toggleable(),
                 TextColumn::make('detail')->label('Note')->wrap()->visibleFrom('sm')->toggleable(),
                 TextColumn::make('size_label')->label('Size')->alignEnd()->extraCellAttributes(['class' => 'tabular-nums'])->toggleable(),
@@ -452,7 +454,7 @@ trait BuildsHistoryTable
             in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][0] ?? 'S3', Messages::runDetail(['local' => false] + $run)],
+            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][2] ?? 'S3', Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };

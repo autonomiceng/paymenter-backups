@@ -455,9 +455,13 @@ mode. The page adds:
 * Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
   the value, so the row does not jump. After a failed cleanup the row says what
   to do instead, and Run cleanup stays on: only a run that works ends the failure.
-* A run or task record that can't be read is the first row, with its reason and
-  ID, and the other backups stay listed. Backups, cleanup and queued tasks wait
-  until it is fixed, because it may hold unfinished work.
+  The number of backups that cleanup skipped links to the history, searched for
+  those backups.
+* A run or task record that can't be read is the first row, with its ID, and the
+  other backups stay listed. Backups, cleanup and queued tasks wait until it is
+  fixed, because it may hold unfinished work.
+* When Setup shows the fix for a failed check or an unreadable record, the check
+  and the row link there instead of repeating it.
 * Empty history: "No backups yet" with Create backup once a type is ready.
 * Engine unavailable: a danger callout "Backups can't start" with the reason and
   the offline overview command.

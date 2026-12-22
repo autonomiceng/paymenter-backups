@@ -397,7 +397,7 @@ trait BuildsPageContent
         $trace = Trace::make(Reader::Staff);
         $steps = $this->checkSteps();
         foreach ($steps as $step) {
-            $trace->step($step['label'], $step['state'], $step['at'] ?? null, null, $step['reason'] ?? null, 'check-' . md5($step['label']));
+            $trace->step($step['label'], $step['state'], $step['at'] ?? null, null, $step['reason'] ?? null, 'check-' . md5($step['label']), $step['fix'] ?? null);
         }
         // Only a check with a state counts, and the note shows only when one needs staff. A queued one runs by itself.
         $counted = count(array_filter($steps, static fn ($step) => $step['state'] !== null));
@@ -433,7 +433,9 @@ trait BuildsPageContent
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
             if ($key === 'offsite' && $state === State::NotVerified) { $next = null; }
             if ($key === 'offsite' && $state === State::Ok && ($short = $this->keyInfo()['short'])) { $next = 'Uploads encrypted with recovery key ' . $short . '.'; }
-            $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $state, 'reason' => $state === State::Ok && $key !== 'offsite' ? null : $next];
+            // Setup already says how to fix it, once.
+            $fix = $state === State::Failed && $this->hasItem($this->setupGroups(), (string) $checks[$key]['code']) ? $this->link('check_' . $key, 'See the fix', '#setup') : null;
+            $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $state, 'reason' => $fix || ($state === State::Ok && $key !== 'offsite') ? null : $next, 'fix' => $fix];
         }
         if ($this->uploadsToS3() && !$this->savedS3Keys()) {
             $steps[] = ['label' => 'S3 access keys', 'state' => State::NotSet, 'reason' => 'Uploads to S3 can\'t start. Add keys in Settings.'];

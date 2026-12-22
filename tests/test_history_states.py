@@ -80,7 +80,8 @@ class HistoryStates(unittest.TestCase):
         self.assertTrue(both['detail'])
         self.assertEqual((both['status_label'], both['location']), (here['status_label'], here['location']))
         gone = row(local=False, download=None, status='damaged')
-        self.assertEqual((gone['status_color'], gone['detail'], gone['location']), ('warning', None, '—'))
+        nowhere = self.render([run('away', local=False, download=None, status='damaged', verification_error=None)])[0]['away']
+        self.assertEqual((gone['status_color'], gone['detail'], gone['location']), ('warning', None, nowhere['location']))
 
     def test_newest_failed_task_shows_on_the_backup_it_was_for(self):
         def task(action, status, at, error=None):
@@ -125,12 +126,12 @@ class HistoryStates(unittest.TestCase):
 
     def test_an_unreadable_record_is_a_row_that_names_it(self):
         records = [dict(family='runs', id='broken', code='private-state-permissions'), dict(family='requests', id='task', code='state-unreadable')]
-        output = self.output([run('good')], unreadable=records)
+        output = self.output([run('good')], unreadable=records, setup=['private-state-permissions'])
         items = output['page']['items']
         self.assertEqual(output['phone'], [True] * 3)
         rows = {row['__key']: row for row in items}
         self.assertEqual(items[2]['__key'], 'good', 'what stops new backups comes first')
-        self.assertNotEqual(rows['broken']['detail'].replace('broken', 'task').split(':')[0], rows['task']['detail'].split(':')[0], 'each gives its own reason')
+        self.assertEqual([rows[key]['status_url'] for key in ('broken', 'task')], ['#setup', None], 'only a reason that Setup shows links there')
         for record in records:
             row = rows[record['id']]
             self.assertEqual(row['kind'], 'history-error')
