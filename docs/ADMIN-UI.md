@@ -70,9 +70,9 @@ Help is a set of collapsible sections with ids for deep links:
 `before-backups-run` and `advanced`. Setup items link to
 `?tab=settings#SECTION` or `?tab=help#SECTION`.
 
-On phones the history table keeps every column, including Type, Size and
-Location, and scrolls sideways inside its card; the page itself never scrolls
-sideways. The two schedule groups stack below 768 px. Commands scroll inside
+On phones each history row shows its date, status and note together. Type, Size,
+Location and the actions follow when the table scrolls sideways inside its card;
+the page itself never scrolls sideways. The two schedule groups stack below 768 px. Commands scroll inside
 their block.
 
 ### Readiness
@@ -246,7 +246,8 @@ These rules bind the page to the engine. The engine stays authoritative.
    Download needs a recorded
    verification; S3-only copies use Get from S3 first; Delete previews the
    selected location and requires a verified survivor in each place. A backup's
-   note shows its newest finished task when that task failed. Upload to S3 is not
+   note shows its newest finished task when that task failed, and names the task
+   once. Upload to S3 is not
    offered for a missing or damaged encrypted copy, which an upload can't replace.
 
 ## Administrator page contracts
@@ -452,7 +453,8 @@ mode. The page adds:
   an action mounts; without this view a confirmation opened from Settings would
   stay hidden inside the Backups tab.
 * Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
-  the value, so the row does not jump.
+  the value, so the row does not jump. After a failed cleanup the row says what
+  to do instead, and Run cleanup stays on: only a run that works ends the failure.
 * Empty history: "No backups yet" with Create backup once a type is ready.
 * Engine unavailable: a danger callout "Backups can't start" with the reason and
   the offline overview command.

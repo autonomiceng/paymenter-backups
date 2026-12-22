@@ -141,20 +141,25 @@ trait QueuesBackupActions
         return ['local' => $local, 's3' => $s3];
     }
 
+    private function cleanupError(): ?string { return $this->configuration()['retention']['last_apply']['error'] ?? null; }
+
+    /** A failed cleanup can run again with nothing left to delete, because only a run that works ends the failure. */
+    private function cleanupUseful(): bool { return array_sum($this->retentionPending()) > 0 || $this->cleanupError() !== null; }
+
     public function applyRetentionAction(): Action
     {
         $count = static fn (int $n) => $n . ($n === 1 ? ' backup' : ' backups');
         return Action::make('applyRetention')->label('Run cleanup')->color('gray')
-            ->disabled(fn () => array_sum($this->retentionPending()) === 0)
+            ->disabled(fn () => !$this->cleanupUseful())
             ->requiresConfirmation()->modalHeading('Run cleanup?')
             ->modalDescription(function () use ($count) {
                 $pending = $this->retentionPending();
                 $places = array_filter([$pending['local'] ? $count($pending['local']) . ' on this server' : null, $pending['s3'] ? $count($pending['s3']) . ' in S3' : null]);
-                return 'Deletes ' . implode(' and ', $places) . ' past Keep. The newest verified backup in each place is always kept.';
+                return ($places ? 'Deletes ' . implode(' and ', $places) . ' past Keep. ' : '') . 'The newest verified backup in each place is always kept.';
             })
             ->modalSubmitActionLabel('Delete old backups')
             ->action(function () {
-                if (array_sum($this->retentionPending()) === 0) { return; }
+                if (!$this->cleanupUseful()) { return; }
                 $this->queue('retention', ['execute' => true], 'Cleanup queued');
             });
     }

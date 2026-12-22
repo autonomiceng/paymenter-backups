@@ -155,7 +155,7 @@ trait BuildsPageContent
     {
         $storage = $this->storageValues();
         $states = [$this->spaceValue()?->state, $this->scheduleValue('full-quiesced')->state, $this->scheduleValue('database-online')->state,
-            $this->lockValue()?->state, $storage['server']->state, $storage['s3']->state, $storage['keep']->state,
+            $this->lockValue()?->state, $storage['server']->state, $storage['s3']->state, $storage['keep']->state, $storage['cleanup']?->state,
             ...array_column($this->checkSteps(), 'state')];
         foreach ($tones ?: [Tone::Failed, Tone::Attention] as $tone) {
             foreach ($states as $state) { if ($state !== null && $state->tone(Reader::Staff) === $tone) { return $state; } }
@@ -341,20 +341,22 @@ trait BuildsPageContent
             ? 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' backups'
             : 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' full and ' . (int) ($values['retention_keep_database'] ?? 0) . ' database backups']);
         $skipped = $this->skippedCount();
-        $error = $this->configuration()['retention']['last_apply']['error'] ?? null;
         $keepValue = match (true) {
-            $error !== null => Value::state(State::NeedsReview, Reader::Staff, Messages::taskProgress('retention', 'failed') . ' ' . Messages::error($error), 'cleanup-failed')->detail($keep),
             $skipped > 0 => Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup' : ' backups') . '. They weren\'t deleted. Their rows say why.', 'cleanup-skipped')->detail($keep),
             default => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
         };
-        return ['server' => $server, 's3' => $s3, 'keep' => $keepValue];
+        $error = $this->cleanupError();
+        [$reason, $next] = Messages::reasonAndNext($error);
+        return ['server' => $server, 's3' => $s3, 'keep' => $keepValue,
+            'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, $next ?? $reason, 'cleanup-failed')];
     }
 
     private function storageSection(): PanelSection
     {
-        ['server' => $server, 's3' => $s3, 'keep' => $keepValue] = $this->storageValues();
+        ['server' => $server, 's3' => $s3, 'keep' => $keepValue, 'cleanup' => $cleanup] = $this->storageValues();
         $keepRow = Row::make('Keep', $keepValue)->actions($this->applyRetentionAction()->button()->outlined()->size(Size::Small));
-        if (array_sum($this->retentionPending()) === 0) { $keepRow->blocked('Nothing to delete.'); }
+        if ($cleanup !== null) { $keepRow->result($cleanup); }
+        if (!$this->cleanupUseful()) { $keepRow->blocked('Nothing to delete.'); }
         $serverRow = Row::make('This server', $server)->actions($this->testStorageAction()->button()->outlined()->size(Size::Small));
         if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('Wait for the current storage test to finish.'); }
         $s3Link = $this->plainS3() ? $this->link('alertEncryption', 'Go to S3 settings', $this->settingsUrl('s3'))

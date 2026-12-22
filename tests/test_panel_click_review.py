@@ -136,7 +136,7 @@ if ($input['case'] === 'health') {
     foreach (['schedule' => 'scheduleSection', 'storage' => 'storageSection'] as $name => $method) {
         foreach ($call($method)->rows as $row) {
             $value = $part($row, 'rowValue');
-            $out[$name][] = ['key' => $row->getKey(false), 'label' => $part($row, 'rowLabel'), 'state' => $value->state?->value, 'kind' => $value->kind,
+            $out[$name][] = ['key' => $row->getKey(false), 'label' => $part($row, 'rowLabel'), 'state' => ($value->state ?? $part($row, 'result')?->state)?->value, 'kind' => $value->kind,
                 'actions' => array_map(fn ($action) => ['name' => $action->getName(), 'url' => $action->getUrl()], $part($row, 'controls'))];
         }
     }
@@ -433,8 +433,10 @@ class ClickReview(unittest.TestCase):
                   'retention': {'last_apply': {'at': 1_700_000_000, 'error': 'state-unreadable'}}}}
         run = {'run_id': 'fixture-good', 'request_id': None, 'mode': 'database-online', 'status': 'ready', 'created_at': 1_700_000_000,
                'finished_at': None, 'verified_at': None, 'remote': 'none', 'local': True, 'size': 1, 'download': 'ready'}
-        self.assertEqual(self.rows(runs=[run], overview=failed)['storage']['Keep']['state'], 'needs_review')
-        self.assertEqual(self.page('head', runs=[run], overview=failed)[0], 'needs_review')
+        self.assertEqual(self.rows(runs=[run], overview=failed)['storage']['Keep']['state'], 'cleanup_failed')
+        self.assertEqual(self.page('head', runs=[run], overview=failed)[0], 'cleanup_failed')
+        # Running it again is how the failure ends, even with nothing left to delete.
+        self.assertEqual(self.page('blocked', runs=[run], overview=failed)['Keep'], {'reason': None, 'disabled': False})
 
     def test_a_full_disk_never_hides_waiting_uploads_plain_s3_copies_or_skipped_cleanup(self):
         storage = self.rows(settings_version=1, storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={

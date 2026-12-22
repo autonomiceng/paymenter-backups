@@ -74,6 +74,8 @@ enum State: string implements HasLabel
     case Failed = 'failed';
     #[Entry([State::Failed], 'A backup kept here whose S3 upload failed. Red, because nothing off this server holds it.', 'Nov 12, 2026.')]
     case UploadFailed = 'upload_failed';
+    #[Entry([State::Failed, State::NeedsReview], 'The last cleanup of old backups broke. The line under it says what to do. Amber, because no backup is lost.', 'Dec 22, 2026.')]
+    case CleanupFailed = 'cleanup_failed';
     #[Entry([State::Failed, State::S3CopyDamaged], 'A backup on this server that failed its check.', 'Nov 12, 2026.')]
     case Damaged = 'damaged';
     #[Entry([State::Damaged], 'The S3 copy failed its check.', 'Backups\' existing word.')]
@@ -96,7 +98,7 @@ enum State: string implements HasLabel
             self::NotSet => 'Not set', self::NeedsReview => 'Needs review', self::NotRunning => 'Not running', self::NoSchedule => 'No backups scheduled', self::OutOfDate => 'Out of date',
             self::NotVerified => 'Not verified', self::NeedsRecovery => 'Needs recovery', self::DeletionIncomplete => 'Deletion incomplete',
             self::S3CopyMissing => 'S3 copy missing', self::OldS3Folder => 'Old S3 folder', self::S3CopyUnchecked => 'S3 copy unchecked',
-            self::CouldntRead => 'Couldn\'t read', self::Failed => 'Failed', self::UploadFailed => 'Upload failed', self::Damaged => 'Damaged',
+            self::CouldntRead => 'Couldn\'t read', self::Failed => 'Failed', self::UploadFailed => 'Upload failed', self::CleanupFailed => 'Cleanup failed', self::Damaged => 'Damaged',
             self::S3CopyDamaged => 'S3 copy damaged', self::NotUsable => 'Not usable', self::Expired => 'Expired',
         };
     }
@@ -108,7 +110,7 @@ enum State: string implements HasLabel
             self::Ok, self::Verified, self::InS3, self::Completed => Tone::Ok,
             self::NotReadYet, self::NotForSale, self::NotSupported, self::NotRecognized, self::Deleted, self::Skipped, self::Cancelled, self::Covered => Tone::Off,
             self::Checking, self::Queued, self::Running, self::Deleting => Tone::Progress,
-            self::NotSet, self::NeedsReview, self::NotRunning, self::NoSchedule, self::OutOfDate, self::NotVerified, self::NeedsRecovery, self::DeletionIncomplete,
+            self::NotSet, self::NeedsReview, self::NotRunning, self::NoSchedule, self::OutOfDate, self::NotVerified, self::NeedsRecovery, self::DeletionIncomplete, self::CleanupFailed,
             self::S3CopyMissing, self::OldS3Folder, self::S3CopyUnchecked => Tone::Attention,
             self::CouldntRead, self::Failed, self::UploadFailed, self::Damaged, self::S3CopyDamaged, self::NotUsable, self::Expired => Tone::Failed,
         };

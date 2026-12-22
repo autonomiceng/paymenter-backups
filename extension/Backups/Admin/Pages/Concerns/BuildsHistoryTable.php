@@ -65,7 +65,7 @@ trait BuildsHistoryTable
             };
             $rows[] = ['__key' => 'request-' . $request['request_id'], 'kind' => 'request', 'request_id' => $request['request_id'],
                 'created_at' => $request['created_at'], 'type' => Messages::type($request['mode'] ?: ($this->configuration()['mode'] ?? null)), 'origin' => $request['scheduled'] ? 'Schedule' : 'Staff',
-                'size' => null, 'size_label' => '—', 'status_label' => $label, 'status_color' => $color, 'detail' => $detail, 'location' => '—',
+                'size' => null, 'size_label' => '—', 'status_label' => $label, 'status_color' => $color, 'detail' => $this->linkedNote($detail), 'location' => '—',
                 'cancel_request' => in_array($request['status'], ['pending', 'deferred'], true) ? $request['request_id'] : null,
                 'run_id' => null, 'run' => null];
         }
@@ -87,24 +87,24 @@ trait BuildsHistoryTable
                 // Only the newest finished task matters; a later success hides an older failure.
                 $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
-                // The reason a check or an upload failed is already the row's own note.
-                if (($done[0]['status'] ?? null) === 'failed' && !in_array($done[0]['error'], [$run['verification_error'] ?? null, $run['remote_error'] ?? null, $run['remote'] === 'failed' ? $run['delivery_error'] : null], true)) {
-                    $detail = Messages::taskProgress($done[0]['action'], 'failed') . ' ' . Messages::error($done[0]['error']);
-                }
-            }
-            // "Settings" in a next step links to the section it names.
-            if (is_string($detail) && str_contains($detail, ' in Settings,')) {
-                $section = str_contains($detail, ' in Settings, This server') ? 'storage' : 's3';
-                $detail = new HtmlString(str_replace(' in Settings,', ' in <a class="underline" href="' . e($this->settingsUrl($section)) . '">Settings</a>,', e($detail)));
+                if (($done[0]['status'] ?? null) === 'failed') { $detail = Messages::failedTask($done[0], $run) ?? $detail; }
             }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color,
-                'detail' => $detail, 'location' => Messages::location($run), 'cancel_request' => $cancel,
+                'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel,
                 'run_id' => $run['run_id'], 'run' => $run];
         }
         usort($rows, static fn ($a, $b) => ($b['created_at'] ?? 0) <=> ($a['created_at'] ?? 0));
         return $rows;
+    }
+
+    /** A setting named in a note's next step links to where it is changed. */
+    private function linkedNote(string|HtmlString|null $note): string|HtmlString|null
+    {
+        if (!is_string($note) || !preg_match('/(?<=lower )Keep free|(?<=in )Settings(?=,)/', $note, $found)) { return $note; }
+        $anchor = $found[0] === 'Keep free' ? 'settingsForm.minimum_free_bytes' : (str_contains($note, 'Settings, This server') ? 'storage' : 's3');
+        return new HtmlString(str_replace($found[0], '<a class="underline" href="' . e($this->settingsUrl($anchor)) . '">' . $found[0] . '</a>', e($note)));
     }
 
     private function schedulerWaitLine(): \Illuminate\Support\HtmlString
@@ -177,7 +177,7 @@ trait BuildsHistoryTable
             ->description(fn () => $this->hasActiveWork() ? 'Updates every 5 seconds while a backup runs' : null)
             ->records(function (int|string $page, int|string $recordsPerPage, ?string $search, ?string $sortColumn = null, ?string $sortDirection = null) {
                 return $this->historyPage(max(1, (int) $page), max(1, (int) $recordsPerPage), $search,
-                    $sortColumn === 'created_at' && $sortDirection === 'asc');
+                    $sortDirection === 'asc');
             })
             ->paginated([25, 50, 100])->defaultPaginationPageOption(25)
             ->searchable()->searchPlaceholder('Search backup ID')
@@ -194,13 +194,17 @@ trait BuildsHistoryTable
                     ->action(function () { $this->showDeleted = !$this->showDeleted; $this->resetPage(); }),
             ])
             ->columns([
-                TextColumn::make('created_at')->label('Started')->sortable()
+                TextColumn::make('created_at')->label('Started')->visibleFrom('sm')->sortable()
                     ->formatStateUsing(fn ($state) => $this->moment($state)),
-                // Every column shows on phones, so the kind of backup stays in view.
+                // A phone shows the date, status and note together; the other columns stay a slide away.
+                TextColumn::make('phone')->label('Started')->hiddenFrom('sm')->sortable()
+                    ->state(fn (array $record) => $record['created_at'])->formatStateUsing(fn ($state) => $this->moment($state))
+                    ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record, 'tone' => StatusTone::forLabel($record['status_label'])]))
+                    ->extraAttributes(['style' => 'width: calc(100vw - 4rem); white-space: normal']),
                 TextColumn::make('type')->label('Type')->toggleable(),
                 TextColumn::make('status_label')->label('Status')->badge()->color(fn (array $record) => $record['status_color'])
-                    ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => StatusTone::forLabel($record['status_label'])])->toggleable(),
-                TextColumn::make('detail')->label('Note')->wrap()->toggleable(),
+                    ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => StatusTone::forLabel($record['status_label'])])->visibleFrom('sm')->toggleable(),
+                TextColumn::make('detail')->label('Note')->wrap()->visibleFrom('sm')->toggleable(),
                 TextColumn::make('size_label')->label('Size')->alignEnd()->extraCellAttributes(['class' => 'tabular-nums'])->toggleable(),
                 TextColumn::make('location')->label('Location')->toggleable(),
                 TextColumn::make('origin')->label('Started by')->toggleable(isToggledHiddenByDefault: true),
@@ -440,7 +444,7 @@ trait BuildsHistoryTable
             in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [Messages::location($run), Messages::runDetail($run)],
+            $run['remote'] !== 'none' => [$run['local'] ? Messages::location($run) : Messages::runStatus($run)[0], Messages::runDetail($run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };
