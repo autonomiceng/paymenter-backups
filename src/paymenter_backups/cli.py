@@ -15,11 +15,11 @@ from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, vali
 from .engine import capture, export, plan, verify
 from .maintenance import recover
 from .presentation import overview, scheduler
-from .requests import cancel, create, list_requests, tick, worker
+from .requests import cancel, create, list_requests, terminal_destination_test, tick, worker
 from .native_writer import run as run_native_writer
 from .retention import delete_plan, delete_run, retention
 from .retrieval import retrieve, retrieve_plan
-from .storage import clean_environment, deliver, destination_test
+from .storage import clean_environment, deliver
 
 
 WRITER_REFUSAL_CODES = frozenset({
@@ -664,8 +664,7 @@ def dispatch(args):
     if command == "retrieve":
         return retrieve(state, envelope, args.run_id, envelope_loader=lambda: load(args)) if args.execute else retrieve_plan(state, envelope, args.run_id)
     if command == "destination-test":
-        with state.lock():
-            return destination_test(state, envelope, envelope_loader=lambda: load(args), locked=True)
+        return terminal_destination_test(state, lambda: load(args))
     if command == "request-worker":
         if not args.execute:
             raise BackupError("execute-required")

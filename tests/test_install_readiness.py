@@ -184,6 +184,23 @@ class InstallReadinessTests(PrivateFixture):
         with self.assertRaisesRegex(BackupError, 'private-state-permissions'):
             commissioning.require_ready(self.state, self.envelope, ['database'])
 
+    def test_failed_terminal_retest_ends_a_passing_storage_test(self):
+        from paymenter_backups import requests
+        self.remote()
+        self.envelope['credentials'] = {'access_key': 'fake-key', 'secret_key': 'fake-secret'}
+        self.envelope['framework']['app_key'] = 'fixture-private-app-key'
+        args = cli.parser().parse_args(['--app', str(self.app), '--private-root', str(self.state.root), 'destination-test'])
+        with patch.object(cli, 'load', return_value=self.envelope), patch.object(cli, 'clean_environment'):
+            queued = requests.create(self.state, 'destination-test')
+            atomic_json(requests.path(self.state, queued['request_id']), dict(queued, status='launching'))
+            requests.worker(self.state, self.envelope, queued['request_id'])
+            self.assertEqual(self.check()['storage_test']['state'], 'passed')
+            with patch.object(self.store, 'get_object', side_effect=PermissionError):
+                with self.assertRaisesRegex(BackupError, 'destination-test-failed'):
+                    cli.dispatch(args)
+        self.assertEqual(self.check()['storage_test']['state'], 'failed')
+        self.assertIn('storage-untested', self.check()['schedules']['database']['blockers'])
+
     def test_local_schedule_reads_no_storage_test_but_the_page_still_shows_it(self):
         self.assertEqual(self.check()['storage_test']['state'], 'none')
         with patch('paymenter_backups.presentation.storage_test', side_effect=AssertionError('read storage tests')):
