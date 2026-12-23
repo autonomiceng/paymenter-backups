@@ -514,15 +514,19 @@ of current settings; malformed or unknown explicit formats refuse.
 Destination tests use the selected active acknowledged key for an encrypted
 synthetic upload/readback/decrypt/compare/cleanup round trip. Test evidence binds
 provider scope, format and fingerprint; key rotation invalidates older evidence
-without changing provider ownership. A failed test records the same evidence. The
-newest finished test of the current destination decides for readiness, the page
-and the schedule gate, so a later failure ends an earlier pass. The engine picks
-it once, as `configuration.installation.storage_test`: `{state, waiting, at,
-error}`. `state` is `passed`, `failed`, `stale` (no test counts for the current
-settings and key; `error` names a missing or unreadable key) or `none`, and
-`waiting` says that another test is queued. `passed` needs a completed
-successful test matching the current destination
-binding and remote format, plus the active acknowledged fingerprint for encrypted
+without changing provider ownership. A failed test records the same evidence for
+the settings it used; one that never started records none. The newest finished
+test of the current destination decides for readiness, the page and the gate of
+schedules that upload, so a later failure ends an earlier pass. The gate of a
+schedule that keeps backups only on this server skips that choice and still
+checks the active requests. The engine picks the test once, as
+`configuration.installation.storage_test`: `{state, waiting, at, error}`. `state`
+is `passed`, `failed`, `stale` (no test counts for the current settings and key;
+`error` names a missing or unreadable key) or `none`, and
+`waiting` says that another test is queued. If no test matches the current
+settings and the newest one failed without such evidence, `state` is `failed`
+and `error` is its own. `passed` needs a completed successful test matching the
+current destination binding and remote format, plus the active acknowledged fingerprint for encrypted
 S3. Legacy plaintext tests become stale when encryption is enabled; activation
 of a rotated key makes earlier encrypted tests stale. A pending rotation preserves
 a test using the still-active key.

@@ -187,8 +187,9 @@ def destination_test_current(state, envelope, item, result, destination_binding=
 
 
 def storage_test(state, envelope, binding):
-    """The storage test that counts: the newest finished one of the current destination, else the newest, whose error
-    is then the key problem, if any. A later failure ends an earlier pass. A waiting test ends nothing."""
+    """The storage test that counts: the newest finished one of the current destination, else the newest. That one shows
+    its own error if it failed with no settings recorded, else the key problem, if any. A later failure ends an
+    earlier pass. A waiting test ends nothing."""
     waiting, newest, result = False, {}, "none"
     for item in iter_evidence(state, actions=("destination-test",), statuses=(*ACTIVE, "complete", "failed"), unreadable=[]):
         if item["status"] in ACTIVE:
@@ -196,6 +197,8 @@ def storage_test(state, envelope, binding):
         elif destination_test_matches(item.get("result") or {}, binding):
             newest, result = item, "passed" if destination_test_current(state, envelope, item, item["result"], binding) else "failed"
             break
+        elif not newest and item["status"] == "failed" and not (item.get("result") or {}).get("destination"):
+            newest, result = item, "failed"
         elif not newest:
             newest, result = dict(item, error=(binding.get("key_status") or {}).get("code")), "stale"
     return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}

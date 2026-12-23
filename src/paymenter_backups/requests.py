@@ -511,6 +511,7 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
             raise BackupError("request-not-launchable")
         item.update({"status": "running", "worker": process_identity(__import__("os").getpid())})
         atomic_json(path(state, request_id), item)
+    tested = None
     try:
         action, arguments = item["action"], item["arguments"]
         if action == "run":
@@ -546,7 +547,10 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
         elif action == "retention":
             result = retention(state, envelope, bool(arguments.get("execute")), envelope_loader=envelope_loader)
         elif action != "run":
-            result = destination_test(state, envelope, envelope_loader=envelope_loader)
+            with state.lock():
+                # A failure belongs to the settings this test used. A test that never started has none.
+                tested = envelope_loader() if envelope_loader else envelope
+                result = destination_test(state, tested, locked=True)
         if action in ("run", "deliver"):
             from .cli import apply_automatic_retention
             apply_automatic_retention(state, envelope, result, envelope_loader=envelope_loader)
@@ -566,8 +570,8 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
         if error.code == "initial-maintenance-scheduled-skip":
             item["status"] = "skipped"
         item["error"] = error.code
-        if item["action"] == "destination-test":
-            item["result"] = destination_test_binding(state, envelope)
+        if tested is not None:
+            item["result"] = destination_test_binding(state, tested)
         if item["action"] == "run" and error.code in TRANSIENT_ERRORS:
             # Waiting for admission did not consume a capture attempt.
             item["capture_attempts"] = max(0, item.get("capture_attempts", 0) - 1)
