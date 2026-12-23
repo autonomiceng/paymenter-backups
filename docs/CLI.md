@@ -52,7 +52,7 @@ field/detail diagnostics to stderr and exit 1.
 | `export ID --output /private/new-kit` | Copy verified archive and recovery instructions |
 | `encryption-key generate\|import\|acknowledge\|discard-pending\|status` | Prepare, activate or inspect the independent S3 recovery key |
 | `recovery-key export --output /private/new-key.json [--fingerprint FULL]` | Export one recovery secret and its identity to a new private file |
-| `credentials-rewrap` | Re-encrypt every saved credential namespace under the current APP_KEY |
+| `credentials-rewrap` | Re-encrypt the S3 credentials and archive keys under the current APP_KEY |
 
 `status`, `list`, `overview --offline`, `verify`, `recover` and requests work without PHP,
 Laravel, database or provider startup. Recovery-kit export and recovery-key
@@ -403,7 +403,7 @@ parameters. `discard-pending` removes only the unactivated replacement.
 Destination tests use the current remote format and, for encryption, the active
 acknowledged key in an upload/readback/decrypt/compare/cleanup round trip. Repeat
 the test after changing the destination, enabling encryption or activating a new
-key. `credentials-rewrap` preserves all keys and S3/site credentials while
+key. `credentials-rewrap` preserves all keys and S3 credentials while
 rewrapping under the current APP_KEY; do it before removing a previous APP_KEY.
 See [RECOVERY.md](RECOVERY.md) for the separately saved key and fresh-machine
 restore procedure.

@@ -32,7 +32,7 @@ def add_parsers(commands):
     sub.add_argument('verb', choices=('export',))
     sub.add_argument('--output', required=True)
     sub.add_argument('--fingerprint')
-    commands.add_parser('credentials-rewrap', help='Rewrap all credential namespaces under the current APP_KEY')
+    commands.add_parser('credentials-rewrap', help='Rewrap the S3 credentials and archive keys under the current APP_KEY')
 
 
 def _public(value):
