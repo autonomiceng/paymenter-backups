@@ -335,6 +335,10 @@ if ($mode === 'upload') {
         }
         check(isset($fixtureChecks[$key]['state']), 'Installation fixture has no state: ' . $key);
         $expected = match ($fixtureChecks[$key]['state']) { 'ready' => [1, 'ok'], 'pending' => [0, ''], default => [1, 'err'] };
+        // A health check that never ran needs setup. A stale one has failed.
+        if ($key === 'observer' && $fixtureChecks[$key]['state'] === 'missing' && $fixtureChecks[$key]['code'] === 'observer-not-run') {
+            $expected = [1, 'warn'];
+        }
         // Healthy local storage and a switched-off S3 destination do not need a check.
         if (($key === 'local_storage' && $fixtureChecks[$key]['state'] === 'ready') || ($key === 'offsite' && $after['upload_s3'] !== '1')) {
             check($values === [], 'Non-applicable installation check shown: ' . $label);
