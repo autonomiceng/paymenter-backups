@@ -23,10 +23,10 @@ def run(run_id, **changes):
 
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
-    def output(self, runs, requests=(), details=None, uploads=True, settings=None, search=None, **more):
+    def output(self, runs, requests=(), details=None, uploads=True, settings=None, search=None, direction=None, **more):
         overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {}, **more)
         result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
-                                input=json.dumps(dict(overview=overview, details=details, search=search)),
+                                input=json.dumps(dict(overview=overview, details=details, search=search, direction=direction)),
                                 text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
@@ -90,6 +90,8 @@ class HistoryStates(unittest.TestCase):
             rows, _, details = self.render([item], requests=tasks, details='away')
             failed = rows['away']['failed_task']
             code = details['sections'].get('What went wrong', {}).get('Error code', [None])[0]
+            # Details gives a failed task's reason once, below the title.
+            self.assertEqual(failed is None, rows['away']['detail'] in details['line'])
             return failed and (failed['action'], failed['error']), code, rows['away']['detail']
         away = run('away', local=False, download='retrieve', remote='delivered', remote_checked_at=1.0)
         full = task('retrieve', 'failed', 5.0, 'local-byte-budget-exceeded')
@@ -131,6 +133,8 @@ class HistoryStates(unittest.TestCase):
         self.assertEqual(output['phone'], [True] * 3)
         rows = {row['__key']: row for row in items}
         self.assertEqual(items[2]['__key'], 'good', 'what stops new backups comes first')
+        ascending = self.output([run('good')], unreadable=records, direction='asc')['page']['items']
+        self.assertEqual(ascending[2]['__key'], 'good', 'in either order')
         self.assertEqual([rows[key]['status_url'] for key in ('broken', 'task')], ['#setup', None], 'only a reason that Setup shows links there')
         for record in records:
             row = rows[record['id']]

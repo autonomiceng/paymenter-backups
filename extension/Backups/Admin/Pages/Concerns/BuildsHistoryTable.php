@@ -154,7 +154,9 @@ trait BuildsHistoryTable
         foreach ($recent as $entry) {
             $rows[] = ['__key' => $entry['run_id'], 'created_at' => $entry['created_at'], 'history_pending' => true];
         }
-        usort($rows, static fn ($a, $b) => (($b['created_at'] ?? INF) <=> ($a['created_at'] ?? INF)) ?: strcmp($b['__key'], $a['__key']));
+        // An unreadable record has no time, and it stops new backups, so it comes first in either order.
+        $first = $ascending ? -INF : INF;
+        usort($rows, static fn ($a, $b) => (($b['created_at'] ?? $first) <=> ($a['created_at'] ?? $first)) ?: strcmp($b['__key'], $a['__key']));
         if ($ascending) { $rows = array_reverse($rows); }
         $total = count($rows);
         $rows = array_slice($rows, ($page - 1) * $perPage, $perPage);
@@ -387,7 +389,7 @@ trait BuildsHistoryTable
             $record['status_label'] === 'Verified' && $run['verified_at'] => new HtmlString(e($run['verification_source'] === 'capture' ? 'Checked when it was made, ' : 'Checked ') . $this->moment($run['verified_at']) . '.'),
             $run['status'] === 'failed' && $took !== null => 'Stopped after ' . $took . '.',
             // What went wrong says it, right below.
-            ($run['delete_error'] ?? null) !== null => null,
+            ($record['failed_task'] ?? $run['delete_error'] ?? null) !== null => null,
             default => $record['detail'],
         };
         return Head::make('Details', Reader::Staff)->badge($record['status_label'], $record['status_color'], $sentence)->line();

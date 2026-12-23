@@ -110,7 +110,7 @@ namespace {
     $page->showDeleted = $input['deleted'] ?? false;
     $table = $page->table(new \Filament\Tables\Table);
     $records = $table->options['records'][0];
-    $result = $records($input['page'] ?? 1, $input['perPage'] ?? 25, $input['search'] ?? null);
+    $result = $records($input['page'] ?? 1, $input['perPage'] ?? 25, $input['search'] ?? null, 'created_at', $input['direction'] ?? null);
     // Linked notes are HTML; tests read their markup.
     $plain = array_map(static fn ($row) => array_map(static fn ($value) => $value instanceof \Illuminate\Contracts\Support\Htmlable ? $value->toHtml() : $value, $row), $result->items);
     $output = ['page' => new \Illuminate\Pagination\LengthAwarePaginator($plain, $result->total, $result->perPage, $result->currentPage), 'paging' => $table->options['paginated'][0]];
