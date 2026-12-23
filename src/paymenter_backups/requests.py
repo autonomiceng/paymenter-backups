@@ -503,8 +503,7 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
     from .engine import capture, verify
     from .retention import delete_run, retention
     from .retrieval import retrieve
-    from .presentation import destination_test_binding
-    from .storage import deliver, destination_test, remote_state
+    from .storage import deliver, destination_test, destination_test_binding, remote_state
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
         if item["status"] != "launching":

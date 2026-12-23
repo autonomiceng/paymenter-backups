@@ -803,7 +803,8 @@ time.sleep(30)
         self.assertFalse(self.s3.trace)
 
     def test_destination_test_badge_matches_current_provider_format_and_key(self):
-        from paymenter_backups.presentation import destination_test_binding, storage_test
+        from paymenter_backups.presentation import storage_test
+        from paymenter_backups.storage import destination_test_binding
         result = storage.destination_test(self.state, self.envelope)
         request = {'request_id': 'test-badge', 'installation_uuid': self.state.uuid, 'action': 'destination-test', 'status': 'complete',
                    'created_at': time.time(), 'arguments': {}, 'result': dict(result, secret_canary=self.record['secret'])}

@@ -6,9 +6,6 @@ manifests, database grants, process identities, request results, stderr or
 credential material.
 """
 import datetime
-import hashlib
-import hmac
-import json
 import pathlib
 import re
 import time
@@ -20,6 +17,7 @@ from .config import DEFAULTS
 from .engine import plan, storage_usage
 from .process import process_identity
 from .requests import ACTIVE, iter_evidence, list_requests, next_slot
+from .storage import destination_test_binding, destination_test_current, destination_test_matches
 
 SAFE_CODE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -142,47 +140,6 @@ def request_entry(item):
             "covered_by": identifier(item.get("covered_by"))}
 
 
-def destination_credentials_marker(state, envelope):
-    """Bind proof to current S3 credentials without persisting a secret or its hash."""
-    key = envelope.get('framework', {}).get('app_key')
-    credentials = envelope.get('credentials') or {}
-    values = [credentials.get(name, '') for name in ('access_key', 'secret_key', 'session_token')]
-    if not isinstance(key, str) or not key or not all(isinstance(value, str) for value in values) or not all(values[:2]):
-        return None
-    payload = json.dumps([state.uuid, *values], separators=(',', ':')).encode()
-    return hmac.new(key.encode(), b'backups-destination-credentials-v1\0' + payload, hashlib.sha256).hexdigest()
-
-
-def destination_test_binding(state, envelope):
-    """Build one safe current binding; reuse expensive key validation in overview."""
-    if state is None or envelope is None:
-        return {}
-    from . import encryption, remote_artifacts
-    from .storage import destination_id
-    try:
-        binding = {"destination": envelope["settings"]["destination"],
-                   "destination_id": destination_id(state, envelope), "key_status": None}
-        if binding["destination"] == "s3":
-            binding["credentials_marker"] = destination_credentials_marker(state, envelope)
-            binding["format"] = encryption.FORMAT if encryption.enabled(envelope) else remote_artifacts.PLAINTEXT
-            if binding["format"] == encryption.FORMAT:
-                try:
-                    record = encryption.key(envelope, active=True)
-                    binding["key_fingerprint"] = record["fingerprint"]["value"]
-                    binding["key_status"] = {"code": None}
-                except BackupError as error:
-                    binding["key_status"] = {"code": error.code}
-        return binding
-    except (BackupError, KeyError, TypeError, ValueError):
-        return {}
-
-
-def destination_test_current(state, envelope, item, result, destination_binding=None):
-    """A test badge proves its current provider, credentials, format and acknowledged key."""
-    return (item.get("status") == "complete" and result.get("verified") is True and destination_test_matches(result,
-        destination_binding if destination_binding is not None else destination_test_binding(state, envelope)))
-
-
 def storage_test(state, envelope, binding):
     """The storage test that counts: the newest finished one of the current destination, else the newest. That one shows
     its own error if it failed with no settings recorded, else the key problem, if any. A later failure ends an
@@ -199,23 +156,6 @@ def storage_test(state, envelope, binding):
         elif not newest:
             newest, result = dict(item, error=(binding.get("key_status") or {}).get("code")), "stale"
     return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}
-
-
-def destination_test_matches(result, binding):
-    """Whether a passed or failed test used the current provider, credentials, format and key."""
-    from . import encryption, remote_artifacts
-    if (not binding or result.get("destination") != binding["destination"]
-            or result.get("destination_id") != binding["destination_id"]):
-        return False
-    if binding["destination"] == "local":
-        return True
-    if not binding.get('credentials_marker') or result.get('credentials_marker') != binding['credentials_marker']:
-        return False
-    if result.get("format", remote_artifacts.PLAINTEXT) != binding["format"]:
-        return False
-    if binding["format"] == encryption.FORMAT:
-        return bool(binding.get("key_fingerprint") and result.get("key_fingerprint") == binding["key_fingerprint"])
-    return "key_fingerprint" not in result
 
 
 def origin(url):

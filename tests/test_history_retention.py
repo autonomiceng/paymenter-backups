@@ -47,7 +47,7 @@ class HistoryRetention(PrivateFixture):
 
     def test_latest_passing_storage_test_survives_retention_and_failed_retests(self):
         from paymenter_backups.commissioning import check
-        from paymenter_backups.presentation import destination_test_binding, destination_test_current
+        from paymenter_backups.storage import destination_test_binding, destination_test_current
         self.remote()
         self.envelope['credentials'] = {'access_key': 'fixture-access', 'secret_key': 'fixture-secret'}
         self.envelope['framework']['app_key'] = 'fixture-app-key'

@@ -85,7 +85,8 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
           destination_binding=None, encryption_key_status=None, report_local_test=True):
     from . import discovery, tools
     from .engine import plan
-    from .presentation import destination_test_binding, storage_test
+    from .presentation import storage_test
+    from .storage import destination_test_binding
     now = time.time() if now is None else now
     settings = envelope['settings']
     state.apply_policy(settings)
