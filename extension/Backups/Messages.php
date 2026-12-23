@@ -186,6 +186,7 @@ final class Messages
         'maintenance-changed' => 'Someone turned maintenance mode on or off during the backup. Try again.',
         'maintenance-ownership-uncertain' => 'The site may still be in maintenance mode. Run paymenter_backups recover (Help, Recovery).',
         'process-state-uncertain' => 'A backup process may still be running. Run paymenter_backups recover (Help, Recovery).',
+        'app-key-not-in-backup' => 'Save Paymenter\'s current and previous keys in .env.',
         'external-durable-state-unsupported' => 'Paymenter keeps data outside its database and files, for example in Redis. Full backups need file or database storage. The Backups tab lists the .env changes.',
         'external-symlink-target' => 'Paymenter\'s folder has a symlink to a file outside the folder. Full backups can\'t include it.',
         'unsupported-db-objects' => 'The database has views, triggers, routines, events or non-InnoDB tables. These backups support InnoDB tables only.',
@@ -802,6 +803,8 @@ final class Messages
                 return $item('A binary lacks a needed feature', self::error($code), [], $settings('Go to Binary paths', 'advanced'));
             case 'discovery-stale':
                 return $item('The cron job check is out of date', 'It refreshes every few minutes while Paymenter\'s cron job runs.', $scheduler, null, 'info');
+            case 'app-key-not-in-backup':
+                return $item('APP_KEY mismatch', self::error($code));
             case 'external-durable-state-unsupported':
                 $stores = array_values(array_filter((array) ($detail['stores'] ?? ($context['unsupported_stores'] ?? [])), 'is_array'));
                 $drivers = array_values(array_unique(array_filter(array_map(static fn ($store) => is_string($store['driver'] ?? null) ? $store['driver'] : null, $stores))));

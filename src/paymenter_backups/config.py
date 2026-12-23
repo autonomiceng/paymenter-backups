@@ -137,8 +137,9 @@ FRAMEWORK_CONTEXT_FIELDS = {
 
 
 def validate_framework_context(context):
-    """Only nonsecret store identifiers and paths cross the private pipe."""
-    if (not isinstance(context, dict) or set(context) != {"schema_version", *FRAMEWORK_CONTEXT_FIELDS}
+    """Only store identifiers, paths and a key digest cross the private pipe."""
+    if (not isinstance(context, dict) or set(context) - {"key_digest"} != {"schema_version", *FRAMEWORK_CONTEXT_FIELDS}
+            or "key_digest" in context and (not isinstance(context["key_digest"], str) or not re.fullmatch("[a-f0-9]{64}", context["key_digest"]))
             or type(context.get("schema_version")) is not int or context["schema_version"] != 1):
         raise BackupError("framework-store-context-invalid")
     for kind, fields in FRAMEWORK_CONTEXT_FIELDS.items():
