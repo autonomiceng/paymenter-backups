@@ -27,6 +27,7 @@ from paymenter_backups import artifacts, cli, config, discovery, engine, present
 from paymenter_backups.common import BackupError, State, atomic_json, read_json
 from paymenter_backups.maintenance import coordination
 from paymenter_backups.readiness import stores, state_for
+from test_engine import fixed_reply
 from test_retention_lifecycle import ObjectStore
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -55,13 +56,13 @@ class PrivateFixture(unittest.TestCase):
         self.state = State(self.app, self.base / 'private')
         self.settings = settings()
         self.envelope = {'settings': self.settings, 'app': str(self.app),
-                         'tools': {name: self.script('php', "print('cli 8.3.35')") if name == 'php' else sys.executable for name in ('python', 'php', 'dump', 'mysql', 'tar', 'gzip')},
+                         'tools': {name: fixed_reply(self.base / 'php', 'cli 8.3.35') if name == 'php' else sys.executable for name in ('python', 'php', 'dump', 'mysql', 'tar', 'gzip')},
                          'framework': {'app_url': 'https://fixture.invalid', 'maintenance_driver': 'file',
                                        'stores': {kind: {'driver': driver, 'supported': True} for kind, driver in
                                                   (('maintenance', 'file'), ('cache', 'file'), ('session', 'file'), ('queue', 'database'), ('filesystem', 'local'))}},
                          'billing': {'daily_time': '00:00', 'timezone': 'UTC'}}
-        self.envelope['tools']['systemctl'] = self.script('systemctl', "print('[]')")
-        self.envelope['tools']['crontab'] = self.script('crontab', "print('# no fixture jobs')")
+        self.envelope['tools']['systemctl'] = fixed_reply(self.base / 'systemctl', '[]')
+        self.envelope['tools']['crontab'] = fixed_reply(self.base / 'crontab', '# no fixture jobs')
         self.store = ObjectStore()
         patched = patch.object(storage, 'client', return_value=self.store)
         patched.start()

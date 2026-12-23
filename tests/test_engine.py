@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -25,6 +26,13 @@ from paymenter_backups.engine import capture, changed_storage_files, check_archi
 from paymenter_backups.maintenance import MARKERS, _legacy_cron_lock, billing_admission, cleanup, job_lock_wait, recover, systemd_locks
 from paymenter_backups.process import group_members, process_identity, run
 from paymenter_backups.requests import cancel, create, due_slots
+
+
+def fixed_reply(path, output):
+    """A tool that only prints. A shell starts far sooner than Python."""
+    path.write_text("#!/bin/sh\nprintf '%s\\n' " + shlex.quote(output) + "\n")
+    path.chmod(0o700)
+    return str(path)
 
 
 class Fixture(unittest.TestCase):
@@ -47,7 +55,7 @@ class Fixture(unittest.TestCase):
         self.envelope = {"app": str(self.app), "settings": self.settings,
                          "database": {"driver": "mysql", "name": "fixture", "user": "fixture", "password": "fake-canary-secret"},
                          "billing": {"daily_time": "00:00", "timezone": "UTC"},
-                         "framework": {"maintenance_driver": "file", "queue_driver": "database", "session_driver": "file", "cache_driver": "file", "filesystem_driver": "local"},
+                         "framework": {"app_url": "https://fixture.invalid", "maintenance_driver": "file", "queue_driver": "database", "session_driver": "file", "cache_driver": "file", "filesystem_driver": "local"},
                          "tools": {"tar": "/usr/bin/tar", "gzip": "/usr/bin/gzip", "php": str(self.script("php", """import pathlib,json,sys
 app=pathlib.Path(sys.argv[1]).parent
 payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixture maintenance'}
@@ -59,12 +67,21 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
         lock.touch()
         self.settings["job_lock_paths"] = [str(lock)]
         cron = f"* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan schedule:run"
-        self.envelope["tools"]["crontab"] = str(self.script("crontab", "print(" + repr(cron) + ")"))
-        self.envelope["tools"]["systemctl"] = str(self.script("systemctl", "print('[]')"))
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "crontab", cron)
+        self.envelope["tools"]["systemctl"] = fixed_reply(self.base / "systemctl", "[]")
         now = time.time()
         atomic_json(self.state.root / "billing-guard.json", {"generated_at": now,
             "fingerprint": billing_fingerprint(self.envelope["billing"]),
             "instants": [now - 86400, now + 3600, now + 172800], "timezone": "UTC", "expression": "0 0 * * *"})
+
+    def script(self, name, body):
+        path = self.base / name
+        path.write_text("#!" + sys.executable + "\n" + body + "\n")
+        path.chmod(0o700)
+        return path
+
+    def serve(self):
+        """Serve the site as visitors see it: 503 while a maintenance marker is there."""
         app = self.app
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -84,12 +101,6 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
         thread.start()
         self.addCleanup(self.server.shutdown)
         self.envelope["framework"]["app_url"] = "http://127.0.0.1:" + str(self.server.server_port)
-
-    def script(self, name, body):
-        path = self.base / name
-        path.write_text("#!" + sys.executable + "\n" + body + "\n")
-        path.chmod(0o700)
-        return path
 
     def journal(self):
         directory = self.state.run_path("owned")
@@ -120,6 +131,7 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
 
     def test_full_stays_online_uses_one_dump_and_requires_job_locks(self):
         # Real dump/tar children inspect HTTP availability and the held lock.
+        self.serve()
         dump = pathlib.Path(self.envelope["tools"]["dump"])
         count = self.base / "dump-count"
         dump.write_text(dump.read_text() + f"\nimport fcntl,pathlib,urllib.request\n"
@@ -428,7 +440,7 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
         self.settings["job_lock_paths"].append(str(queue))
         cron = (f"* * * * * /usr/bin/flock {scheduler} /usr/bin/php {self.app}/artisan schedule:run\n"
                 f"* * * * * /usr/bin/flock {queue} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty")
-        self.envelope["tools"]["crontab"] = str(self.script("crontab", "print(" + repr(cron) + ")"))
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "crontab", cron)
         for version in (1, 2):
             for lock in (scheduler, queue):
                 with self.subTest(version=version, job=lock.name):
@@ -466,11 +478,16 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
                     show = (f"Id=paymenter-worker.service\nUser={os.getuid()}\nWorkingDirectory={self.app}\n"
                             f"DynamicUser=no\nLoadState=loaded\nRestart=always\n"
                             f"ExecStart={{ path=/usr/bin/php ; argv[]={command} ; ignore_errors=no ; }}\n")
-                    self.envelope["tools"]["systemctl"] = str(self.script("continuous-systemctl", f"""import json,sys
-if '--user' in sys.argv or 'list-timers' in sys.argv: print('[]')
-elif 'list-units' in sys.argv: print(json.dumps([{{'unit': 'paymenter-worker.service', 'active': 'active'}}]))
-elif 'list-unit-files' in sys.argv: print(json.dumps([{{'unit_file': 'paymenter-worker.service', 'state': 'enabled'}}]))
-else: print({show!r})"""))
+                    self.envelope["tools"]["systemctl"] = str(self.base / "continuous-systemctl")
+                    pathlib.Path(self.envelope["tools"]["systemctl"]).write_text(f"""#!/bin/sh
+case " $* " in
+*" --user "*|*" list-timers "*) echo '[]' ;;
+*" list-units "*) echo '[{{"unit": "paymenter-worker.service", "active": "active"}}]' ;;
+*" list-unit-files "*) echo '[{{"unit_file": "paymenter-worker.service", "state": "enabled"}}]' ;;
+*) printf '%s\\n' {shlex.quote(show)} ;;
+esac
+""")
+                    pathlib.Path(self.envelope["tools"]["systemctl"]).chmod(0o700)
                     argv = [str(php), str(self.app / "artisan"), "--quiet", "-q", "--no-interaction", "-n", "queue:work"]
                     if locked:
                         argv = ["/usr/bin/flock", str(queue), *argv]
@@ -505,7 +522,7 @@ else: print({show!r})"""))
         lock.chmod(0o600)
         cron = (f"* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan schedule:run\n"
                 f"* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty --queue=high")
-        self.envelope["tools"]["crontab"] = str(self.script("legacy-options-crontab", "print(" + repr(cron) + ")"))
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "legacy-options-crontab", cron)
         self.assertTrue(capture(self.state, self.envelope)["local_complete"])
         self.settings["settings_version"] = 2
         with self.assertRaisesRegex(BackupError, "^job-coordination-unverified$"):
@@ -542,7 +559,7 @@ else: print({show!r})"""))
                 with self.subTest(prefix=prefix):
                     cron = (f"* * * * * /usr/bin/flock {scheduler} /usr/bin/php {self.app}/artisan schedule:run\n"
                             f"* * * * * {prefix}/usr/bin/flock {queue} /usr/bin/php {artisan} queue:work --stop-when-empty --queue horizon")
-                    self.envelope["tools"]["crontab"] = str(self.script("horizon-queue-crontab", "print(" + repr(cron) + ")"))
+                    self.envelope["tools"]["crontab"] = fixed_reply(self.base / "horizon-queue-crontab", cron)
                     with patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
                         with self.assertRaisesRegex(BackupError, "^job-lock-busy$"):
                             capture(self.state, self.envelope)
@@ -573,7 +590,7 @@ else: print({show!r})"""))
                     capture(self.state, self.envelope)
                 self.assertEqual(self.state.journals(), before)
                 self.settings["job_lock_paths"] = []
-                self.envelope["tools"]["crontab"] = str(self.script("no-jobs", "print('# no jobs')"))
+                self.envelope["tools"]["crontab"] = fixed_reply(self.base / "no-jobs", "# no jobs")
                 guard_path.unlink()
                 self.assertTrue(capture(self.state, self.envelope)["local_complete"])
                 from paymenter_backups.presentation import overview
@@ -616,7 +633,7 @@ else: print({show!r})"""))
         queue.touch(mode=0o600)
         cron = (f"* * * * * /usr/bin/flock -n {scheduler} /usr/bin/php {self.app}/artisan schedule:run\n"
                 f"* * * * * /usr/bin/flock -n {queue} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty --max-time=50")
-        self.envelope["tools"]["crontab"] = str(self.script("crontab", "print(" + repr(cron) + ")"))
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "crontab", cron)
         self.settings["job_lock_paths"].append(str(queue))
         done = self.base / "queue-finished"
         php = self.script("queue-php", f"import pathlib,time\nprint('ready', flush=True)\ntime.sleep(1)\npathlib.Path({str(done)!r}).touch()")

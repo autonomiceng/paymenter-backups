@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from paymenter_backups import cli, commissioning, config, discovery
 from paymenter_backups.common import BackupError, atomic_json
+from test_engine import fixed_reply
 from test_engine_schedules import PHP, ROOT, PrivateFixture
 
 
@@ -21,7 +22,7 @@ class InstallReadinessTests(PrivateFixture):
             name: {'ok': True, 'resolved': path, 'configured': '', 'code': None}
             for name, path in self.envelope['tools'].items() if name in ('python', 'php', 'dump', 'mysql', 'tar', 'gzip')}
         scheduler = '* * * * * ' + self.envelope['tools']['php'] + ' ' + str(self.app / 'artisan') + ' schedule:run'
-        self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(scheduler) + ')')
+        self.envelope['tools']['crontab'] = fixed_reply(self.base / 'crontab', scheduler)
         atomic_json(self.state.root / 'discovery.json', discovery.discover(self.state, self.envelope, now=self.now))
         atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now, 'scheduled_tick_at': self.now})
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1,
