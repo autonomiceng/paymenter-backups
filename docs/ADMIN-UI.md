@@ -455,6 +455,7 @@ mode. The page adds:
 * Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
   the value, so the row does not jump. After a failed cleanup the row says what
   to do instead, and Run cleanup stays on: only a run that works ends the failure.
+  Making room for a backup cleans this server only and leaves that result alone.
   The number of backups that cleanup skipped links to the history, searched for
   those backups.
 * A run or task record that can't be read is the first row, with its ID, and the

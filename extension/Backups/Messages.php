@@ -40,8 +40,10 @@ final class Messages
             throw new \RuntimeException('observer-result-invalid');
         }
         $state = $reason === 'backup-failed' ? 'have failed' : 'are overdue';
+        $kind = strtok($key, ':');
+        // The cause can change before the mail goes out, so the mail leaves it to the page.
         $next = str_ends_with($key, ':offsite')
-            ? 'Open Backups and check any notes for this backup type. Check the S3 connection and keys, then wait for the automatic retry. Confirm the new copy appears in S3.'
+            ? "Open Backups and check the status of {$kind} backups. Create a {$kind} backup if needed, then confirm a usable copy is in S3."
             : 'Open Backups and check any notes for this backup type. Check free disk space and fix any reported problem. Check scheduler and worker logs if a task is stuck, then confirm a new backup finishes.';
         return ['subject' => 'Backups: ' . strtolower($labels[$key]) . ' need attention',
             'body' => $labels[$key] . ' ' . $state . '. Automatic recovery has not produced a current usable copy. ' . $next];
