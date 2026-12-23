@@ -13,6 +13,7 @@ import stat
 import tarfile
 import time
 import uuid
+import zlib
 
 from . import artifacts
 from .common import BackupError, TRANSIENT_ERRORS, atomic_json, digest, identity, read_json
@@ -34,14 +35,14 @@ def usage(path):
     return total
 
 
-def storage_usage(state, settings, output_root=None):
+def storage_usage(state, settings, output_root=None, unreadable=None):
     """Count all journaled private artifact directories across setting changes."""
     directories = [state.root]
     if settings.get("local_path"):
         directories.append(pathlib.Path(settings["local_path"]).resolve())
     if output_root:
         directories.append(pathlib.Path(output_root).resolve())
-    for item in state.journals():
+    for item in state.journals(unreadable=unreadable):
         if not item.get("archive_path"):
             continue
         try:
@@ -56,26 +57,18 @@ def storage_usage(state, settings, output_root=None):
 
 
 def space(state, settings):
-    used = storage_usage(state, settings)
     local = pathlib.Path(settings["local_path"]).resolve() if settings.get("local_path") else state.root
-    if used >= settings["local_byte_budget"]:
-        raise BackupError("local-byte-budget-exceeded")
-    if shutil.disk_usage(state.root).free < settings["minimum_free_bytes"]:
-        raise BackupError("disk-reserve-exceeded")
-    if local.exists() and shutil.disk_usage(local).free < settings["minimum_free_bytes"]:
-        raise BackupError("disk-reserve-exceeded")
+    output_limit(state, settings, local if local.exists() else None)
 
 
 def output_limit(state, settings, output_root=None):
-    used = storage_usage(state, settings, output_root)
-    reserve = settings["minimum_free_bytes"]
-    available = min(settings["local_byte_budget"] - used,
-                    shutil.disk_usage(state.root).free - reserve)
-    if output_root:
-        available = min(available, shutil.disk_usage(output_root).free - reserve)
+    """The bytes that still fit, and the code for whichever limit is reached first."""
+    free = min(shutil.disk_usage(path).free for path in (state.root, output_root or state.root))
+    available, code = min((settings["local_byte_budget"] - storage_usage(state, settings, output_root), "local-byte-budget-exceeded"),
+                          (free - settings["minimum_free_bytes"], "disk-reserve-exceeded"))
     if available <= 0:
-        raise BackupError("local-byte-budget-exceeded")
-    return int(available)
+        raise BackupError(code)
+    return int(available), code
 
 
 class DiskReserve:
@@ -102,7 +95,7 @@ class DiskReserve:
 
 def run_output_tool(state, settings, name, command, timeout, target, *, stdout=False, register=None, deadline_check=None, output_root=None, native_storage_changes=None):
     """Bound one child output without scanning private history on every poll."""
-    available = output_limit(state, settings, output_root or target.parent)
+    available, code = output_limit(state, settings, output_root or target.parent)
     reserve = DiskReserve(state, settings, target.parent)
     def check(force=False):
         if deadline_check:
@@ -111,8 +104,9 @@ def run_output_tool(state, settings, name, command, timeout, target, *, stdout=F
             total = target.stat().st_size
         except FileNotFoundError:
             total = 0
-        if total > available:
-            raise BackupError('child-output-limit', name, {'tool': name})
+        # The process limit stops a file exactly here.
+        if total >= available:
+            raise BackupError(code)
         reserve.check(total, force=force)
     # Resolve the remaining duration after admission accounting, never before it.
     seconds = timeout() if callable(timeout) else timeout
@@ -484,7 +478,7 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
         try:
             space(state, settings)
         except BackupError as error:
-            if error.code != "local-byte-budget-exceeded" or not settings.get("automatic_retention"):
+            if error.code not in ("local-byte-budget-exceeded", "disk-reserve-exceeded") or not settings.get("automatic_retention"):
                 raise
             from .retention import retention
             retention(state, envelope, execute=True, locked=True, local_only=True)
@@ -719,7 +713,7 @@ def check_archive(path, manifest):
                 pass
         if seen != set(expected) | {"manifest.json"}:
             raise BackupError("archive-layout-invalid")
-    except (OSError, EOFError, ValueError, tarfile.TarError):
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error):
         raise BackupError("archive-unreadable") from None
     return True
 
@@ -731,8 +725,8 @@ def verify(state, run_id, show=False, record=False, envelope=None):
         if envelope is None:
             raise BackupError("remote-configuration-required")
         from .storage import checked_remote
-        with checked_remote(state, envelope, journal, record=record) as (_path, manifest):
-            return manifest if show else {"run_id": run_id, "verified": True, "location": "s3", "sha256": manifest["archive"]["sha256"]}
+        manifest = checked_remote(state, envelope, journal, record=record)
+        return manifest if show else {"run_id": run_id, "verified": True, "location": "s3", "sha256": manifest["archive"]["sha256"]}
     try:
         with artifacts.open_archive(state, run_id) as artifact:
             manifest = artifact.manifest

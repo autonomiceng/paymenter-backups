@@ -5,7 +5,7 @@ import pathlib
 import time
 from unittest.mock import patch
 
-from paymenter_backups import engine, remote_artifacts, storage
+from paymenter_backups import artifacts, engine, remote_artifacts, retrieval, storage
 from paymenter_backups.common import BackupError
 from test_engine_schedules import PrivateFixture
 
@@ -47,9 +47,10 @@ class EncryptedScaling(PrivateFixture):
         directory_fd = os.open(archive.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
             with patch.object(engine, 'storage_usage', wraps=engine.storage_usage) as accounting:
-                with storage.checked_remote(self.state, fixture.envelope, item, directory=archive.parent, directory_fd=directory_fd) as (temporary, manifest):
-                    self.assertEqual(temporary.read_bytes(), archive.read_bytes())
-                    self.assertEqual(manifest['archive']['size'], archive.stat().st_size)
+                manifest = storage.checked_remote(self.state, fixture.envelope, item, save=lambda source, manifest: retrieval.save_archive(
+                    self.state, fixture.envelope, item, artifacts.locations(self.state, item), directory_fd, source, manifest))
+                self.assertEqual((archive.parent / item['retrieve_work']['temporary']).read_bytes(), archive.read_bytes())
+                self.assertEqual(manifest['archive']['size'], archive.stat().st_size)
             self.assertEqual(accounting.call_count, 2)
         finally:
             os.close(directory_fd)
@@ -61,6 +62,14 @@ class EncryptedScaling(PrivateFixture):
         script = self.script('other-growth', 'import pathlib,sys\npathlib.Path(sys.argv[1]).write_bytes(b"x"*65536)\nsys.stdout.write("dump")')
         with self.assertRaisesRegex(BackupError, 'local-byte-budget-exceeded'):
             engine.run_output_tool(self.state, self.settings, 'dump', [script, str(other)], 10, target, stdout=True)
+
+    def test_a_dump_that_grows_past_the_room_left_names_the_limit(self):
+        # The process limit stops a file at the last byte that fits, before the next poll can see it.
+        script = self.script('growing-dump', "import sys\nsys.stdout.buffer.write(b'x'*65536)")
+        for code in ('local-byte-budget-exceeded', 'disk-reserve-exceeded'):
+            with self.subTest(code=code), patch.object(engine, 'output_limit', return_value=(4096, code)):
+                with self.assertRaisesRegex(BackupError, code):
+                    engine.run_output_tool(self.state, self.settings, 'dump', [script], 10, self.state.root / 'database.sql', stdout=True)
 
     def test_capture_deadline_checks_admission_and_stops_real_child(self):
         from paymenter_backups.process import group_members
@@ -81,7 +90,7 @@ class EncryptedScaling(PrivateFixture):
         self.assertFalse(group_members(groups[0]))
         target.unlink()
         deadline = time.monotonic() + .01
-        with patch.object(engine, 'output_limit', side_effect=lambda *args: time.sleep(.02) or 65536):
+        with patch.object(engine, 'output_limit', side_effect=lambda *args: time.sleep(.02) or (65536, 'local-byte-budget-exceeded')):
             with self.assertRaisesRegex(BackupError, 'capture-timeout'):
                 engine.run_output_tool(self.state, self.settings, 'dump', [script], remaining, target, stdout=True)
         self.assertFalse(target.exists())
@@ -170,8 +179,8 @@ class EncryptedScaling(PrivateFixture):
         fixture.envelope['settings']['capture_timeout'] = 0.001
         storage.deliver(fixture.state, fixture.envelope, run_id)
         item = next(item for item in fixture.state.journals() if item['run_id'] == run_id)
-        with remote_artifacts.checked_remote(fixture.state, fixture.envelope, item, record=True) as (_, manifest):
-            self.assertEqual(manifest['archive'], item['manifest']['archive'])
+        manifest = storage.checked_remote(fixture.state, fixture.envelope, item, record=True)
+        self.assertEqual(manifest['archive'], item['manifest']['archive'])
 
     def test_failed_spool_budget_keeps_other_files_and_removes_unpublished_output(self):
         item = {'run_id': 'failed-spool', 'installation_uuid': self.state.uuid, 'created_at': 1,
@@ -184,9 +193,9 @@ class EncryptedScaling(PrivateFixture):
         self.state.save(item)
         for oversized in (True, False):
             with self.subTest(oversized=oversized):
-                with patch.object(engine, 'output_limit', return_value=128):
+                with patch.object(engine, 'output_limit', return_value=(128, 'disk-reserve-exceeded')):
                     with patch.object(engine, 'space', side_effect=None if oversized else BackupError('local-byte-budget-exceeded')):
-                        with self.assertRaisesRegex(BackupError, 'local-byte-budget-exceeded'):
+                        with self.assertRaisesRegex(BackupError, 'disk-reserve-exceeded' if oversized else 'local-byte-budget-exceeded'):
                             remote_artifacts._write_spool(self.state, self.envelope, item, 'archive', iter([b'x' * (129 if oversized else 128)]))
                 self.assertFalse((directory / 'delivery.archive.gpg').exists())
                 self.assertEqual(sentinel.read_bytes(), b'keep')

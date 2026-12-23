@@ -1,9 +1,12 @@
 """Small synthetic archives exercise the actual GnuPG transport without capture."""
 import hashlib
+import contextlib
+import functools
 import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -16,6 +19,10 @@ import test_storage
 from paymenter_backups import artifacts, encryption, remote_artifacts, retention, retrieval, storage
 from paymenter_backups.common import BackupError, State, atomic_json
 from paymenter_backups.config import DEFAULTS, redact
+
+
+# Every key check hashes the same few secrets slowly. Each real hash runs once here.
+PBKDF2 = functools.lru_cache(hashlib.pbkdf2_hmac)
 
 
 def key_record(secret='a' * 64):
@@ -58,6 +65,9 @@ class MemoryS3:
 
 class Encryption(unittest.TestCase):
     def setUp(self):
+        patched = patch.object(hashlib, 'pbkdf2_hmac', PBKDF2)
+        patched.start()
+        self.addCleanup(patched.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = pathlib.Path(self.tmp.name)
@@ -199,6 +209,57 @@ class Encryption(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, 'delivery-ciphertext-unavailable'):
             storage.deliver(self.state, self.envelope, item['run_id'])
         self.assertTrue(pathlib.Path(item['archive_path']).exists())
+    def test_upload_cut_off_while_encrypting_starts_again(self):
+        def stop_in_archive(*args):
+            with os.fdopen(os.open(folder / 'delivery.archive.gpg', os.O_WRONLY | os.O_CREAT, 0o600), 'wb') as output:
+                output.write(b'unfinished')
+            raise SystemExit('synthetic restart')
+        for name, target, stop in (('archive', 'paymenter_backups.remote_artifacts._write_spool', stop_in_archive),
+                                   ('recovery', 'paymenter_backups.remote_artifacts._spool_reader', SystemExit('synthetic restart'))):
+            with self.subTest(name):
+                self.archive(name)
+                folder = self.state.run_path(name)
+                (folder / 'unrelated.bin').write_bytes(b'keep')
+                with patch(target, side_effect=stop), self.assertRaises(SystemExit):
+                    storage.deliver(self.state, self.envelope, name)
+                self.assertTrue((folder / 'delivery.archive.gpg').exists())
+                self.assertFalse([key for _, key in self.s3.trace if '/' + name + '.' in key])
+                self.assertTrue(storage.deliver(self.state, self.envelope, name)['remote_delivered'])
+                self.assertFalse(list(folder.glob('delivery.*')))
+                self.assertEqual((folder / 'unrelated.bin').read_bytes(), b'keep')
+                storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, name))
+
+    def test_storage_test_tells_the_first_failure(self):
+        for encrypted in (True, False):
+            self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
+            with self.subTest(encrypted=encrypted), patch.object(self.s3, 'delete_object', side_effect=RuntimeError('synthetic refusal')):
+                with self.assertRaisesRegex(BackupError, 'destination-probe-cleanup-failed'):
+                    storage.destination_test(self.state, self.envelope)
+                with patch.object(self.s3, 'put_object', side_effect=RuntimeError('synthetic wrong key')):
+                    with self.assertRaisesRegex(BackupError, 'destination-test-failed'):
+                        storage.destination_test(self.state, self.envelope)
+
+    def test_upload_ends_when_it_cannot_repair_the_copy(self):
+        from paymenter_backups import requests
+        from paymenter_backups.common import read_json
+        self.envelope['settings']['automatic_retention'] = False
+        for cause, code in (('missing', 'remote-copy-missing'), ('damaged', 'remote-copy-damaged')):
+            with self.subTest(cause):
+                item = self.archive(cause)
+                storage.deliver(self.state, self.envelope, cause)
+                archive = artifacts.journal(self.state, cause)['remote']['archive_key']
+                self.s3.objects[archive] = self.s3.objects[archive][:-1] + b'x'
+                if cause == 'missing':
+                    del self.s3.objects[archive]
+                request = requests.create(self.state, action='deliver', arguments={'run_id': cause})
+                saved = requests.path(self.state, request['request_id'])
+                atomic_json(saved, dict(read_json(saved), status='launching'))
+                requests.worker(self.state, self.envelope, request['request_id'])
+                ended = read_json(saved)
+                self.assertEqual((ended['status'], ended['error'], ended.get('retry_at')), ('failed', code, None))
+                self.assertNotIn('delivery_intent', artifacts.journal(self.state, cause))
+                self.assertTrue(pathlib.Path(item['archive_path']).exists())
+
     def test_encrypted_probe_and_budget_refusal(self):
         self.assertEqual(storage.destination_test(self.state, self.envelope)['format'], encryption.FORMAT)
         self.assertFalse(self.s3.objects)
@@ -237,8 +298,7 @@ class Encryption(unittest.TestCase):
         committed = artifacts.journal(self.state, item['run_id'])['remote']
         self.assertEqual(committed['key_fingerprint'], self.fp)
         self.assertEqual(committed['archive_ciphertext'], original['archive_ciphertext'])
-        with storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, item['run_id'])):
-            pass
+        storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, item['run_id']))
 
     def test_each_object_upload_interruption_and_descriptor_repair(self):
         for index, suffix in enumerate(('.tar.gz.gpg', '.recovery.json.gpg', '.manifest.json')):
@@ -312,6 +372,119 @@ class Encryption(unittest.TestCase):
         self.assertFalse(pathlib.Path(item['archive_path']).exists())
         self.assertFalse(pathlib.Path(item['manifest_path']).exists())
         self.assertFalse(list(pathlib.Path(item['archive_path']).parent.glob('.remote-*')))
+
+    def s3_only(self, run_id):
+        item = self.archive(run_id)
+        storage.deliver(self.state, self.envelope, run_id)
+        pathlib.Path(item['archive_path']).unlink()
+        pathlib.Path(item['manifest_path']).unlink()
+        item = artifacts.journal(self.state, run_id)
+        item['local_complete'] = False
+        self.state.save(item)
+        return item
+
+    @contextlib.contextmanager
+    def broken_check(self, cause, remote):
+        """Make a full check fail while S3 keeps showing the right sizes."""
+        class Stalled(io.BytesIO):
+            def read(self, size=-1):
+                raise TimeoutError('synthetic read timeout')
+        def stall(Bucket, Key, get=self.s3.get_object):
+            return {'Body': Stalled()} if Key == remote['archive_key'] else get(Bucket=Bucket, Key=Key)
+        def stops(envelope, source, *args, transform=encryption.transform, **kwargs):
+            if isinstance(source, storage.RemoteReader):
+                source.read(1)
+                raise BackupError('archive-decryption-failed')
+            yield from transform(envelope, source, *args, **kwargs)
+        good = self.s3.objects[remote['archive_key']]
+        middle = len(good) // 2
+        with {'bytes': patch.dict(self.s3.objects, {remote['archive_key']: good[:middle] + bytes([good[middle] ^ 1]) + good[middle + 1:]}),
+              'outage': patch.object(self.s3, 'get_object', side_effect=stall),
+              'key': patch.dict(self.envelope['archive_encryption_credentials'], keys={}),
+              'tool': patch.dict(self.envelope['tools'], gpg='/synthetic/missing-gpg'),
+              'gpg stops': patch.object(encryption, 'transform', side_effect=stops)}[cause]:
+            yield
+
+    def test_only_a_full_check_ends_a_failed_full_check(self):
+        from paymenter_backups.engine import verify
+        from paymenter_backups.presentation import overview
+        from paymenter_backups.tools import checks
+        # One report, so each overview below doesn't start every tool again.
+        self.envelope['tool_checks'] = checks(self.envelope)
+        for encrypted, cause, status, code in (
+                (True, 'bytes', 'damaged', 'remote-archive-checksum-mismatch'), (False, 'bytes', 'damaged', 'remote-archive-checksum-mismatch'),
+                (True, 'outage', 'unknown', 'remote-check-failed'), (False, 'outage', 'unknown', 'remote-check-failed'),
+                (True, 'key', 'unknown', 'archive-key-unavailable'), (True, 'tool', 'unknown', 'archive-encryption-tool-missing'),
+                (True, 'gpg stops', 'unknown', 'archive-decryption-failed')):
+            with self.subTest(encrypted=encrypted, cause=cause):
+                self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
+                run_id = 'copy'
+                remote = self.s3_only(run_id)['remote']
+                def shown():
+                    value = overview(self.state, self.envelope, error='synthetic-settings-error')
+                    row = next(row for row in value['runs'] if row['run_id'] == run_id)
+                    return row['remote'], row['download'], row['remote_error'], row['verified_at'], value['last_good']['s3']
+                def look():
+                    return storage.observe_remote(self.state, self.envelope, artifacts.journal(self.state, run_id))
+                with self.broken_check(cause, remote):
+                    with self.assertRaisesRegex(BackupError, code):
+                        verify(self.state, run_id, record=True, envelope=self.envelope)
+                bad = (status, None, code, None, None)
+                self.assertEqual(shown(), bad)
+                # Cleanup sees the right sizes, then S3 is unreachable. Neither read the archive.
+                self.assertEqual(look(), status)
+                with patch.object(self.s3, 'head_object', side_effect=RuntimeError('synthetic outage')):
+                    with self.assertRaisesRegex(BackupError, 'remote-check-failed'):
+                        look()
+                self.assertEqual(shown(), bad)
+                # The rest is the same whatever stopped the check.
+                if cause == 'bytes':
+                    verify(self.state, run_id, record=True, envelope=self.envelope)
+                    proven = shown()
+                    self.assertEqual((proven[:3], proven[4]), (('delivered', 'retrieve', None), run_id))
+                    # A look with no answer changes nothing.
+                    with patch.object(self.s3, 'head_object', side_effect=RuntimeError('synthetic outage')):
+                        with self.assertRaisesRegex(BackupError, 'remote-check-failed'):
+                            look()
+                    self.assertEqual(shown(), proven)
+                    # A look that finds the copy gone or changed ends the proof. A copy that comes back needs a full check.
+                    gone, head = ('missing', dict(side_effect=Missing())) if encrypted else ('damaged', dict(return_value={'ContentLength': 1}))
+                    with patch.object(self.s3, 'head_object', **head):
+                        self.assertEqual(look(), gone)
+                    self.assertEqual(shown(), (gone, None, 'remote-copy-' + gone, None, None))
+                    for _ in range(2):
+                        self.assertEqual(look(), 'unknown')
+                        self.assertEqual(shown(), ('unknown', None, 'remote-copy-unknown', None, None))
+                self.s3.objects.clear()
+                shutil.rmtree(self.state.run_path(run_id))
+
+    def test_upload_retry_proves_nothing_without_a_decrypt_check(self):
+        self.archive()
+        storage.deliver(self.state, self.envelope, 'synthetic')
+        with self.broken_check('gpg stops', artifacts.journal(self.state, 'synthetic')['remote']):
+            with self.assertRaisesRegex(BackupError, 'archive-decryption-failed'):
+                storage.deliver(self.state, self.envelope, 'synthetic')
+        item = artifacts.journal(self.state, 'synthetic')
+        self.assertEqual(item['remote_observation']['status'], 'unknown')
+        self.assertFalse(item['remote_verification'])
+        storage.deliver(self.state, self.envelope, 'synthetic')
+        self.assertEqual(artifacts.journal(self.state, 'synthetic')['remote_verification']['level'], 'restore')
+
+    def test_get_stopped_by_this_servers_space_leaves_a_healthy_copy_healthy(self):
+        for encrypted in (True, False):
+            self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
+            run_id = 'encrypted' if encrypted else 'plaintext'
+            before = self.s3_only(run_id)
+            for code, stop in (('local-byte-budget-exceeded', patch.dict(self.envelope['settings'], local_byte_budget=1)),
+                               ('disk-reserve-exceeded', patch.dict(self.envelope['settings'], minimum_free_bytes=2**62)),
+                               ('local-storage-not-ready', patch('paymenter_backups.retrieval.os.fsync', side_effect=OSError('synthetic disk failure')))):
+                with self.subTest(encrypted=encrypted, code=code), stop:
+                    with self.assertRaisesRegex(BackupError, code):
+                        retrieval.retrieve(self.state, self.envelope, run_id)
+                    after = artifacts.journal(self.state, run_id)
+                    for field in ('remote_observation', 'remote_verification'):
+                        self.assertEqual(after[field], before[field])
+                    self.assertNotIn('retrieve_work', after)
 
     def test_public_outputs_and_journal_exclude_secret(self):
         from paymenter_backups.presentation import overview
@@ -565,7 +738,7 @@ time.sleep(30)
         import signal
         class Drip:
             def read(self, count):
-                time.sleep(2)
+                time.sleep(.5)
                 return b'x'
         self.envelope['settings']['capture_timeout'] = 0.15
         started = time.monotonic()
@@ -630,15 +803,15 @@ time.sleep(30)
         self.assertFalse(self.s3.trace)
 
     def test_destination_test_badge_matches_current_provider_format_and_key(self):
-        from paymenter_backups.presentation import request_entry
+        from paymenter_backups.presentation import destination_test_binding, storage_test
         result = storage.destination_test(self.state, self.envelope)
-        request = {'request_id': 'test-badge', 'action': 'destination-test', 'status': 'complete',
-                   'created_at': time.time(), 'result': dict(result, secret_canary=self.record['secret'])}
+        request = {'request_id': 'test-badge', 'installation_uuid': self.state.uuid, 'action': 'destination-test', 'status': 'complete',
+                   'created_at': time.time(), 'arguments': {}, 'result': dict(result, secret_canary=self.record['secret'])}
         def badge():
-            public = request_entry(request, self.state, self.envelope)
+            atomic_json(self.state.root / 'requests' / 'test-badge.json', request)
+            public = storage_test(self.state, self.envelope, destination_test_binding(self.state, self.envelope))
             self.assertNotIn(self.record['secret'], json.dumps(public))
-            self.assertNotIn('result', public)
-            return public['result_verified']
+            return public['state'] == 'passed'
         self.assertTrue(badge())
         namespace = self.envelope['archive_encryption_credentials']
         replacement = key_record('d' * 64)
@@ -673,8 +846,6 @@ time.sleep(30)
         self.assertFalse(badge())
         request['status'] = 'failed'
         self.assertFalse(badge())
-        ordinary = request_entry({'action': 'deliver', 'result': result}, self.state, self.envelope)
-        self.assertNotIn('result_verified', ordinary)
 
     def test_destination_test_badge_overview_whitelist(self):
         from paymenter_backups.presentation import overview
@@ -683,10 +854,15 @@ time.sleep(30)
         atomic_json(self.state.root / 'requests' / 'badge.json', {'request_id': 'badge', 'installation_uuid': self.state.uuid, 'action': 'destination-test',
                     'status': 'complete', 'created_at': time.time(), 'arguments': {}, 'result': result})
         public = overview(self.state, self.envelope, error='synthetic-settings-error')
-        self.assertTrue(public['requests'][0]['result_verified'])
+        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'passed')
         self.assertNotIn(self.record['secret'], json.dumps(public))
+        def stale():
+            test = overview(self.state, self.envelope, error='synthetic-settings-error')['configuration']['installation']['storage_test']
+            return test['state'], test['error']
+        with patch.dict(self.envelope['settings'], s3_bucket='changed'):
+            self.assertEqual(stale(), ('stale', None))
         self.envelope['archive_encryption_credentials']['active_fingerprint'] = None
-        self.assertFalse(overview(self.state, self.envelope, error='synthetic-settings-error')['requests'][0]['result_verified'])
+        self.assertEqual(stale(), ('stale', 'archive-key-required'), 'the key is missing, no setting changed')
 
     def test_overview_validates_current_test_key_once_for_many_historical_rows(self):
         from paymenter_backups.presentation import overview
@@ -702,7 +878,7 @@ time.sleep(30)
         with patch('paymenter_backups.encryption.key', wraps=encryption.key) as checked_key:
             public = overview(self.state, self.envelope, error='synthetic-settings-error')
         self.assertEqual(checked_key.call_count, 1)
-        self.assertTrue(all(request['result_verified'] for request in public['requests']))
+        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'passed')
         self.assertNotIn(self.record['secret'], json.dumps(public))
 
     def test_unknown_format_and_unicode_secret(self):

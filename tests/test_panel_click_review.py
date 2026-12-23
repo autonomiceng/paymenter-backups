@@ -44,8 +44,8 @@ $page = new class extends Paymenter\Extensions\Others\Backups\Admin\Pages\Backup
 };
 $input = json_decode(file_get_contents('php://stdin'), true);
 $overview = ['initialized' => true, 'scheduler' => ['last_tick_at' => time(), 'scheduled_tick_at' => time()], 'runs' => $input['runs'] ?? [],
-    'requests' => $input['requests'] ?? [['action' => 'destination-test', 'status' => 'complete', 'result_verified' => true, 'run_id' => null]],
-    'configuration' => ['available' => true, 'valid' => true, 'settings_version' => $input['settings_version'] ?? 2, 'checks' => $input['checks'] ?? [], 'storage' => $input['storage'] ?? [],
+    'requests' => $input['requests'] ?? [],
+    'configuration' => ['available' => true, 'valid' => true, 'settings_version' => $input['settings_version'] ?? 2, 'checks' => $input['checks'] ?? [], 'installation' => ['storage_test' => ['state' => 'passed', 'waiting' => false, 'at' => 1, 'error' => null]], 'storage' => $input['storage'] ?? [],
         'readiness' => ['full-quiesced' => ['state' => 'waiting', 'items' => [['code' => 'job-lock-busy']]],
                         'database-online' => ['state' => 'ready', 'items' => []]],
         'admission' => ['full-quiesced' => ['job-lock-busy'], 'database-online' => []]]];
@@ -136,7 +136,7 @@ if ($input['case'] === 'health') {
     foreach (['schedule' => 'scheduleSection', 'storage' => 'storageSection'] as $name => $method) {
         foreach ($call($method)->rows as $row) {
             $value = $part($row, 'rowValue');
-            $out[$name][] = ['key' => $row->getKey(false), 'label' => $part($row, 'rowLabel'), 'state' => $value->state?->value, 'kind' => $value->kind,
+            $out[$name][] = ['key' => $row->getKey(false), 'label' => $part($row, 'rowLabel'), 'state' => ($value->state ?? $part($row, 'result')?->state)?->value, 'kind' => $value->kind, 'link' => $part($row, 'link')?->getUrl(),
                 'actions' => array_map(fn ($action) => ['name' => $action->getName(), 'url' => $action->getUrl()], $part($row, 'controls'))];
         }
     }
@@ -190,7 +190,8 @@ if ($input['case'] === 'health') {
     };
     $checks = $call('checksSection');
     $steps = array_map(fn ($step) => ['label' => $step['label'], 'state' => $step['state']?->value], $part($checks->rows[0], 'steps'));
-    echo json_encode(['sections' => $sections, 'backups' => ['steps' => $steps, 'note' => $checks->note, 'link' => $checks->link?->getUrl()],
+    $why = array_map(fn ($step) => ['state' => $step['state']?->value, 'link' => $step['link']?->getUrl(), 'reason' => $step['reason']], $part($checks->rows[0], 'steps'));
+    echo json_encode(['sections' => $sections, 'backups' => ['steps' => $steps, 'why' => $why, 'note' => $checks->note, 'link' => $checks->link?->getUrl()],
         'diagnostics' => $serialize(Filament\Schemas\Schema::make($page)->components($call('detectedChecks'))->getComponents())]);
 } elseif ($input['case'] === 'settings') {
     $rows = Filament\Schemas\Schema::make($page)->components($call('detectedChecks'))->getComponents();
@@ -392,7 +393,7 @@ class ClickReview(unittest.TestCase):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None, 'remote': 'none', 'local': True, 'size': 1}
         runs = [dict(run, run_id='fixture-good', status='ready', download='ready', created_at=1_700_000_000),
                 dict(run, run_id='fixture-running', status='running', download='none', created_at=1_700_000_100)]
-        daily = {'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        daily = {'last_good': {'database': 'fixture-good'}, 'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
         self.assertEqual(self.page('head', runs=runs, overview=daily), ['ok', None])
         # Both types off: nothing runs on its own, so the head warns and links to the schedule.
         self.assertEqual(self.page('head', runs=runs), ['no_schedule', '/admin/backups?tab=settings#schedule'])
@@ -406,8 +407,8 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(self.page('head', runs=runs, overview={**stale, **full}), ['failed', storage_fix])
         blocked = {'configuration': {'admission': {'full-quiesced': ['config-invalid'], 'database-online': ['config-invalid']}}}
         self.assertEqual(self.page('head', runs=runs, overview=blocked), ['needs_review', '#setup'])
-        failed_test = [{'action': 'destination-test', 'status': 'failed', 'run_id': None}]
-        self.assertEqual(self.page('head', runs=runs, overview=blocked, requests=failed_test), ['failed', '#checks'])
+        blocked['configuration']['installation'] = {'storage_test': {'state': 'failed', 'error': 'destination-test-failed'}}
+        self.assertEqual(self.page('head', runs=runs, overview=blocked), ['failed', '#checks'])
 
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None,
@@ -419,21 +420,38 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(self.rows(runs=runs)['schedule']['notice-running']['state'], 'running')
         runs.insert(0, dict(run, run_id='fixture-new-good', status='ready', download='ready', created_at=1_700_000_150))
         daily = {'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        daily['last_good'] = {'database': 'fixture-new-good'}
         self.assertEqual(self.page('head', runs=runs, overview=daily), ['ok', None])
+
+    def test_head_never_calls_a_copy_good_that_the_engine_has_not_proven(self):
+        run = {'run_id': 'fixture-unproven', 'request_id': None, 'mode': 'database-online', 'status': 'ready', 'created_at': 1_700_000_000,
+               'finished_at': None, 'verified_at': None, 'remote': 'present', 'local': False, 'size': 1, 'download': 'retrieve'}
+        daily = {'last_good': {'database': None}, 'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}}}}
+        self.assertNotEqual(self.page('head', runs=[run], overview=daily)[0], 'ok')
+
+    def test_a_failed_cleanup_shows_on_keep_and_in_the_head(self):
+        failed = {'last_good': {'database': 'fixture-good'}, 'configuration': {'schedules': {'database': {'frequency': 'daily', 'next_at': None}},
+                  'retention': {'last_apply': {'at': 1_700_000_000, 'error': 'state-unreadable'}}}}
+        run = {'run_id': 'fixture-good', 'request_id': None, 'mode': 'database-online', 'status': 'ready', 'created_at': 1_700_000_000,
+               'finished_at': None, 'verified_at': None, 'remote': 'none', 'local': True, 'size': 1, 'download': 'ready'}
+        self.assertEqual(self.rows(runs=[run], overview=failed)['storage']['Keep']['state'], 'cleanup_failed')
+        self.assertEqual(self.page('head', runs=[run], overview=failed)[0], 'cleanup_failed')
+        # Running it again is how the failure ends, even with nothing left to delete.
+        self.assertEqual(self.page('blocked', runs=[run], overview=failed)['Keep'], {'reason': None, 'disabled': False})
 
     def test_a_full_disk_never_hides_waiting_uploads_plain_s3_copies_or_skipped_cleanup(self):
         storage = self.rows(settings_version=1, storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={
             's3_pending': {'count': 2}, 'configuration': {'space': {'state': 'full', 'used': 10, 'budget': 10}, 'encryption': {'enabled': False},
-                                                         'retention': {'last_apply': {'skipped_count': 3}}}})['storage']
+                                                         'retention': {'last_apply': {'skipped': ['one', 'two'], 'error': 'retention-pointer-update-failed'}}}})['storage']
         self.assertEqual(storage['notice-space']['state'], 'failed')
         self.assertEqual(storage['notice-space']['actions'], [{'name': 'alertSpace', 'url': '/admin/backups?tab=settings#storage'}])
         self.assertEqual(storage['This server']['state'], 'needs_review')
         self.assertEqual(storage['S3']['state'], 'needs_review')
         self.assertEqual(storage['S3']['actions'], [{'name': 'alertEncryption', 'url': '/admin/backups?tab=settings#s3'}])
-        self.assertEqual(storage['Keep']['state'], 'needs_review')
+        self.assertEqual((storage['Keep']['state'], storage['Keep']['link']), ('cleanup_failed', '/admin/backups?tab=backups&search=cleanup+skipped#history'))
         calm = self.rows(storage={'keep_local': True, 'upload_s3': False})['storage']
         self.assertFalse(any(key.startswith('notice-') for key in calm))
-        self.assertEqual({label: row['state'] for label, row in calm.items()}, {'This server': None, 'S3': None, 'Keep': None})
+        self.assertEqual({label: (row['state'], row['link']) for label, row in calm.items()}, {label: (None, None) for label in ('This server', 'S3', 'Keep')})
 
     def test_started_sorts_both_ways_and_defaults_to_newest_first(self):
         runs = [{'run_id': run_id, 'request_id': None, 'status': 'ready', 'mode': 'database-online', 'created_at': created,
@@ -470,7 +488,7 @@ class ClickReview(unittest.TestCase):
         self.assertIn('tabindex="0"', diagnostics)
 
     def test_storage_actions_are_blocked_only_while_their_reasons_apply(self):
-        blocked = self.page('blocked', requests=[{'action': 'destination-test', 'status': 'pending', 'run_id': None}])
+        blocked = self.page('blocked', requests=[{'action': 'destination-test', 'status': 'pending', 'run_id': None, 'created_at': 1}])
         for row in blocked.values():
             self.assertTrue(row['reason'])
             self.assertTrue(row['disabled'])
@@ -490,8 +508,16 @@ class ClickReview(unittest.TestCase):
                 matches = [step for step in steps if step['label'] == 'S3']
                 self.assertEqual([step['state'] for step in matches], [] if expected is None else [expected])
                 # The note counts what needs staff, then the checks with a state. Nothing to do means no note.
-                need, total = sum(step['state'] not in (None, 'ok') for step in steps), sum(step['state'] is not None for step in steps)
+                need, total = sum(step['state'] not in (None, 'ok', 'queued') for step in steps), sum(step['state'] is not None for step in steps)
                 self.assertEqual(result['backups']['note'] and re.findall(r'\d+', result['backups']['note']), [str(need), str(total)] if need else None)
+
+    def test_a_queued_storage_test_is_counted_but_needs_nobody(self):
+        checks = {status: self.page('checks', overview={'configuration': {'installation': {'storage_test': {
+                      'state': 'failed', 'waiting': status == 'pending', 'error': 'destination-test-failed'}}}})['backups']
+                  for status in ('pending', 'failed')}
+        need, total = (int(number) for number in re.findall(r'\d+', checks['failed']['note']))
+        self.assertIn({'label': 'Storage test', 'state': 'queued'}, checks['pending']['steps'])
+        self.assertEqual(re.findall(r'\d+', checks['pending']['note'] or ''), [str(need - 1), str(total)] if need > 1 else [])
 
     def test_an_off_type_leaves_checks_whatever_its_readiness(self):
         recovery = {'readiness': {'full-quiesced': {'state': 'needs-recovery', 'items': [{'code': 'unresolved-run'}]}},
@@ -504,6 +530,28 @@ class ClickReview(unittest.TestCase):
                 daily = {**configuration, 'schedules': {'full': {'frequency': 'daily', 'next_at': None}}}
                 steps = self.page('checks', overview={'configuration': daily})['backups']['steps']
                 self.assertEqual([step for step in steps if step['label'].endswith(' backups')], [{'label': 'Full backups', 'state': state}])
+
+    def test_a_failed_check_links_to_the_fix_that_setup_shows(self):
+        code = 'private-state-permissions'
+        configuration = {'installation': {'checks': {'local_storage': {'state': 'missing', 'code': code}}}}
+        def failed():
+            steps = self.page('checks', overview={'configuration': configuration})['backups']['why']
+            return [(step['link'], bool(step['reason'])) for step in steps if step['state'] == 'failed']
+        self.assertEqual(failed(), [(None, True)], 'Setup shows nothing to link to')
+        configuration['readiness'] = {'full-quiesced': {'state': 'needs-setup', 'items': [{'code': code}]}}
+        self.assertEqual(failed(), [('#setup', False)])
+
+    def test_a_missing_key_is_not_a_changed_setting(self):
+        code = 'archive-key-required'
+        def reason(error, *setup):
+            configuration = {'installation': {'storage_test': {'state': 'stale', 'error': error}},
+                             'readiness': {'full-quiesced': {'state': 'needs-setup', 'items': [{'code': item} for item in setup]}}}
+            steps = self.page('checks', overview={'configuration': configuration})['backups']['why']
+            return next(step['reason'] for step in steps if step['state'] == 'out_of_date')
+        changed, missing = reason(None), reason(code)
+        self.assertTrue(changed and missing)
+        self.assertNotEqual(changed, missing)
+        self.assertIsNone(reason(code, code), 'Setup says it already')
 
     def test_diagnostics_keep_unknown_failed_and_stale_inventory_visible(self):
         for jobs, expected in ((None, 'Not checked'), ({'state': 'failed'}, 'Failed'),

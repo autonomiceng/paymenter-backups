@@ -208,8 +208,6 @@ def run(command, timeout, output=None, input_bytes=None, register=None, budget_c
         if budget_check:
             budget_check()
         if proc.returncode or (native_storage_changes is not None and stderr):
-            if file_limit is not None and output and pathlib.Path(output).stat().st_size >= file_limit:
-                raise BackupError("child-output-limit")
             # This exception is only for the app tar, never a generic accepted
             # return code. Read errors, mixed diagnostics and every other code fail.
             if native_storage_changes is None or output or proc.returncode != 1:

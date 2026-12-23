@@ -70,9 +70,9 @@ Help is a set of collapsible sections with ids for deep links:
 `before-backups-run` and `advanced`. Setup items link to
 `?tab=settings#SECTION` or `?tab=help#SECTION`.
 
-On phones the history table keeps every column, including Type, Size and
-Location, and scrolls sideways inside its card; the page itself never scrolls
-sideways. The two schedule groups stack below 768 px. Commands scroll inside
+On phones each history row shows its date, status and note together. Type, Size,
+Location and the actions follow when the table scrolls sideways inside its card;
+the page itself never scrolls sideways. The two schedule groups stack below 768 px. Commands scroll inside
 their block.
 
 ### Readiness
@@ -245,7 +245,10 @@ These rules bind the page to the engine. The engine stays authoritative.
    from 0.3: see [ARCHITECTURE.md](ARCHITECTURE.md#artifact-resolution-download-and-per-backup-delete).
    Download needs a recorded
    verification; S3-only copies use Get from S3 first; Delete previews the
-   selected location and requires a verified survivor in each place.
+   selected location and requires a verified survivor in each place. A backup's
+   note shows its newest finished task when that task failed, and names the task
+   once. Upload to S3 is not
+   offered for a missing or damaged encrypted copy, which an upload can't replace.
 
 ## Administrator page contracts
 
@@ -284,7 +287,8 @@ respects the system mail disable switch. A private `incidents.json` ledger and
 observer-only lock serialize checks. One incident key per type/location stays
 open through subsequent failed slots/retries and closes after a healthy check;
 the next failure gets a new key. Mail transport failure retains an unsent
-incident for the next host check. A failed engine read preserves existing
+incident for the next host check. Mail still unsent after 15 minutes fails the
+Health check without stopping schedules. A failed engine read preserves existing
 incidents and alerts on a later host check after a four-minute hold-off. This
 allows for command runtime so the next five-minute check can send mail. The
 observer does not restart unknown host processes or override recovery guards:
@@ -449,7 +453,16 @@ mode. The page adds:
   an action mounts; without this view a confirmation opened from Settings would
   stay hidden inside the Backups tab.
 * Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
-  the value, so the row does not jump.
+  the value, so the row does not jump. After a failed cleanup the row says what
+  to do instead, and Run cleanup stays on: only a run that works ends the failure.
+  Making room for a backup cleans this server only and leaves that result alone.
+  The number of backups that cleanup skipped links to the history, searched for
+  those backups.
+* A run or task record that can't be read is the first row, with its ID, and the
+  other backups stay listed. Backups, cleanup and queued tasks wait until it is
+  fixed, because it may hold unfinished work.
+* When Setup shows the fix for a failed check or an unreadable record, the check
+  and the row link there instead of repeating it.
 * Empty history: "No backups yet" with Create backup once a type is ready.
 * Engine unavailable: a danger callout "Backups can't start" with the reason and
   the offline overview command.

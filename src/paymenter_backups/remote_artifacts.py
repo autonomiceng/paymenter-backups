@@ -1,6 +1,8 @@
 """Fixed remote inventory and bounded, canonical transport/recovery documents."""
+import contextlib
 import hashlib
 import json
+import os
 import re
 
 from .common import BackupError
@@ -118,7 +120,6 @@ def validate_recovery(value, installation, run_id, remote, manifest):
 
 def _location(state, item):
     from . import artifacts
-    import os
     path = state.run_path(item['run_id'])
     descriptor = artifacts.open_directory(path)
     try:
@@ -132,8 +133,6 @@ def _location(state, item):
 
 def _spool_reader(state, item, kind):
     from . import artifacts
-    import contextlib
-    import os
     location = _location(state, item)
     receipt = item['delivery_intent']['spools'][kind]
     @contextlib.contextmanager
@@ -156,7 +155,6 @@ def _spool_reader(state, item, kind):
 def _write_spool(state, envelope, item, kind, chunks):
     from . import artifacts
     from .engine import output_limit, space
-    import os
     location = _location(state, item)
     name = 'delivery.' + kind + '.gpg'
     directory = artifacts.open_directory(location[0])
@@ -165,7 +163,7 @@ def _write_spool(state, envelope, item, kind, chunks):
     try:
         if (os.fstat(directory).st_dev, os.fstat(directory).st_ino) != location.key:
             raise BackupError('delivery-ciphertext-unavailable')
-        available = output_limit(state, envelope['settings'])
+        available, code = output_limit(state, envelope['settings'])
         reserve = DiskReserve(state, envelope['settings'], location[0])
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
         total, hasher = 0, hashlib.sha256()
@@ -173,7 +171,7 @@ def _write_spool(state, envelope, item, kind, chunks):
             for chunk in chunks:
                 total += len(chunk)
                 if total > available:
-                    raise BackupError('local-byte-budget-exceeded')
+                    raise BackupError(code)
                 output.write(chunk)
                 output.flush()
                 hasher.update(chunk)
@@ -206,7 +204,6 @@ def _write_spool(state, envelope, item, kind, chunks):
 
 def cleanup_spools(state, item, remote):
     from . import artifacts
-    import os
     location = _location(state, item)
     expected = {value['name']: value['identity'] for value in remote.get('spools', {}).values()}
     artifacts.remove_owned(location, list(expected), expected)
@@ -216,13 +213,21 @@ def prepare(state, envelope, item, manifest):
     try:
         return _prepare(state, envelope, item, manifest)
     except Exception:
-        remote = item.get('delivery_intent') or {}
-        # No provider call precedes preparation. A caught failure may discard
-        # only receipts we created; a process crash leaves a refusing intent.
-        cleanup_spools(state, item, remote)
-        item.pop('delivery_intent', None)
-        state.save(item)
+        discard_preparation(state, item)
         raise
+
+
+def discard_preparation(state, item):
+    """Drop unfinished encrypted files, recorded or not. Nothing reaches S3 before preparation ends."""
+    from . import artifacts
+    location = _location(state, item)
+    seen = {}
+    for path in location[1:3]:
+        if os.path.lexists(path):
+            artifacts.stat_owned(location, path.name, seen)
+    artifacts.remove_owned(location, list(seen), seen)
+    item.pop('delivery_intent', None)
+    state.save(item)
 
 
 class HashReader:
@@ -250,7 +255,7 @@ class HashReader:
 
 def _prepare(state, envelope, item, manifest):
     from . import artifacts, encryption, storage
-    from .engine import check_archive, output_limit, space
+    from .engine import check_archive
     import io
     import time
     record = encryption.key(envelope, active=True)
@@ -258,7 +263,7 @@ def _prepare(state, envelope, item, manifest):
     remote = dict(inventory(scope['prefix'], item['run_id'], FORMAT), bucket=scope['bucket'], scope=scope,
                   format=FORMAT, key=record['fingerprint'], key_fingerprint=record['fingerprint']['value'], spools={})
     item['delivery_intent'] = remote
-    # A crash during preparation refuses automatic regeneration of this generation.
+    # A process that stops here leaves this mark, and the next upload starts again.
     item['delivery_intent']['preparing'] = True
     state.save(item)
     with artifacts.open_archive(state, item['run_id'], item) as artifact:
@@ -267,8 +272,7 @@ def _prepare(state, envelope, item, manifest):
         with artifact.reader() as raw:
             with HashReader(raw, manifest['archive']) as source:
                 receipt, cipher = _write_spool(state, envelope, item, 'archive',
-                    encryption.transform(envelope, source, record['secret'], maximum=output_limit(state, envelope['settings']),
-                                         timeout=proof_timeout(manifest['archive']['size'])))
+                    encryption.transform(envelope, source, record['secret'], timeout=proof_timeout(manifest['archive']['size'])))
         if not artifact.unchanged():
             raise BackupError('archive-changed-during-delivery')
     remote['spools']['archive'], remote['archive_ciphertext'] = receipt, cipher
@@ -326,15 +330,16 @@ def validate_remote_metadata(state, envelope, item, s3, remote, manifest):
 def deliver(state, envelope, item, manifest):
     from . import artifacts, encryption, storage
     import time
+    if (item.get('delivery_intent') or {}).get('preparing'):
+        discard_preparation(state, item)
     remote = item.get('delivery_intent') or item.get('remote')
     if remote:
         if format_of(remote) != FORMAT or not owned(remote, storage.remote_scope(state, envelope), item['run_id']):
             raise BackupError('delivery-destination-changed')
-        if remote.get('preparing'):
-            raise BackupError('delivery-ciphertext-unavailable')
         encryption.key(envelope, remote['key_fingerprint'])
         validate_descriptor(remote['descriptor'], state.uuid, item['run_id'], remote)
-        item['delivery_intent'] = remote
+        if not item.get('remote_delivered'):
+            item['delivery_intent'] = remote
     else:
         remote = prepare(state, envelope, item, manifest)
     s3 = storage.client(envelope)
@@ -359,7 +364,7 @@ def deliver(state, envelope, item, manifest):
             if observed != (expected['sha256'], expected['size']):
                 if item.get('remote_delivered'):
                     # Never replace a committed randomized generation.
-                    raise BackupError('s3-readback-mismatch')
+                    raise BackupError('remote-copy-damaged' if observed else 'remote-copy-missing')
                 storage.upload(s3, remote['bucket'], remote[field], _spool_reader(state, item, kind), item, state)
                 changed = True
             if storage.whole_hash(s3, remote['bucket'], remote[field], expected['size']) != (expected['sha256'], expected['size']):
@@ -371,13 +376,17 @@ def deliver(state, envelope, item, manifest):
             changed = True
         if storage.whole_hash(s3, remote['bucket'], remote['manifest_key'], DESCRIPTOR_LIMIT) != (expected['sha256'], expected['size']):
             raise BackupError('s3-manifest-readback-mismatch')
+        if item.get('remote_delivered'):
+            # Right ciphertext hashes don't show that the copy still decrypts here.
+            storage.checked_remote(state, envelope, item, record=True)
+        else:
+            # These are the bytes that preparation decrypted and checked.
+            item.update(remote_observation={'status': 'delivered', 'checked_at': time.time()},
+                        remote_verification={'verified_at': time.time(), 'source': 's3-delivery',
+                                             'sha256': manifest['archive']['sha256'], 'scope': remote['scope'],
+                                             'level': 'restore', 'format': FORMAT, 'key_fingerprint': remote['key_fingerprint']})
         # Lost spools are safe only when all exact frozen remote bytes survived.
-        item.update(remote_delivered=True, delivery_error=None,
-                    remote=dict(remote, delivered_at=time.time()),
-                    remote_observation={'status': 'delivered', 'checked_at': time.time()},
-                    remote_verification={'verified_at': time.time(), 'source': 's3-delivery',
-                                         'sha256': manifest['archive']['sha256'], 'scope': remote['scope'],
-                                         'level': 'restore', 'format': FORMAT, 'key_fingerprint': remote['key_fingerprint']})
+        item.update(remote_delivered=True, delivery_error=None, remote=dict(remote, delivered_at=time.time()))
         item.pop('delivery_intent', None)
         item.pop('remote_pruned', None)
         state.save(item)
@@ -399,134 +408,16 @@ def deliver(state, envelope, item, manifest):
         raise BackupError(item['delivery_error']) from None
 
 
-def checked_remote(state, envelope, item, record=False, directory=None, directory_fd=None):
-    """Context manager yielding only a fully verified plaintext retrieval spool."""
-    import contextlib
-    import os
-    import pathlib
-    import time
-    import uuid
-    from . import artifacts, encryption, storage
-    from .engine import check_archive, output_limit, space
-    @contextlib.contextmanager
-    def checked():
-        if not storage.scope_matches(state, envelope, item):
-            raise BackupError('remote-scope-changed')
-        remote = item.get('remote') or item['delivery_intent']
-        manifest = storage.owned_manifest(state, item)
-        s3 = storage.client(envelope)
-        temporary = None
-        fd = None
-        try:
-            record_key = validate_remote_metadata(state, envelope, item, s3, remote, manifest)
-            with storage.RemoteReader(s3, remote, remote['archive_ciphertext']) as source:
-                with encryption.Reader(encryption.transform(envelope, source, record_key['secret'], decrypt=True,
-                                       maximum=manifest['archive']['size'], timeout=proof_timeout(remote['archive_ciphertext']['size']))) as raw:
-                    with HashReader(raw, manifest['archive']) as plain:
-                        if directory is None:
-                            check_archive(lambda: contextlib.nullcontext(plain), manifest)
-                        else:
-                            if directory_fd is None:
-                                raise BackupError('artifact-location-invalid')
-                            available = output_limit(state, envelope['settings'], pathlib.Path(directory))
-                            if manifest['archive']['size'] > available:
-                                raise BackupError('local-byte-budget-exceeded')
-                            reserve = DiskReserve(state, envelope['settings'], pathlib.Path(directory))
-                            total = 0
-                            temporary = pathlib.Path(directory) / ('.remote-' + uuid.uuid4().hex + '.partial')
-                            item['retrieve_work'] = {'temporary': temporary.name, 'scope': remote['scope'], 'identity': None}
-                            state.save(item)
-                            fd = os.open(temporary.name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                         0o600, dir_fd=directory_fd)
-                            item['retrieve_work']['identity'] = artifacts.identity(os.fstat(fd))
-                            state.save(item)
-                            with os.fdopen(os.dup(fd), 'wb') as output:
-                                for chunk in iter(lambda: plain.read(65536), b''):
-                                    total += len(chunk)
-                                    if total > available:
-                                        raise BackupError('local-byte-budget-exceeded')
-                                    output.write(chunk)
-                                    output.flush()
-                                    reserve.check(total)
-                                os.fsync(output.fileno())
-                            reserve.check(total, force=True)
-                            space(state, envelope['settings'])
-            if fd is not None:
-                def reader():
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    return os.fdopen(os.dup(fd), 'rb')
-                check_archive(reader, manifest)
-                identity = artifacts.identity(os.fstat(fd))
-                if artifacts.identity(os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)) != identity:
-                    raise BackupError('retrieve-spool-changed')
-                item['retrieve_work']['verified_identity'] = identity
-                state.save(item)
-            if record:
-                item['remote_observation'] = {'status': 'delivered', 'checked_at': time.time()}
-                item['remote_verification'] = {'verified_at': time.time(), 'source': 's3-verify', 'level': 'restore',
-                    'format': FORMAT, 'key_fingerprint': remote['key_fingerprint'],
-                    'sha256': manifest['archive']['sha256'], 'scope': remote['scope']}
-                state.save(item)
-            yield temporary, manifest
-        except Exception as error:
-            code = error.code if isinstance(error, BackupError) else 'remote-check-failed'
-            if getattr(error, 'response', {}).get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
-                code = 'remote-copy-missing'
-            if record:
-                item.pop('remote_verification', None)
-                item['remote_observation'] = {'status': 'missing' if code == 'remote-copy-missing' else 'unknown',
-                                              'checked_at': time.time(), 'error': code}
-                state.save(item)
-            raise BackupError(code) from None
-        finally:
-            if fd is not None:
-                try:
-                    named = os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)
-                    if artifacts.identity(named) == artifacts.identity(os.fstat(fd)):
-                        os.unlink(temporary.name, dir_fd=directory_fd)
-                except FileNotFoundError:
-                    pass
-                os.close(fd)
-                if item.get('retrieve_work', {}).get('temporary') == temporary.name:
-                    item.pop('retrieve_work', None)
-                    state.save(item)
-    return checked()
-
-
-def observe(state, envelope, item):
-    from . import storage
-    import time
-    remote = item.get('remote') or item['delivery_intent']
-    s3 = storage.client(envelope)
-    result = 'present'
-    try:
-        validate_descriptor(remote['descriptor'], state.uuid, item['run_id'], remote)
-        for key, receipt in ((remote['archive_key'], remote['archive_ciphertext']),
-                             (remote['recovery_key'], remote['recovery_ciphertext']),
-                             (remote['manifest_key'], remote['descriptor_digest'])):
-            try:
-                length = s3.head_object(Bucket=remote['bucket'], Key=key)['ContentLength']
-            except Exception as error:
-                if getattr(error, 'response', {}).get('Error', {}).get('Code') in ('NoSuchKey', '404', 'NotFound'):
-                    result = 'missing'
-                    break
-                raise
-            if length != receipt['size']:
-                result = 'damaged'
-                break
-        if result == 'present':
-            public = _get(s3, remote, remote['manifest_key'], remote['descriptor_digest'], DESCRIPTOR_LIMIT)
-            validate_descriptor(decode(public, DESCRIPTOR_LIMIT), state.uuid, item['run_id'], remote)
-    except Exception as error:
-        item['remote_observation'] = {'status': 'unknown', 'checked_at': time.time(),
-                                      'error': error.code if isinstance(error, BackupError) else 'remote-check-failed'}
-        state.save(item)
-        raise BackupError(item['remote_observation']['error']) from None
-    item['remote_observation'] = {'status': result, 'checked_at': time.time()}
-    if result != 'present':
-        item.pop('remote_verification', None)
-    state.save(item)
-    return result
+@contextlib.contextmanager
+def open_encrypted(state, envelope, item, s3, remote, manifest):
+    """Yield the decrypted archive stream once its metadata in S3 matches."""
+    from . import encryption, storage
+    record = validate_remote_metadata(state, envelope, item, s3, remote, manifest)
+    with storage.RemoteReader(s3, remote, remote['archive_ciphertext']) as source:
+        with encryption.Reader(encryption.transform(envelope, source, record['secret'], decrypt=True, maximum=manifest['archive']['size'],
+                               timeout=proof_timeout(remote['archive_ciphertext']['size']))) as raw:
+            with HashReader(raw, manifest['archive']) as plain:
+                yield plain
 
 
 def remove(state, s3, bucket, base, item, intent_key, failure, preverified):
@@ -563,7 +454,6 @@ def remove(state, s3, bucket, base, item, intent_key, failure, preverified):
 def destination_test(state, envelope):
     from . import encryption, storage
     import io
-    import os
     record = encryption.key(envelope, active=True)
     payload = os.urandom(1024)
     cipher = b''.join(encryption.transform(envelope, io.BytesIO(payload), record['secret'], maximum=16384, timeout=proof_timeout(16384)))
@@ -585,7 +475,7 @@ def destination_test(state, envelope):
         try:
             s3.delete_object(Bucket=bucket, Key=name)
         except Exception:
-            failure = 'destination-probe-cleanup-failed'
+            failure = failure or 'destination-probe-cleanup-failed'
     if failure:
         raise BackupError(failure)
     return {'destination': 's3', 'destination_id': storage.destination_id(state, envelope),

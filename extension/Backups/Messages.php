@@ -40,9 +40,11 @@ final class Messages
             throw new \RuntimeException('observer-result-invalid');
         }
         $state = $reason === 'backup-failed' ? 'have failed' : 'are overdue';
+        $kind = strtok($key, ':');
+        // The cause can change before the mail goes out, so the mail leaves it to the page.
         $next = str_ends_with($key, ':offsite')
-            ? 'Open Backups, check task history and the S3 connection and keys, then let automatic delivery retry. Confirm a new offsite copy finishes.'
-            : 'Open Backups, check task history and free storage space, and fix the reported problem. Check scheduler and worker logs if a task is stuck, then confirm a new backup finishes.';
+            ? "Open Backups and check the status of {$kind} backups. Create a {$kind} backup if needed, then confirm a usable copy is in S3."
+            : 'Open Backups and check any notes for this backup type. Check free disk space and fix any reported problem. Check scheduler and worker logs if a task is stuck, then confirm a new backup finishes.';
         return ['subject' => 'Backups: ' . strtolower($labels[$key]) . ' need attention',
             'body' => $labels[$key] . ' ' . $state . '. Automatic recovery has not produced a current usable copy. ' . $next];
     }
@@ -53,7 +55,7 @@ final class Messages
         'observer-stale' => 'The independent backup observer has not completed a healthy check within 15 minutes. Check its separate host cron job and logs, then run artisan backups:observe again.',
         'local-storage-not-ready' => 'Local backup storage is not ready. Save Settings to create its private directory, or run artisan backups:readiness --prepare. If it still fails, check the site user\'s storage permissions and quota.',
         'observer-result-invalid' => 'The backup incident check returned an invalid result. Check the installed Backups files and run backups:observe again.',
-        'staff-mail-not-configured' => 'Backup incident mail could not be sent. Set Paymenter\'s system email address, enable system mail, and run backups:observe again.',
+        'staff-mail-not-configured' => 'Backup alert email pending. Check Paymenter\'s system email address, enable system mail and rerun backups:observe.',
         // Scheduling and admission
         'busy' => 'Another backup task was running. This one will try again next minute.',
         'config-changed' => 'Settings changed while you were saving. Open Settings again and re-enter your changes.',
@@ -121,8 +123,8 @@ final class Messages
         'private-root-unavailable' => 'The web server can\'t open the data directory. Choose a new, dedicated, empty folder for Backups data, or ask the server administrator to check PHP\'s open_basedir.',
         'document-roots-invalid' => 'The saved list of public web folders is damaged, so backups are blocked. In Settings, enter every other public web folder, one full path per line, and confirm the list.',
         'owner-mismatch' => 'Paymenter and its Backups data directory are owned by different users. Choose a new, dedicated, empty folder for Backups data.',
-        'private-state-permissions' => 'A Backups data file has an unsafe owner or mode. Ask the server administrator to inspect the data directory before changing it.',
-        'private-file-invalid' => 'A Backups data file has an unsafe owner or mode. Ask the server administrator to inspect the data directory before changing it.',
+        'private-state-permissions' => 'Before making changes, ask your server administrator to check file ownership and permissions in the Backups data folder.',
+        'private-file-invalid' => 'Before making changes, ask your server administrator to check file ownership and permissions in the Backups data folder.',
         'private-write-failed' => 'The data directory isn\'t writable. Check free disk space or choose a new, dedicated, empty folder for Backups data.',
         'state-unreadable' => 'A file in the data directory couldn\'t be read. It may be damaged or incomplete.',
         'installation-mismatch' => 'This data directory belongs to another Paymenter installation. Use this site\'s original data directory.',
@@ -209,14 +211,14 @@ final class Messages
         'capture-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-failed' => 'A backup tool failed. Check binary paths and file permissions. Keep application files unchanged during the backup.',
-        'child-output-limit' => 'Not enough space: the backup would go over the space limit or minimum free disk space.',
+        'child-output-limit' => 'A backup tool produced too much output.',
         'capture-failed' => 'The backup failed unexpectedly.',
         'capture-interrupted' => 'The backup stopped, for example because the server restarted.',
         'failed-work-cleanup-failed' => 'Temporary files from a failed backup couldn\'t be removed safely. Check who owns them, then try again.',
         'recovery-failed' => 'Backups could not confirm that the site reopened safely. Run paymenter_backups recover and follow the recovery steps in Help.',
         'unresolved-run-not-found' => 'That backup has no unresolved recovery record. Run paymenter_backups recover to see the records that still need attention.',
         'dump-empty' => 'The database export was empty. Check the database name and user in Paymenter\'s .env.',
-        'disk-reserve-exceeded' => 'The disk has less free space than Keep free. Free some space, or lower Keep free in Settings, This server.',
+        'disk-reserve-exceeded' => 'Too little free disk space. Free some, or lower Keep free.',
         'local-byte-budget-exceeded' => 'Backup space is full. Delete old backups, or raise Space limit in Settings, This server.',
         'destination-unsafe' => 'The backup directory must be dedicated to this site, writable by the site user, and outside Paymenter and any public web folder.',
         'destination-inside-docroot' => 'The backup directory is inside a public web folder. Choose a folder that no site serves.',
@@ -276,15 +278,15 @@ final class Messages
         'legacy-manifest-replaced' => 'This older backup\'s record changed. Verify it, then try again.',
         'retrieve-local-copy-changed' => 'The downloaded copy changed before it was ready, so it isn\'t offered. Try again.',
         'retrieve-intent-invalid' => 'An earlier download from S3 left a damaged record. Check the data directory.',
-        'retention-pointer-update-failed' => 'Couldn\'t update the "latest backup" file in S3. Check the keys can write, then run cleanup again.',
-        'remote-copy-missing' => 'The S3 copy is missing. A bucket lifecycle rule may have removed it. Use another backup.',
+        'retention-pointer-update-failed' => 'Couldn\'t update the "latest backup" file in S3. Check that the S3 keys allow writes, then run cleanup again.',
+        'remote-copy-missing' => 'The S3 copy is missing. Check the bucket\'s lifecycle rules.',
         'remote-copy-damaged' => 'The S3 copy doesn\'t match its backup record. Use another backup.',
         'remote-copy-unknown' => 'The S3 copy hasn\'t been checked yet. Verify it.',
         'remote-copy-error' => 'The S3 copy couldn\'t be checked. Check the S3 settings and keys, then try again.',
         'remote-copy-unavailable' => 'No completed S3 copy is recorded for this backup. Check its upload status before downloading from S3.',
         'remote-check-failed' => 'The S3 check couldn\'t finish. Check S3 access and try again.',
-        'remote-archive-size-mismatch' => 'The S3 copy has the wrong size, so it isn\'t offered for download.',
-        'remote-archive-checksum-mismatch' => 'The S3 copy failed its checksum check, so it isn\'t offered for download.',
+        'remote-archive-size-mismatch' => 'S3 file size mismatch',
+        'remote-archive-checksum-mismatch' => 'S3 checksum mismatch',
         'remote-scope-changed' => 'This copy is in an old S3 bucket or folder. Switch back to those S3 settings to use it.',
         'remote-location-unbound' => 'This older S3 copy hasn\'t been checked against your current S3 settings. Verify it.',
         'delivery-destination-changed' => 'S3 settings changed during an upload. Switch back to the old settings to finish it, or cancel the upload.',
@@ -330,7 +332,7 @@ final class Messages
         'delete-remote-scope-changed' => 'This S3 copy is in an old bucket or folder. Switch back to those S3 settings or delete it at your provider. You can still delete the copy on this server.',
         'delete-ownership-mismatch' => 'These files aren\'t in this site\'s backup directory or S3 folder, so they were kept.',
         'delete-remote-verification-failed' => 'The S3 copy is missing or didn\'t match the backup, so it was kept.',
-        'delete-remote-delete-failed' => 'Deleting the S3 copy failed. Check the keys can delete, then try again.',
+        'delete-remote-delete-failed' => 'Deleting the S3 copy failed. Check that the keys allow deletion, then try again.',
         'delete-local-delete-failed' => 'Deleting the files on this server failed. Try again.',
         'delete-local-verification-failed' => 'The files on this server changed after they were checked, so they were kept.',
         'retention-ownership-mismatch' => 'Cleanup found files outside this site\'s backup directory or S3 folder and kept them.',
@@ -476,20 +478,22 @@ final class Messages
 
     public static function type(?string $mode): string { return self::TYPES[$mode] ?? 'Backup'; }
 
+    /** [label, Filament color, word beside an S3 label] for an S3 copy that can't be used as it is. */
+    public const S3_COPY = [
+        'missing' => ['S3 copy missing', 'warning', 'Missing'], 'damaged' => ['S3 copy damaged', 'danger', 'Damaged'],
+        'scope-changed' => ['Old S3 folder', 'warning', 'Old folder'], 'unbound' => ['S3 copy unchecked', 'warning', 'Unchecked'], 'unknown' => ['S3 copy unchecked', 'warning', 'Unchecked'],
+    ];
+
     /** [label, Filament color] for a backup row. */
     public static function runStatus(array $run): array
     {
-        if (!$run['local'] && $run['remote'] === 'missing') { return ['S3 copy missing', 'warning']; }
+        if (!$run['local'] && $run['remote'] === 'missing') { return self::S3_COPY['missing']; }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => $run['remote'] === 'failed' ? ['Upload failed', 'warning'] : ['Verified', 'success'],
                 'retrieve' => ['In S3', 'info'],
                 'verify' => ['Not verified', 'warning'],
-                default => match ($run['remote']) {
-                    'missing' => ['S3 copy missing', 'warning'], 'damaged' => ['S3 copy damaged', 'danger'],
-                    'scope-changed' => ['Old S3 folder', 'warning'], 'unbound' => ['S3 copy unchecked', 'warning'],
-                    default => ['Not usable', 'danger'],
-                },
+                default => self::S3_COPY[$run['remote']] ?? ['Not usable', 'danger'],
             },
             'damaged' => ['Damaged', 'danger'],
             'running' => ['Running', 'info'],
@@ -506,15 +510,21 @@ final class Messages
     /** One short sentence under a backup's status, or null. */
     public static function runDetail(array $run): ?string
     {
+        if ($run['delete_error'] ?? null) { return self::taskFailure('delete', $run['delete_error']); }
         if ($run['retention_error'] ?? null) { return self::error($run['retention_error']); }
         if (!$run['local'] && in_array($run['remote'], ['missing', 'damaged', 'scope-changed', 'unbound', 'unknown'], true)) {
-            return self::error(match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', 'unbound' => 'remote-location-unbound', default => 'remote-copy-' . $run['remote'] });
+            $code = match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', 'unbound' => 'remote-location-unbound', default => $run['remote_error'] ?? 'remote-copy-' . $run['remote'] };
+            // The status already says missing or unchecked. Only a cause here, such as a missing key, is left to say with the next step.
+            return match (true) { $run['remote'] === 'missing' => null, in_array($code, ['remote-location-unbound', 'remote-copy-unknown', 'remote-check-failed'], true) => self::reasonAndNext($code)[1], default => self::error($code) };
         }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => match (true) {
                     $run['remote'] === 'failed' => 'Kept on this server. ' . (self::reasonAndNext($run['delivery_error'] ?: 's3-delivery-failed')[1] ?? self::error($run['delivery_error'])),
                     ($run['uploads'] ?? false) && $run['remote'] === 'none' => 'Not uploaded yet.',
+                    // The copy here is good, so only what happened to the S3 copy, not "use another backup".
+                    $run['remote'] === 'missing' => self::S3_COPY['missing'][0],
+                    ($run['remote_error'] ?? null) !== null => self::reasonAndNext($run['remote_error'])[0],
                     default => null,
                 },
                 'retrieve' => 'Only in S3. Use Get from S3, then Download.',
@@ -538,13 +548,13 @@ final class Messages
     {
         if (!$run['local']) {
             return $run['status'] === 'deleted' ? '—' : match ($run['remote']) {
-                'delivered', 'present' => 'S3', 'missing' => 'S3 copy missing', 'damaged' => 'S3 copy damaged',
+                'delivered', 'present', 'damaged' => 'S3',
                 'scope-changed' => 'Old S3 folder', 'unbound' => 'S3 (unchecked)', default => '—',
             };
         }
         return match ($run['remote']) {
             'delivered', 'present' => 'This server, S3',
-            'missing' => 'This server (S3 copy missing)', 'damaged' => 'This server (S3 copy damaged)',
+            'damaged' => 'This server (S3 copy damaged)',
             'scope-changed' => 'This server, old S3 folder', 'unbound' => 'This server, S3 (unchecked)',
             default => 'This server',
         };
@@ -577,7 +587,29 @@ final class Messages
     public static function taskProgress(string $action, string $status): string
     {
         $label = match ($action) { 'verify' => 'Verification', 'deliver' => 'Upload to S3', 'retrieve' => 'Get from S3', 'delete' => 'Deletion', 'retention' => 'Cleanup', default => self::TASKS[$action] ?? 'Task' };
-        return $label . match ($status) { 'pending' => ' queued.', 'deferred' => ' waiting.', 'launching' => ' starting.', default => ' in progress.' };
+        return $label . match ($status) { 'pending' => ' queued.', 'deferred' => ' waiting.', 'launching' => ' starting.', 'failed' => ' failed.', default => ' in progress.' };
+    }
+
+    /** Failures whose own message already says which task failed. */
+    private const NAMED_FAILURES = [
+        'verify' => ['remote-check-failed', 'archive-changed-during-verification'],
+        'retrieve' => ['retrieve-spool-changed', 'retrieve-local-copy-changed'],
+        'deliver' => ['s3-delivery-failed', 's3-readback-mismatch', 's3-manifest-readback-mismatch', 's3-pointer-readback-mismatch', 'archive-changed-during-delivery',
+            'delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked', 'delivery-destination-changed'],
+        'delete' => ['delete-remote-delete-failed', 'delete-local-delete-failed', 'delete-location-changed', 'delete-mode-unknown'],
+    ];
+
+    /** The note a failed task leaves on its backup, or null when the row's own status and note already give that failure. */
+    public static function failedTask(array $task, array $run): ?string
+    {
+        $shown = [$run['verification_error'] ?? null, $run['remote_error'] ?? null, $run['remote'] === 'failed' ? $run['delivery_error'] : null];
+        if (in_array($task['error'], $shown, true)) { return null; }
+        return self::taskFailure($task['action'], $task['error']);
+    }
+
+    private static function taskFailure(string $action, ?string $error): string
+    {
+        return (in_array($error, self::NAMED_FAILURES[$action] ?? [], true) ? '' : self::taskProgress($action, 'failed') . ' ') . self::error($error);
     }
 
     /** [label, Filament color] for a task row. */
@@ -669,6 +701,8 @@ final class Messages
         $queueFix = filled($suggest['queue'] ?? null) ? [['lead' => 'Run queue jobs from cron instead, with their own lock file:', 'code' => $suggest['queue']]] : [];
 
         switch ($code) {
+            case 'private-state-permissions':
+                return $item('File permissions', self::error($code));
             case 'installation-not-initialized':
             case 'installation-missing':
                 return $item('Save your settings', 'This creates the private data directory for backup history and saved keys.', [], $settings('Go to Settings', 'settings'), 'info');

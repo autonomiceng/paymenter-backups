@@ -23,10 +23,10 @@ def run(run_id, **changes):
 
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
-    def output(self, runs, requests=(), details=None, uploads=True, settings=None):
-        overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {})
+    def output(self, runs, requests=(), details=None, uploads=True, settings=None, search=None, direction=None, **more):
+        overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {}, **more)
         result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
-                                input=json.dumps(dict(overview=overview, details=details)),
+                                input=json.dumps(dict(overview=overview, details=details, search=search, direction=direction)),
                                 text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
@@ -57,6 +57,101 @@ class HistoryStates(unittest.TestCase):
                          '<a class="underline" href="/admin/backups?tab=settings#s3">Settings</a>, then retry.')
         self.assertIsNone(classes['kept'])
         self.assertEqual(details['sections']['Location']['S3'][0], 'Upload failed')
+
+    def test_s3_copy_shows_why_its_last_check_failed(self):
+        away = run('away', local=False, download=None, status='damaged', remote='damaged', remote_checked_at=1.0,
+                   remote_error='remote-archive-checksum-mismatch')
+        rows, _, details = self.render([away], details='away')
+        self.assertTrue(rows['away']['detail'])
+        self.assertEqual(details['sections']['What went wrong']['Error code'][0], 'remote-archive-checksum-mismatch')
+        # An outage or a missing key says nothing about the copy, so it is unchecked, never unusable.
+        for code in ('remote-check-failed', 'archive-key-unavailable', 'archive-encryption-tool-missing'):
+            rows, _, _ = self.render([dict(away, status='ready', remote='unknown', remote_error=code)])
+            self.assertEqual(rows['away']['status_color'], 'warning')
+            self.assertTrue(rows['away']['detail'])
+
+    def test_a_missing_s3_copy_shows_where_a_phone_shows_it(self):
+        def row(**changes):
+            return self.render([run('away', remote='missing', remote_error='remote-copy-missing', **changes)])[0]['away']
+        here = self.render([run('away')], uploads=False)[0]['away']
+        self.assertIsNone(here['detail'])
+        # Status and Note are what a phone shows. Location only says where the copies are.
+        both = row()
+        self.assertTrue(both['detail'])
+        self.assertEqual((both['status_label'], both['location']), (here['status_label'], here['location']))
+        gone = row(local=False, download=None, status='damaged')
+        nowhere = self.render([run('away', local=False, download=None, status='damaged', verification_error=None)])[0]['away']
+        self.assertEqual((gone['status_color'], gone['detail'], gone['location']), ('warning', None, nowhere['location']))
+
+    def test_newest_failed_task_shows_on_the_backup_it_was_for(self):
+        def task(action, status, at, error=None):
+            return dict(request_id=action + str(at), action=action, status=status, error=error, created_at=at, run_id='away', scheduled=False, result_run_id=None)
+        def shown(item, *tasks):
+            rows, _, details = self.render([item], requests=tasks, details='away')
+            failed = rows['away']['failed_task']
+            code = details['sections'].get('What went wrong', {}).get('Error code', [None])[0]
+            # Details gives a failed task's reason once, below the title.
+            self.assertEqual(failed is None, rows['away']['detail'] in details['line'])
+            return failed and (failed['action'], failed['error']), code, rows['away']['detail']
+        away = run('away', local=False, download='retrieve', remote='delivered', remote_checked_at=1.0)
+        full = task('retrieve', 'failed', 5.0, 'local-byte-budget-exceeded')
+        quiet, noted = shown(away), shown(away, full)
+        self.assertEqual(quiet[:2], (None, None))
+        self.assertEqual(noted[:2], (('retrieve', full['error']), full['error']))
+        self.assertIn('/admin/backups?tab=settings#storage', noted[2])
+        # A cancelled retry proves nothing, an older failure stays older, and a later success ends it.
+        self.assertEqual(shown(away, full, task('retrieve', 'cancelled', 6.0)), noted)
+        self.assertEqual(shown(away, full, task('delete', 'failed', 4.0, 'delete-last-backup')), noted)
+        self.assertEqual(shown(away, full, task('verify', 'complete', 6.0)), quiet)
+        # The row already gives the reason a check or an upload failed.
+        bad = dict(away, status='damaged', download=None, remote='damaged', remote_error='remote-archive-checksum-mismatch')
+        self.assertEqual(shown(bad, task('verify', 'failed', 5.0, bad['remote_error'])), shown(bad))
+        self.assertEqual(shown(bad, task('verify', 'failed', 5.0, 'archive-key-unavailable'))[0], ('verify', 'archive-key-unavailable'))
+        kept = run('away', remote='failed', delivery_error='s3-delivery-failed')
+        self.assertEqual(shown(kept, task('deliver', 'failed', 5.0, 's3-delivery-failed')), shown(kept))
+
+    def test_a_failed_deletion_keeps_its_reason_without_its_task(self):
+        half = run('away', local=False, download='retrieve', remote='delivered', remote_checked_at=1.0, status='delete-interrupted')
+        rows, _, details = self.render([dict(half, delete_error='delete-remote-delete-failed')], details='away')
+        self.assertEqual(details['sections']['What went wrong']['Error code'][0], 'delete-remote-delete-failed')
+        self.assertTrue(rows['away']['detail'])
+        # Details says it once, below the title.
+        self.assertEqual(details['line'].strip(), '[' + rows['away']['status_label'] + ']')
+        # A stopped worker leaves no reason, so the title still says what to do.
+        rows, _, details = self.render([half], details='away')
+        self.assertNotIn('What went wrong', details['sections'])
+        self.assertIn(rows['away']['detail'], details['line'])
+
+    def test_a_search_finds_what_cleanup_skipped(self):
+        found = self.output([run('kept'), run('skipped')], skipped=['skipped'], search='cleanup skipped')
+        self.assertEqual([row['__key'] for row in found['page']['items']], ['skipped'])
+
+    def test_an_unreadable_record_is_a_row_that_names_it(self):
+        records = [dict(family='runs', id='broken', code='private-state-permissions'), dict(family='requests', id='task', code='state-unreadable')]
+        output = self.output([run('good')], unreadable=records, setup=['private-state-permissions'])
+        items = output['page']['items']
+        self.assertEqual(output['phone'], [True] * 3)
+        rows = {row['__key']: row for row in items}
+        self.assertEqual(items[2]['__key'], 'good', 'what stops new backups comes first')
+        ascending = self.output([run('good')], unreadable=records, direction='asc')['page']['items']
+        self.assertEqual(ascending[2]['__key'], 'good', 'in either order')
+        self.assertEqual([rows[key]['status_url'] for key in ('broken', 'task')], ['#setup', None], 'only a reason that Setup shows links there')
+        for record in records:
+            row = rows[record['id']]
+            self.assertEqual(row['kind'], 'history-error')
+            self.assertIn(record['id'], row['detail'])
+
+    def test_too_little_disk_space_links_to_its_own_setting(self):
+        failed = dict(request_id='r', action='retrieve', status='failed', error='disk-reserve-exceeded', created_at=5.0, run_id='away', result_run_id=None)
+        refused = dict(failed, request_id='q', action='run', run_id=None, mode='database-online', scheduled=False)
+        rows = self.render([run('away', local=False, download='retrieve', remote='delivered')], requests=[failed, refused])[0]
+        for key in ('away', 'request-q'):
+            self.assertIn('href="/admin/backups?tab=settings#settingsForm.minimum_free_bytes"', rows[key]['detail'])
+
+    def test_upload_is_offered_only_where_it_can_repair_the_copy(self):
+        runs = [run(remote + '-' + format, remote=remote, remote_format=format) for remote in ('missing', 'damaged')
+                for format in ('plaintext-v1', 'openpgp-symmetric-aes256-seipd-v1')] + [run('never', remote='none', remote_format=None)]
+        self.assertEqual(sorted(self.output(runs)['uploads']), ['damaged-plaintext-v1', 'missing-plaintext-v1', 'never'])
 
     def test_failed_backup_details_lead_with_reason_and_next_step(self):
         failed = run('broken', status='failed', download='none', local=False, size=None, verified_at=None,

@@ -192,7 +192,11 @@ def stream_deadline(seconds):
 def transform(envelope, source, secret, decrypt=False, maximum=None, budget_check=None, timeout=None):
     seconds = envelope['settings'].get('capture_timeout', 300) if timeout is None else timeout
     with stream_deadline(seconds):
-        yield from _transform(envelope, source, secret, decrypt, maximum, budget_check, seconds)
+        try:
+            yield from _transform(envelope, source, secret, decrypt, maximum, budget_check, seconds)
+        except OSError:
+            # A full disk or a tool that can't start here says nothing about the bytes.
+            raise BackupError('archive-encryption-tool-unusable') from None
 
 
 def _transform(envelope, source, secret, decrypt=False, maximum=None, budget_check=None, timeout=None):
@@ -262,7 +266,7 @@ def _transform(envelope, source, secret, decrypt=False, maximum=None, budget_che
                             if event.data == 'out':
                                 total += len(chunk)
                                 if maximum is not None and total > maximum:
-                                    raise BackupError('remote-object-too-large' if decrypt else 'local-byte-budget-exceeded')
+                                    raise BackupError('remote-object-too-large')
                                 yield chunk
                             elif event.data == 'status':
                                 status.extend(chunk)
@@ -278,9 +282,9 @@ def _transform(envelope, source, secret, decrypt=False, maximum=None, budget_che
             if decrypt:
                 infos = [parts[1:] for parts in tokens if parts and parts[0] == b'DECRYPTION_INFO']
                 if (b'BADMDC' in names or b'ERRMDC' in names or b'NODATA' in names
-                        or not infos or any(info[:2] != [b'2', b'9'] or len(info) > 2 and info[2] != b'0' for info in infos)):
+                        or any(info[:2] != [b'2', b'9'] or len(info) > 2 and info[2] != b'0' for info in infos)):
                     raise BackupError('archive-integrity-failed')
-                if proc.returncode or not {b'DECRYPTION_OKAY', b'END_DECRYPTION'} <= names:
+                if proc.returncode or not infos or not {b'DECRYPTION_OKAY', b'END_DECRYPTION'} <= names:
                     raise BackupError('archive-decryption-failed')
             elif (proc.returncode or b'END_ENCRYPTION' not in names
                   or [parts[1:] for parts in tokens if parts and parts[0] == b'BEGIN_ENCRYPTION'] not in ([[b'2', b'9']], [[b'2', b'9', b'0']])):

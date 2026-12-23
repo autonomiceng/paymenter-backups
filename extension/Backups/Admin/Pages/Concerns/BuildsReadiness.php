@@ -116,7 +116,7 @@ trait BuildsReadiness
             }
         }
         // A local test is optional. S3 needs a verified destination before scheduling.
-        if (!$engineStorageTest && $this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && $this->storageTestState() !== 'passed') {
+        if (!$engineStorageTest && $this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && ($configuration['installation']['storage_test']['state'] ?? null) !== 'passed') {
             $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
         }
         if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {

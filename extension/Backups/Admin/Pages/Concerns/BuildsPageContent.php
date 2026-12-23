@@ -155,7 +155,7 @@ trait BuildsPageContent
     {
         $storage = $this->storageValues();
         $states = [$this->spaceValue()?->state, $this->scheduleValue('full-quiesced')->state, $this->scheduleValue('database-online')->state,
-            $this->lockValue()?->state, $storage['server']->state, $storage['s3']->state, $storage['keep']->state,
+            $this->lockValue()?->state, $storage['server']->state, $storage['s3']->state, $this->skippedRuns() ? State::NeedsReview : null, $storage['cleanup']?->state,
             ...array_column($this->checkSteps(), 'state')];
         foreach ($tones ?: [Tone::Failed, Tone::Attention] as $tone) {
             foreach ($states as $state) { if ($state !== null && $state->tone(Reader::Staff) === $tone) { return $state; } }
@@ -340,18 +340,20 @@ trait BuildsPageContent
         $keep = Fact::names([$this->settingsVersion() < 2
             ? 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' backups'
             : 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' full and ' . (int) ($values['retention_keep_database'] ?? 0) . ' database backups']);
-        $skipped = $this->skippedCount();
-        $keepValue = $skipped > 0
-            ? Value::state(State::NeedsReview, Reader::Staff, 'Cleanup skipped ' . $skipped . ($skipped === 1 ? ' backup' : ' backups') . '. They weren\'t deleted. Their rows say why.', 'cleanup-skipped')->detail($keep)
-            : Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.');
-        return ['server' => $server, 's3' => $s3, 'keep' => $keepValue];
+        $error = $this->cleanupError();
+        return ['server' => $server, 's3' => $s3, 'keep' => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
+            'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Messages::error($error), 'cleanup-failed')];
     }
 
     private function storageSection(): PanelSection
     {
-        ['server' => $server, 's3' => $s3, 'keep' => $keepValue] = $this->storageValues();
+        ['server' => $server, 's3' => $s3, 'keep' => $keepValue, 'cleanup' => $cleanup] = $this->storageValues();
         $keepRow = Row::make('Keep', $keepValue)->actions($this->applyRetentionAction()->button()->outlined()->size(Size::Small));
-        if (array_sum($this->retentionPending()) === 0) { $keepRow->blocked('Nothing to delete.'); }
+        if ($cleanup !== null) { $keepRow->result($cleanup); }
+        if ($skipped = count($this->skippedRuns())) {
+            $keepRow->link($this->link('cleanupSkipped', $skipped . ($skipped === 1 ? ' backup skipped' : ' backups skipped'), static::getUrl(['tab' => 'backups', 'search' => 'cleanup skipped']) . '#history'));
+        }
+        if (!$this->cleanupUseful()) { $keepRow->blocked('Nothing to delete.'); }
         $serverRow = Row::make('This server', $server)->actions($this->testStorageAction()->button()->outlined()->size(Size::Small));
         if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('Wait for the current storage test to finish.'); }
         $s3Link = $this->plainS3() ? $this->link('alertEncryption', 'Go to S3 settings', $this->settingsUrl('s3'))
@@ -395,11 +397,11 @@ trait BuildsPageContent
         $trace = Trace::make(Reader::Staff);
         $steps = $this->checkSteps();
         foreach ($steps as $step) {
-            $trace->step($step['label'], $step['state'], $step['at'] ?? null, null, $step['reason'] ?? null, 'check-' . md5($step['label']));
+            $trace->step($step['label'], $step['state'], $step['at'] ?? null, null, $step['reason'] ?? null, 'check-' . md5($step['label']), $step['link'] ?? null);
         }
-        // Only a check with a state counts, and the note shows only when one needs staff.
+        // Only a check with a state counts, and the note shows only when one needs staff. A queued one runs by itself.
         $counted = count(array_filter($steps, static fn ($step) => $step['state'] !== null));
-        $need = count(array_filter($steps, static fn ($step) => !in_array($step['state'], [null, State::Ok], true)));
+        $need = count(array_filter($steps, static fn ($step) => !in_array($step['state'], [null, State::Ok, State::Queued], true)));
         $note = $need === 0 ? null : $need . ' of ' . $counted . ($need === 1 ? ' needs' : ' need') . ' attention.';
         return PanelSection::make(Messages::INSTALLATION_TITLE, [$trace], $note, 'checks')
             ->link($this->link('checksFull', 'Full backup diagnostics', $this->settingsUrl('full-backup-checks')));
@@ -415,12 +417,13 @@ trait BuildsPageContent
             // An Off type is left out whatever its readiness: Schedule already says Off, and the head warns when both are.
             if (($this->scheduleFor($mode)['frequency'] ?? 'off') !== 'off') { $steps[] = ['label' => self::KIND_LABELS[$mode]] + $this->typeCheck($mode); }
         }
-        $test = $this->latestRequest('destination-test');
-        $steps[] = ['label' => 'Storage test'] + match ($this->storageTestState()) {
-            'passed' => ['state' => State::Ok, 'at' => isset($test['finished_at']) ? (int) $test['finished_at'] : null],
-            'stale' => ['state' => State::OutOfDate, 'reason' => 'Settings changed since the last test.'],
-            'failed' => ['state' => State::Failed, 'reason' => Messages::error($test['error'] ?? null)],
-            'queued' => ['state' => State::Queued],
+        $test = $this->configuration()['installation']['storage_test'] ?? ['state' => 'none', 'waiting' => false];
+        $steps[] = ['label' => 'Storage test'] + match ($test['waiting'] ? 'waiting' : $test['state']) {
+            'waiting' => ['state' => State::Queued],
+            'passed' => ['state' => State::Ok, 'at' => $test['at'] === null ? null : (int) $test['at']],
+            'stale' => ['state' => State::OutOfDate, 'reason' => $test['error'] === null ? 'Settings changed since the last test.'
+                : ($this->hasItem($this->setupGroups(), $test['error']) ? null : Messages::error($test['error']))],
+            'failed' => ['state' => State::Failed, 'reason' => Messages::error($test['error'])],
             default => ['state' => State::NotReadYet],
         };
         $checks = $this->configuration()['installation']['checks'] ?? [];
@@ -431,7 +434,9 @@ trait BuildsPageContent
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
             if ($key === 'offsite' && $state === State::NotVerified) { $next = null; }
             if ($key === 'offsite' && $state === State::Ok && ($short = $this->keyInfo()['short'])) { $next = 'Uploads encrypted with recovery key ' . $short . '.'; }
-            $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $state, 'reason' => $state === State::Ok && $key !== 'offsite' ? null : $next];
+            // Setup already says how to fix it, once.
+            $link = $state === State::Failed && $this->hasItem($this->setupGroups(), (string) $checks[$key]['code']) ? $this->link('check_' . $key, 'See the fix', '#setup') : null;
+            $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $state, 'reason' => $link || ($state === State::Ok && $key !== 'offsite') ? null : $next, 'link' => $link];
         }
         if ($this->uploadsToS3() && !$this->savedS3Keys()) {
             $steps[] = ['label' => 'S3 access keys', 'state' => State::NotSet, 'reason' => 'Uploads to S3 can\'t start. Add keys in Settings.'];
@@ -454,7 +459,8 @@ trait BuildsPageContent
         };
     }
 
-    private function skippedCount(): int { return (int) ($this->configuration()['retention']['last_apply']['skipped_count'] ?? 0); }
+    /** Backups the last cleanup skipped. */
+    private function skippedRuns(): array { return $this->configuration()['retention']['last_apply']['skipped'] ?? []; }
 
     /** Schedule summary for a mode from the overview, or the legacy single schedule. */
     private function scheduleFor(string $mode): array
@@ -466,27 +472,6 @@ trait BuildsPageContent
         return ['frequency' => $selected ? ($legacy['frequency'] ?? 'daily') : 'off', 'next_at' => $selected ? ($legacy['next_at'] ?? null) : null];
     }
 
-    /** Newest verified backup of a mode: the engine's pointer, or the newest verified row. */
-    private function lastGood(string $mode): ?array
-    {
-        $pointer = $this->overview()['last_good'][self::KINDS[$mode]] ?? null;
-        if ($pointer !== null) { return $this->run($pointer); }
-        foreach ($this->overview()['runs'] as $run) {
-            if ($run['mode'] === $mode && $run['status'] === 'ready' && ($run['download'] === 'ready' || in_array($run['remote'], ['delivered', 'present'], true))) { return $run; }
-        }
-        return null;
-    }
-
-    private function storageTestState(): string
-    {
-        $test = $this->latestRequest('destination-test');
-        if (!$test) { return 'none'; }
-        if ($test['status'] === 'complete') {
-            // The engine says whether the test still proves the current bucket, format and recovery key.
-            if (array_key_exists('result_verified', $test)) { return $test['result_verified'] === true ? 'passed' : 'stale'; }
-            $current = $this->configuration()['destination']['id'] ?? null;
-            return $current !== null && ($test['result_destination_id'] ?? null) === $current ? 'passed' : 'stale';
-        }
-        return in_array($test['status'], self::ACTIVE, true) ? 'queued' : $test['status'];
-    }
+    /** Newest backup of a mode with a proven copy. The engine decides. */
+    private function lastGood(string $mode): ?array { return $this->run($this->overview()['last_good'][self::KINDS[$mode]] ?? null); }
 }

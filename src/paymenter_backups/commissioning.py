@@ -85,8 +85,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
           destination_binding=None, encryption_key_status=None):
     from . import discovery, tools
     from .engine import plan
-    from .presentation import destination_test_binding, destination_test_current
-    from .requests import iter_evidence
+    from .presentation import destination_test_binding, storage_test
     now = time.time() if now is None else now
     settings = envelope['settings']
     state.apply_policy(settings)
@@ -115,26 +114,30 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
     observer_path = state.root / 'incidents.json'
     observer_code = None if recent(observer_path, 'checked_at', now, 900, state.uuid) else (
         'observer-stale' if observer_path.exists() else 'observer-not-run')
+    if observer_code is None and any(incident.get('sent_at') is None and now - incident.get('opened_at', now) > 900
+                                     for incident in dict(read_json(observer_path)['active']).values()):
+        observer_code = 'staff-mail-not-configured'
     item('observer', observer_code)
     try:
         local_storage(state, envelope, prepare)
         item('local_storage')
     except (OSError, BackupError) as failure:
         item('local_storage', failure.code if isinstance(failure, BackupError) else 'local-storage-not-ready')
+    binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
+    test = storage_test(state, envelope, binding)
     offsite_code = None
     if settings.get('upload_s3', settings['destination'] == 's3'):
         from . import encryption
         offsite_code = encryption.readiness(envelope, key_status=encryption_key_status)
         if not offsite_code and not ((envelope.get('credentials') or {}).get('access_key') and (envelope.get('credentials') or {}).get('secret_key')):
             offsite_code = 's3-credentials-required'
-        binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
-        if not offsite_code and not any(destination_test_current(state, envelope, request, request.get('result') or {}, binding)
-                for request in iter_evidence(state, actions=('destination-test',), statuses=('complete',))):
+        if not offsite_code and test['state'] != 'passed':
             offsite_code = 'storage-untested'
         item('offsite', offsite_code, pending=bool(offsite_code))
     else:
         item('offsite', pending=True)
-    shared = [value['code'] for value in checks.values() if value['code']]
+    # Unsent mail is told, but never stops a schedule.
+    shared = [value['code'] for value in checks.values() if value['code'] not in (None, 'staff-mail-not-configured')]
     schedules = {}
     for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
         try:
@@ -152,10 +155,12 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
             codes = ['job-locks-unverified']
         blockers = list(dict.fromkeys(shared + codes))
         schedules[kind] = {'ready': not blockers, 'blockers': blockers}
-    return {'schema_version': 1, 'checks': checks, 'schedules': schedules}
+    return {'schema_version': 1, 'checks': checks, 'schedules': schedules, 'storage_test': test}
 
 
 def require_ready(state, envelope, kinds):
+    from .requests import list_requests
+    list_requests(state, history=False)  # The page lists an unreadable task. Here it still refuses, with its reason.
     result = check(state, envelope, prepare=True)
     for kind in kinds:
         blockers = result['schedules'][kind]['blockers']

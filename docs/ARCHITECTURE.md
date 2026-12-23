@@ -180,7 +180,8 @@ is `all` for CLI compatibility. Execution holds the run lock and requires
 another fully verified survivor at every location being removed. It refuses
 unbound or changed remote locations and conflicting tasks. Local-only deletion
 can proceed while an earlier S3 destination remains outside the current scope.
-Each location has its own durable deletion intent and manifest snapshot.
+Each location has its own durable deletion intent and manifest snapshot. A failed
+deletion keeps its reason in the backup's `delete_intent`, which the page shows.
 The worker removes the manifest before its archive at each location. An
 interrupted S3-only deletion leaves a usable local Download available.
 Before each local unlink it re-reads the name
@@ -305,6 +306,15 @@ keeps staging. Retrieved copies keep their 24-hour lease; expired retrievals may
 use the same-run remote proof for cleanup. This exception never applies to
 manual Delete. Budgets still include staging, retrievals and older directories.
 Provider lifecycle rules can independently remove remote copies.
+
+Only a full check of an S3 copy (read, decrypt, compare) proves it, and any "no"
+ends the proof. A full check that fails or can't finish, for example without the
+recovery key, is a "no". So is a look at sizes, by cleanup, that finds the copy
+missing or changed. The copy is then not the last good one until a full check
+works; one that comes back reads as unchecked. A look that gets no answer
+changes nothing. A retrieval stopped by space on this server records nothing
+about the copy. The worker's coverage check of an S3 copy saves its result;
+`verify` without `--record` never does.
 
 For each kind, independent S3 policies are
 `local-count`, `count`, `age` and `keep-all`. The compatibility default
@@ -474,9 +484,9 @@ Retries reuse frozen bytes; missing or altered required spools refuse rather
 than regenerating a committed generation. After exact successful delivery,
 identity-checked spools are removed and immutable transport metadata remains;
 an idempotent retry accepts missing spools only if all required remote bytes
-already match. A process crash during unfinished preparation retains a refusing
-intent for operator resolution; caught preparation failures remove only owned
-unpublished spools. Upload/readback order is archive,
+already match and decrypt again. Nothing reaches S3 before preparation ends, so a failed or
+interrupted preparation drops its owned unpublished spools and the next attempt
+encrypts again. Upload/readback order is archive,
 encrypted recovery document, then descriptor. Deletion reverses publication:
 descriptor first, recovery document next, archive last, with journaled resumable
 absence handling. An interrupted uncommitted generation can be removed only
@@ -504,13 +514,18 @@ of current settings; malformed or unknown explicit formats refuse.
 Destination tests use the selected active acknowledged key for an encrypted
 synthetic upload/readback/decrypt/compare/cleanup round trip. Test evidence binds
 provider scope, format and fingerprint; key rotation invalidates older evidence
-without changing provider ownership. Overview destination-test requests expose
-only the authoritative boolean `result_verified` beside `result_destination_id`.
-It is true only for a completed successful test matching the current destination
+without changing provider ownership. A failed test records the same evidence. The
+newest finished test of the current destination decides for readiness, the page
+and the schedule gate, so a later failure ends an earlier pass. The engine picks
+it once, as `configuration.installation.storage_test`: `{state, waiting, at,
+error}`. `state` is `passed`, `failed`, `stale` (no test counts for the current
+settings and key; `error` names a missing or unreadable key) or `none`, and
+`waiting` says that another test is queued. `passed` needs a completed
+successful test matching the current destination
 binding and remote format, plus the active acknowledged fingerprint for encrypted
 S3. Legacy plaintext tests become stale when encryption is enabled; activation
 of a rotated key makes earlier encrypted tests stale. A pending rotation preserves
-a test using the still-active key. Other request actions do not gain this field.
+a test using the still-active key.
 
 ### Archive key credentials and PHP interface
 
@@ -654,7 +669,7 @@ configuration.retention:
    database:{local_keep:integer, s3_policy, s3_keep:integer, s3_days:integer},
    pending:{full:{local:integer|null,s3:integer|null},
             database:{local:integer|null,s3:integer|null}},
-   last_apply:{at,skipped_count,local_removed,s3_removed}|null}
+   last_apply:{at,skipped:[run ID],local_removed,s3_removed,error}|null}
 configuration.readiness:
   full-quiesced|database-online:
     {state:ready|waiting|needs-setup|needs-recovery,
@@ -677,6 +692,7 @@ requests[]: existing fields plus schedule_kind:full|database|null,
 runs[]: existing fields plus remote_format:plaintext-v1|
         openpgp-symmetric-aes256-seipd-v1|null, key_short:string|null,
         ciphertext_size:number|null, remote_verification_level:string|null,
+        remote_error:string|null (why the last S3 check failed),
         staging_removal_pending:boolean, staging_removal_error:string|null
 ```
 

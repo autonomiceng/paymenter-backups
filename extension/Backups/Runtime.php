@@ -9,7 +9,7 @@ require_once __DIR__ . '/FrameworkStores.php';
 
 final class EngineCommandException extends RuntimeException
 {
-    public function __construct(string $error, public readonly ?string $field = null, public readonly ?string $cause = null)
+    public function __construct(string $error, public readonly ?string $field = null, public readonly ?string $cause = null, public readonly ?string $record = null)
     {
         parent::__construct($error);
     }
@@ -153,6 +153,8 @@ PYTHON;
         $details = ['code' => $code, 'field' => $field, 'cause' => null];
         $cause = self::safeWriterCause(is_array($decoded) ? ($decoded['detail']['writer_cause'] ?? null) : null);
         if ($cause !== null) { $details['cause'] = $cause; }
+        $record = is_array($decoded) ? ($decoded['detail']['record'] ?? null) : null;
+        if (is_string($record) && preg_match('~^(runs|requests)/[A-Za-z0-9_-]{1,100}$~D', $record)) { $details['record'] = $record; }
         return $details;
     }
 
@@ -206,7 +208,7 @@ PYTHON;
         $process->run();
         if (!$process->isSuccessful()) {
             $failure = self::errorDetails($process->getErrorOutput());
-            throw new EngineCommandException($failure['code'], $failure['field'], $failure['cause'] ?? null);
+            throw new EngineCommandException($failure['code'], $failure['field'], $failure['cause'] ?? null, $failure['record'] ?? null);
         }
         return json_decode($process->getOutput(), true, 64, JSON_THROW_ON_ERROR);
     }

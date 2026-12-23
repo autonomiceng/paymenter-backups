@@ -457,6 +457,13 @@ def set_config(args, state, changes):
             **({"local_storage_error": local_storage_error} if local_storage_error else {})}
 
 
+def with_history(state, family, args, records, unreadable):
+    """Live records, one page of history, then {family, id, code} for each record that can't be read."""
+    from .history import recent_page
+    page = recent_page(state, family, args.limit, args.offset)
+    return records + page['items'] + unreadable + [dict(error, family=family) for error in page['errors']]
+
+
 def dispatch(args):
     clean_environment()
     args.app = str(pathlib.Path(args.app).resolve())
@@ -556,13 +563,13 @@ def dispatch(args):
         from .history import maintain
         return maintain(state)
     if command in ("status", "list"):
-        journals = state.journals()
+        unreadable = []
+        journals = state.journals(unreadable=unreadable)
         if command == "list":
-            from .history import recent_page
-            return journals + recent_page(state, 'runs', args.limit, args.offset)['items']
-        return {"installation_uuid": state.uuid, "initialized": state.initialized, "runs": journals,
+            return with_history(state, 'runs', args, journals, unreadable)
+        return {"installation_uuid": state.uuid, "initialized": state.initialized, "runs": journals, "unreadable": unreadable,
                 "unresolved": [item["run_id"] for item in journals if not item.get("service_recovered") and not item.get("recovery_acknowledged")],
-                "maintenance": (state.app / "storage/framework/down").exists(), "requests": list_requests(state, history=False)}
+                "maintenance": (state.app / "storage/framework/down").exists(), "requests": list_requests(state, history=False, unreadable=unreadable)}
     if command == "verify":
         item = artifact_journal(state, args.run_id)
         envelope = load(args) if not item.get("local_complete") and item.get("remote_delivered") else None
@@ -581,8 +588,8 @@ def dispatch(args):
         return recover(state, args.execute, args.auto, args.run_id, args.verb == "acknowledge")
     if command == "requests":
         if args.verb == "list":
-            from .history import recent_page
-            return list_requests(state, history=False) + recent_page(state, 'requests', args.limit, args.offset)['items']
+            unreadable = []
+            return with_history(state, 'requests', args, list_requests(state, history=False, unreadable=unreadable), unreadable)
         if args.verb == "cancel":
             if not args.request_id:
                 raise BackupError("request-id-required")

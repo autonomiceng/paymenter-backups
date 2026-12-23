@@ -59,10 +59,14 @@ namespace {
         public array $fixture;
         private function overview(): array { return $this->fixture; }
         private function configuration(): array { return []; }
+        private function skippedRuns(): array { return $this->fixture['skipped'] ?? []; }
+        // The codes that Setup shows.
+        private function setupGroups(): array { return $this->fixture['setup'] ?? []; }
+        private function hasItem(array $codes, string $code): bool { return in_array($code, $codes, true); }
         private function formValues(): array { return ($this->fixture['settings'] ?? []) + ['retention_keep_full' => 7, 'retention_keep_database' => 24]; }
         private function uploadsToS3(): bool { return $this->fixture['uploads'] ?? true; }
         private function schedulerFresh(): bool { return true; }
-        private function tasksFor(string $id): array { return []; }
+        private function tasksFor(string $id): array { return array_values(array_filter($this->fixture['requests'], static fn ($request) => ($request['run_id'] ?? null) === $id)); }
         private function activeRequest(string $action, ?string $runId = null): ?array { return null; }
         private function moment(?float $timestamp): string { return $timestamp === null ? '—' : 'at ' . $timestamp; }
         private function ago(?float $timestamp): string { return $timestamp === null ? '' : 'ago ' . $timestamp; }
@@ -106,7 +110,7 @@ namespace {
     $page->showDeleted = $input['deleted'] ?? false;
     $table = $page->table(new \Filament\Tables\Table);
     $records = $table->options['records'][0];
-    $result = $records($input['page'] ?? 1, $input['perPage'] ?? 25, $input['search'] ?? null);
+    $result = $records($input['page'] ?? 1, $input['perPage'] ?? 25, $input['search'] ?? null, 'created_at', $input['direction'] ?? null);
     // Linked notes are HTML; tests read their markup.
     $plain = array_map(static fn ($row) => array_map(static fn ($value) => $value instanceof \Illuminate\Contracts\Support\Htmlable ? $value->toHtml() : $value, $row), $result->items);
     $output = ['page' => new \Illuminate\Pagination\LengthAwarePaginator($plain, $result->total, $result->perPage, $result->currentPage), 'paging' => $table->options['paginated'][0]];
@@ -115,6 +119,13 @@ namespace {
     $output['stacked'] = array_key_exists('stackedOnMobile', $table->options);
     // The smallest screen each column shows on; null shows everywhere.
     $output['columns'] = array_map(static fn ($column) => ['name' => $column->args[0], 'from' => $column->options['visibleFrom'][0] ?? null], $table->options['columns'][0]);
+    // Filament draws a cell's status and note only when the cell has a state.
+    $phone = array_values(array_filter($table->options['columns'][0], static fn ($column) => $column->args[0] === 'phone'))[0];
+    $output['phone'] = array_map(static fn ($row) => $phone->options['state'][0]($row) !== null, $result->items);
+    // The rows whose menu offers an upload.
+    $menu = array_values(array_filter($table->options['recordActions'][0], static fn ($action) => $action instanceof \Filament\Actions\ActionGroup))[0]->args[0];
+    $upload = array_values(array_filter($menu, static fn ($action) => $action->args[0] === 'copy'))[0]->options['visible'][0];
+    $output['uploads'] = array_column(array_filter($result->items, $upload), '__key');
     if (isset($input['details'])) {
         $record = array_values(array_filter($result->items, static fn ($row) => $row['__key'] === $input['details']))[0];
         $output['details'] = (fn () => ['line' => (string) $this->detailsLine($record), 'sections' => sections($this->detailsSchema($record))])->call($page);

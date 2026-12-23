@@ -7,13 +7,59 @@ import hashlib
 import contextlib
 import json
 import os
-import pathlib
 import time
 import uuid
 
 from . import artifacts, encryption, remote_artifacts
 from .common import BackupError, atomic_json, read_json
-from .engine import verify
+from .engine import check_archive, verify
+
+# What unpacking says about bytes that are not the backup.
+CONTENT_ERRORS = frozenset(("archive-integrity-failed", "archive-unreadable", "archive-layout-invalid",
+                            "archive-manifest-mismatch", "archive-payload-mismatch"))
+DAMAGED = CONTENT_ERRORS | {"remote-copy-damaged", "remote-archive-size-mismatch", "remote-archive-checksum-mismatch",
+                            "remote-object-too-large", "remote-descriptor-invalid"}
+# A Get can stop for this server's own space, which says nothing about the copy.
+LOCAL = frozenset(("local-byte-budget-exceeded", "disk-reserve-exceeded", "local-storage-not-ready"))
+
+
+def absent(error):
+    return getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound")
+
+
+def read_error(error):
+    """Name a failed S3 read. Errors raised here already say their cause."""
+    if isinstance(error, BackupError):
+        return error
+    return BackupError("remote-copy-missing" if absent(error) else "remote-check-failed")
+
+
+def remote_state(code):
+    """What a failed check says about the S3 copy."""
+    return "missing" if code == "remote-copy-missing" else "damaged" if code in DAMAGED else "unknown"
+
+
+def save_check(state, item, error=None, proof=None):
+    """Save what a check of the S3 copy found and return the copy's status.
+
+    A full check (read, decrypt, compare) that works passes its proof. Any check
+    with an error ends the proof. A look at sizes that finds nothing wrong
+    changes no other check's result, except that a copy that came back is unchecked.
+    """
+    known = item.get("remote_observation") or {}
+    if error is None and proof is None and known.get("error") and not item.get("remote_verification"):
+        if known["error"] not in ("remote-copy-missing", "remote-copy-damaged"):
+            return known["status"]
+        error = BackupError("remote-copy-unknown")
+    status = remote_state(error.code) if error else "delivered" if proof else "present"
+    item["remote_observation"] = {"status": status, "checked_at": time.time(), **({"error": error.code} if error else {})}
+    if error or proof:
+        item["remote_verification"] = {} if error else {"verified_at": time.time(), **proof}
+    # Cleanup's note about an S3 check is over once a check works.
+    if error is None and (item.get("retention_error") or {}).get("code", "").startswith(("remote-", "archive-")):
+        item.pop("retention_error")
+    state.save(item)
+    return status
 
 
 def clean_environment():
@@ -100,51 +146,48 @@ def remote_readiness(state, envelope, item):
 
 
 def observe_remote(state, envelope, item):
-    """Cheap pair presence and bounded manifest proof; archive bytes stay unread."""
+    """Check sizes and the small description file. The archive stays unread."""
     remote = item.get("remote") or item["delivery_intent"]
     if remote_artifacts.format_of(remote) == encryption.FORMAT:
-        return remote_artifacts.observe(state, envelope, item)
-    manifest = owned_manifest(state, item)
+        objects = {remote["archive_key"]: remote["archive_ciphertext"], remote["recovery_key"]: remote["recovery_ciphertext"],
+                   remote["manifest_key"]: remote["descriptor_digest"]}
+    else:
+        manifest = owned_manifest(state, item)
+        objects = {remote["archive_key"]: manifest["archive"],
+                   remote["manifest_key"]: remote_artifacts.digest(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")}
     s3 = client(envelope)
-    expected = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
-    result = "present"
     try:
-        for key, length in ((remote["archive_key"], manifest["archive"]["size"]), (remote["manifest_key"], len(expected))):
-            try:
-                size = s3.head_object(Bucket=remote["bucket"], Key=key)["ContentLength"]
-            except Exception as error:
-                if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-                    result = "missing"
-                    break
-                raise
-            if size != length:
-                result = "damaged"
-                break
-        if result == "present" and hash_or_missing(s3, remote["bucket"], remote["manifest_key"], len(expected)) != (hashlib.sha256(expected).hexdigest(), len(expected)):
-            result = "damaged"
-        item["remote_observation"] = {"status": result, "checked_at": time.time()}
-        if result != "present":
-            item.pop("remote_verification", None)
-        state.save(item)
-        return result
+        for key, expected in objects.items():
+            if s3.head_object(Bucket=remote["bucket"], Key=key)["ContentLength"] != expected["size"]:
+                raise BackupError("remote-copy-damaged")
+        description = objects[remote["manifest_key"]]
+        if whole_hash(s3, remote["bucket"], remote["manifest_key"], description["size"]) != (description["sha256"], description["size"]):
+            raise BackupError("remote-copy-damaged")
     except Exception as error:
-        code = error.code if isinstance(error, BackupError) else "remote-check-failed"
-        item["remote_observation"] = {"status": "unknown", "checked_at": time.time(), "error": code}
-        state.save(item)
-        raise BackupError(code) from None
+        error = read_error(error)
+        if remote_state(error.code) == "unknown":
+            raise error from None
+        return save_check(state, item, error)
+    return save_check(state, item)
 
 
 class RemoteReader:
     """Hash and bound each remote read, including bytes left after tar EOF."""
     def __init__(self, s3, remote, archive):
-        self.body = s3.get_object(Bucket=remote["bucket"], Key=remote["archive_key"])["Body"]
+        try:
+            self.body = s3.get_object(Bucket=remote["bucket"], Key=remote["archive_key"])["Body"]
+        except Exception as error:
+            raise read_error(error) from None
         self.expected = archive
         self.hasher = hashlib.sha256()
         self.size = 0
 
     def read(self, size=-1):
         maximum = min(1024 * 1024, self.expected["size"] - self.size + 1)
-        data = self.body.read(maximum if size < 0 else min(size, maximum))
+        try:
+            data = self.body.read(maximum if size < 0 else min(size, maximum))
+        except Exception as error:
+            raise read_error(error) from None
         self.size += len(data)
         if self.size > self.expected["size"]:
             raise BackupError("remote-archive-size-mismatch")
@@ -159,7 +202,8 @@ class RemoteReader:
 
     def __exit__(self, kind, value, traceback):
         try:
-            if kind is None:
+            # Unpacking can fail because of the bytes or the tools here. The rest of the bytes settle which.
+            if kind is None or getattr(value, "code", None) in CONTENT_ERRORS | {"archive-decryption-failed"}:
                 for _ in iter(lambda: self.read(1024 * 1024), b""):
                     pass
                 if (self.size, self.hasher.hexdigest()) != (self.expected["size"], self.expected["sha256"]):
@@ -169,125 +213,47 @@ class RemoteReader:
 
 
 @contextlib.contextmanager
-def checked_remote(state, envelope, item, record=False, directory=None, directory_fd=None):
-    """Bounded private spool, complete object/manifest/archive check, no publication."""
-    from .engine import DiskReserve, check_archive, output_limit, space
-    if remote_artifacts.format_of(item.get("remote") or item.get("delivery_intent") or {}) == encryption.FORMAT:
-        with remote_artifacts.checked_remote(state, envelope, item, record, directory, directory_fd) as result:
-            yield result
-        return
+def open_plaintext(s3, remote, manifest):
+    """Yield the archive stream of an unencrypted copy once its manifest in S3 matches."""
+    expected = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+    found = hash_or_missing(s3, remote["bucket"], remote["manifest_key"], artifacts.MANIFEST_LIMIT)
+    if found != (hashlib.sha256(expected).hexdigest(), len(expected)):
+        raise BackupError("remote-copy-missing" if found is None else "remote-copy-damaged")
+    with RemoteReader(s3, remote, manifest["archive"]) as archive:
+        yield archive
+
+
+def checked_remote(state, envelope, item, record=False, save=None):
+    """Read and check one whole S3 copy, encrypted or not, and return its manifest.
+
+    Retrieval passes save(stream, manifest) to keep the plaintext it reads, and
+    checks that file itself. Every other caller checks the archive in the stream.
+    """
+    remote = item.get("remote") or item.get("delivery_intent") or {}
+    encrypted = remote_artifacts.format_of(remote) == encryption.FORMAT
     if not scope_matches(state, envelope, item):
         raise BackupError("remote-scope-changed" if (item.get("remote") or {}).get("scope") else "remote-location-unbound")
     manifest = owned_manifest(state, item)
-    remote = item.get("remote") or item["delivery_intent"]
-    s3 = client(envelope)
-    temporary = pathlib.Path(directory) / (".remote-" + uuid.uuid4().hex + ".partial") if directory else None
-    temporary_fd = None
-    status = "unknown"
     try:
-        expected = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
-        manifest_hash = hash_or_missing(s3, remote["bucket"], remote["manifest_key"], artifacts.MANIFEST_LIMIT)
-        if manifest_hash != (hashlib.sha256(expected).hexdigest(), len(expected)):
-            status = "missing" if manifest_hash is None else "damaged"
-            raise BackupError("remote-copy-" + status)
-        if not directory:
-            try:
-                check_archive(lambda: RemoteReader(s3, remote, manifest["archive"]), manifest)
-            except Exception as error:
-                if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-                    status = "missing"
-                    raise BackupError("remote-copy-missing") from None
-                status = "damaged"
-                raise
-            status = "delivered"
-            if record:
-                item["remote_observation"] = {"status": status, "checked_at": time.time()}
-                item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"]}
-                state.save(item)
-            yield None, manifest
-            return
-        available = output_limit(state, envelope["settings"], pathlib.Path(directory))
-        if manifest["archive"]["size"] > available:
-            raise BackupError("local-byte-budget-exceeded")
-        try:
-            body = s3.get_object(Bucket=remote["bucket"], Key=remote["archive_key"])["Body"]
-        except Exception as error:
-            if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-                status = "missing"
-                raise BackupError("remote-copy-missing") from None
-            raise
-        hasher = hashlib.sha256()
-        size = 0
-        try:
-            if directory_fd is None:
-                raise BackupError("artifact-location-invalid")
-            item["retrieve_work"] = {"temporary": temporary.name, "scope": remote["scope"], "identity": None}
-            state.save(item)
-            temporary_fd = os.open(temporary.name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory_fd)
-            item["retrieve_work"]["identity"] = artifacts.identity(os.fstat(temporary_fd))
-            state.save(item)
-            reserve = DiskReserve(state, envelope["settings"], pathlib.Path(directory))
-            with os.fdopen(os.dup(temporary_fd), "wb") as output:
-                for chunk in iter(lambda: body.read(1024 * 1024), b""):
-                    size += len(chunk)
-                    if size > manifest["archive"]["size"] or size > available:
-                        raise BackupError("remote-archive-size-mismatch")
-                    output.write(chunk)
-                    output.flush()
-                    reserve.check(size)
-                    hasher.update(chunk)
-                output.flush()
-                os.fsync(output.fileno())
-            reserve.check(size, force=True)
-        finally:
-            body.close()
-        if (hasher.hexdigest(), size) != (manifest["archive"]["sha256"], manifest["archive"]["size"]):
-            status = "damaged"
-            raise BackupError("remote-archive-checksum-mismatch")
-        def reader():
-            os.lseek(temporary_fd, 0, os.SEEK_SET)
-            return os.fdopen(os.dup(temporary_fd), "rb")
-        check_archive(reader, manifest)
-        checked_identity = artifacts.identity(os.fstat(temporary_fd))
-        if artifacts.identity(os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)) != checked_identity:
-            raise BackupError("retrieve-spool-changed")
-        item["retrieve_work"]["verified_identity"] = checked_identity
-        state.save(item)
-        space(state, envelope["settings"])
-        status = "delivered"
-        if record:
-            item["remote_observation"] = {"status": status, "checked_at": time.time()}
-            item["remote_verification"] = {"verified_at": time.time(), "source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"]}
-            state.save(item)
-        yield temporary, manifest
-    except BackupError as error:
-        if record:
-            item["remote_observation"] = {"status": status if status != "unknown" else "unknown", "checked_at": time.time(), "error": error.code}
-            item.pop("remote_verification", None)
-            state.save(item)
-        raise
-    except Exception:
-        if record:
-            item["remote_observation"] = {"status": "unknown", "checked_at": time.time(), "error": "remote-check-failed"}
-            item.pop("remote_verification", None)
-            state.save(item)
-        raise BackupError("remote-check-failed") from None
-    finally:
-        work_done = temporary is None
-        if temporary:
-            if directory_fd is not None:
+        s3 = client(envelope)
+        with (remote_artifacts.open_encrypted(state, envelope, item, s3, remote, manifest) if encrypted
+                else open_plaintext(s3, remote, manifest)) as archive:
+            if save is None:
+                check_archive(lambda: contextlib.nullcontext(archive), manifest)
+            else:
                 try:
-                    named = os.stat(temporary.name, dir_fd=directory_fd, follow_symlinks=False)
-                    if temporary_fd is not None and artifacts.identity(named) == artifacts.identity(os.fstat(temporary_fd)):
-                        os.unlink(temporary.name, dir_fd=directory_fd)
-                        work_done = True
-                except FileNotFoundError:
-                    work_done = True
-        if temporary_fd is not None:
-            os.close(temporary_fd)
-        if work_done and directory is not None and item.get("retrieve_work", {}).get("temporary") == temporary.name:
-            item.pop("retrieve_work", None)
-            state.save(item)
+                    save(archive, manifest)
+                except OSError:
+                    raise BackupError("local-storage-not-ready") from None
+    except Exception as error:
+        error = read_error(error)
+        if record and error.code not in LOCAL:
+            save_check(state, item, error)
+        raise error from None
+    if record:
+        save_check(state, item, proof={"source": "s3-verify", "sha256": manifest["archive"]["sha256"], "scope": remote["scope"],
+                                       **({"level": "restore", "format": encryption.FORMAT, "key_fingerprint": remote["key_fingerprint"]} if encrypted else {})})
+    return manifest
 
 
 def whole_hash(s3, bucket, key, limit=None):
@@ -355,7 +321,6 @@ def recover_legacy_delivery_source(state, item):
     intent = item.get("retention_delete_intent")
     if not intent or item.get("copy_state_version") == 2 or item.get("retained_deleted"):
         return
-    from .engine import check_archive
     manifest = intent.get("manifest")
     artifacts.validate_manifest(state, item, manifest)
     location = artifacts.locations(state, item)
@@ -419,8 +384,7 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None):
         if envelope['settings']['destination'] == 's3' and item.get('remote_delivered') and scope_matches(state, envelope, item):
             # Remote-only retries cannot require a local source.
             try:
-                with checked_remote(state, envelope, item, record=True):
-                    pass
+                checked_remote(state, envelope, item, record=True)
             except BackupError:
                 if not item.get('local_complete') or item.get('staging_removal_intent'):
                     raise
@@ -486,6 +450,7 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
         encoded = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
         target = {"bucket": bucket, "archive_key": archive_key, "manifest_key": manifest_key,
                   "scope": remote_scope(state, envelope)}
+        proof = {"source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}
         recorded = journal.get("delivery_intent") or journal.get("remote")
         if recorded:
             if any(recorded.get(key) != target[key] for key in ("bucket", "archive_key", "manifest_key")) or (recorded.get("scope") and recorded["scope"] != target["scope"]):
@@ -514,10 +479,9 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
                     verified = whole_hash(s3, bucket, archive_key, limit=manifest["archive"]["size"]) == (manifest["archive"]["sha256"], manifest["archive"]["size"])
                     verified = verified and whole_hash(s3, bucket, manifest_key, limit=len(encoded)) == (hashlib.sha256(encoded).hexdigest(), len(encoded))
                     if verified:
-                        journal.update({"remote": dict(target, delivered_at=time.time()), "remote_observation": {"status": "delivered", "checked_at": time.time()},
-                                        "remote_verification": {"verified_at": time.time(), "source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}})
+                        journal["remote"] = dict(target, delivered_at=time.time())
                         journal.pop("delivery_intent", None)
-                        state.save(journal)
+                        save_check(state, journal, proof=proof)
                         return {"run_id": run_id, "remote_delivered": True, "already_delivered": True}
                 except Exception:
                     pass
@@ -536,17 +500,13 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
                      and item["remote"].get("manifest_key") == base + item["run_id"] + ".manifest.json"]
             if not newer:
                 publish_pointer(state, s3, dict(journal, remote=target))
-            journal.update({"remote_delivered": True, "delivery_error": None,
-                            "remote": dict(target, delivered_at=time.time()),
-                            "remote_observation": {"status": "delivered", "checked_at": time.time()},
-                            "remote_verification": {"verified_at": time.time(), "source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}})
+            journal.update({"remote_delivered": True, "delivery_error": None, "remote": dict(target, delivered_at=time.time())})
             journal.pop("delivery_intent", None)
             journal.pop("remote_pruned", None)
-            state.save(journal)
+            save_check(state, journal, proof=proof)
             return {"run_id": run_id, "remote_delivered": True}
         except Exception as error:
             journal["delivery_error"] = error.code if isinstance(error, BackupError) else "s3-delivery-failed"
-            journal["remote_observation"] = {"status": "unknown", "checked_at": time.time(), "error": journal["delivery_error"]}
             state.save(journal)
             raise BackupError(journal["delivery_error"]) from None
 
@@ -591,7 +551,7 @@ def _destination_test(state, envelope):
         try:
             s3.delete_object(Bucket=bucket, Key=key)
         except Exception:
-            failure = "destination-probe-cleanup-failed"
+            failure = failure or "destination-probe-cleanup-failed"
     if failure:
         raise BackupError(failure)
     return {"destination": "s3", "destination_id": destination_id(state, envelope), "verified": True, "format": remote_artifacts.PLAINTEXT}
@@ -614,7 +574,7 @@ def publish_pointer(state, s3, item):
     try:
         body = s3.get_object(Bucket=bucket, Key=key)['Body']
     except Exception as error:
-        if getattr(error, 'response', {}).get('Error', {}).get('Code') not in ('NoSuchKey', '404', 'NotFound'):
+        if not absent(error):
             raise
     else:
         try:
@@ -649,6 +609,6 @@ def hash_or_missing(s3, bucket, key, limit=None):
     try:
         return whole_hash(s3, bucket, key, limit=limit)
     except Exception as error:
-        if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+        if absent(error):
             return None
         raise

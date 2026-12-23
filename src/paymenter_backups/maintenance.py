@@ -556,9 +556,8 @@ def recover(state, execute=False, auto=False, run_id=None, acknowledge=False):
     if not state.initialized:
         return results
     with state.lock(create=execute or auto or acknowledge):
-        for journal in state.journals():
-            if run_id and journal["run_id"] != run_id:
-                continue
+        # A named run needs only its own record: its cleanup proves every marker it removes.
+        for journal in state.journals(run_id):
             if journal.get("service_recovered") or journal.get("recovery_acknowledged"):
                 continue
             item = {"run_id": journal["run_id"], "phase": journal["phase"], "action": "inspect"}

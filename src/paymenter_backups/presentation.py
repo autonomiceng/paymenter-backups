@@ -70,7 +70,7 @@ def run_entry(state, item, active_runs, envelope=None):
              "finished_at": number(item.get("finished_at")), "mode": code(item.get("mode")),
              "status": status, "phase": code(item.get("phase")), "error": code(item.get("error")),
              "recovery_error": code(item.get("recovery_error")), "size": None, "download": None,
-             "local": False, "remote": "none", "delivery_error": code(item.get("delivery_error")),
+             "local": False, "remote": "none", "remote_error": None, "delivery_error": code(item.get("delivery_error")),
              "verified_at": None, "verification_source": None,
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id"))}
@@ -88,6 +88,7 @@ def run_entry(state, item, active_runs, envelope=None):
     entry['staging_removal_pending'] = bool(item.get('staging_removal_intent'))
     entry["local_download_until"] = number(item.get("local_download_until"))
     entry["retention_error"] = code((item.get("retention_error") or {}).get("code"))
+    entry["delete_error"] = code(item["delete_intent"].get("error")) if status == "delete-interrupted" else None
     entry["remote_checked_at"] = number((item.get("remote_observation") or {}).get("checked_at"))
     verification = item.get("verification")
     if not item.get("local_complete"):
@@ -113,6 +114,7 @@ def run_entry(state, item, active_runs, envelope=None):
     if item.get("remote_delivered"):
         from .storage import remote_readiness
         entry["remote"] = code(remote_readiness(state, envelope, item))
+        entry["remote_error"] = code((item.get("remote_observation") or {}).get("error"))
         if not item.get("local_complete"):
             entry["size"] = number(((item.get("manifest") or {}).get("archive") or {}).get("size"))
             entry["download"] = "retrieve" if envelope is not None and entry["remote"] in ("delivered", "present") else None
@@ -127,10 +129,10 @@ def run_entry(state, item, active_runs, envelope=None):
     return entry
 
 
-def request_entry(item, state=None, envelope=None, destination_binding=None):
+def request_entry(item):
     arguments = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
     result = item.get("result") if isinstance(item.get("result"), dict) else {}
-    entry = {"request_id": identifier(item.get("request_id")), "action": code(item.get("action")),
+    return {"request_id": identifier(item.get("request_id")), "action": code(item.get("action")),
             "status": code(item.get("status")), "created_at": number(item.get("created_at")),
             "finished_at": number(item.get("finished_at") or item.get("updated_at")),
             "attempts": number(item.get("attempts")), "error": code(item.get("error")),
@@ -138,14 +140,9 @@ def request_entry(item, state=None, envelope=None, destination_binding=None):
             "scheduled": bool(item.get("slot")), "slot_at": number(item.get("slot_at")),
             "actor": arguments.get("actor") if type(arguments.get("actor")) is int else None,
             "location": code(arguments.get("location")),
-            "result_destination_id": identifier(result.get("destination_id")),
-            "skipped_count": len(result["skipped"]) if isinstance(result.get("skipped"), list) else None,
             "result_run_id": identifier(result.get("run_id")),
             "schedule_kind": item.get("schedule_kind") if item.get("schedule_kind") in ("full", "database") else None,
             "covered_by": identifier(item.get("covered_by"))}
-    if item.get("action") == "destination-test":
-        entry["result_verified"] = destination_test_current(state, envelope, item, result, destination_binding)
-    return entry
 
 
 def destination_credentials_marker(state, envelope):
@@ -185,10 +182,28 @@ def destination_test_binding(state, envelope):
 
 def destination_test_current(state, envelope, item, result, destination_binding=None):
     """A test badge proves its current provider, credentials, format and acknowledged key."""
-    if item.get("status") != "complete" or result.get("verified") is not True:
-        return False
+    return (item.get("status") == "complete" and result.get("verified") is True and destination_test_matches(result,
+        destination_binding if destination_binding is not None else destination_test_binding(state, envelope)))
+
+
+def storage_test(state, envelope, binding):
+    """The storage test that counts: the newest finished one of the current destination, else the newest, whose error
+    is then the key problem, if any. A later failure ends an earlier pass. A waiting test ends nothing."""
+    waiting, newest, result = False, {}, "none"
+    for item in iter_evidence(state, actions=("destination-test",), statuses=(*ACTIVE, "complete", "failed"), unreadable=[]):
+        if item["status"] in ACTIVE:
+            waiting = True
+        elif destination_test_matches(item.get("result") or {}, binding):
+            newest, result = item, "passed" if destination_test_current(state, envelope, item, item["result"], binding) else "failed"
+            break
+        elif not newest:
+            newest, result = dict(item, error=(binding.get("key_status") or {}).get("code")), "stale"
+    return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}
+
+
+def destination_test_matches(result, binding):
+    """Whether a passed or failed test used the current provider, credentials, format and key."""
     from . import encryption, remote_artifacts
-    binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
     if (not binding or result.get("destination") != binding["destination"]
             or result.get("destination_id") != binding["destination_id"]):
         return False
@@ -350,7 +365,7 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
     result['installation'] = installation_check(state, envelope, inventory=jobs, mode_readiness=result['readiness'],
         destination_binding=destination_binding, encryption_key_status={'code': result['encryption']['readiness_code']})
     if state.root.exists():
-        used = storage_usage(state, settings)
+        used = storage_usage(state, settings, unreadable=[])
         result["space"]["used"] = used
         result["space"]["state"] = "full" if used >= settings["local_byte_budget"] else "ok"
     result["retention"]["pending"] = {kind: {"local": None, "s3": None} for kind in ("full", "database")}
@@ -360,7 +375,8 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
     try:
         private_file(state.root / "retention.json")
         summary = read_json(state.root / "retention.json")
-        result["retention"]["last_apply"] = {key: number(summary.get(key)) for key in ("at", "skipped_count", "local_removed", "s3_removed")}
+        result["retention"]["last_apply"] = {**{key: number(summary.get(key)) for key in ("at", "local_removed", "s3_removed")},
+                                             "error": code(summary.get("error")), "skipped": [identifier(run) for run in summary.get("skipped", [])]}
     except (OSError, BackupError):
         pass
     if state.initialized and error is None:
@@ -440,15 +456,16 @@ def database_job_coordination(state):
 
 
 def overview(state, envelope=None, error=None, writer_cause=None):
-    journals = state.journals() if state.initialized else []
-    requests = list_requests(state, history=False) if state.initialized else []
+    unreadable = []
+    journals = state.journals(unreadable=unreadable) if state.initialized else []
+    requests = list_requests(state, history=False, unreadable=unreadable) if state.initialized else []
     from .history import recent_page, recent_index
     page = recent_page(state, 'requests') if state.initialized else {'items': [], 'errors': []}
     requests += page['items']
     active_runs = {(item.get("action"), (item.get("arguments") or {}).get("run_id")) for item in requests if item.get("status") in ACTIVE}
     runs = sorted((run_entry(state, item, active_runs, envelope) for item in journals), key=lambda item: item["created_at"] or 0, reverse=True)
     destination_binding = destination_test_binding(state, envelope)
-    ordered = sorted((request_entry(item, state, envelope, destination_binding) for item in requests), key=lambda item: item["created_at"] or 0, reverse=True)
+    ordered = sorted((request_entry(item) for item in requests), key=lambda item: item["created_at"] or 0, reverse=True)
     active = [item for item in ordered if item["status"] in ACTIVE]
     recent = [item for item in ordered if item["status"] not in ACTIVE][:REQUEST_HISTORY]
     pending_s3 = [item for item in journals if item.get("local_complete") and not item.get("remote_delivered") and not item.get("remote_pruned") and not item.get("retained_deleted")]
@@ -462,7 +479,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
     from .history import TERMINAL
     # A request that finished before the last recovered capture cannot carry a later wait time.
     wait_evidence = iter_evidence(state, actions={'run'}, statuses=set(ACTIVE) | TERMINAL | {'failed'},
-                                  terminal_after=recovered_capture_at(journals)) if state.initialized else ()
+                                  terminal_after=recovered_capture_at(journals), unreadable=[]) if state.initialized else ()
     return {"schema_version": 1, "generated_at": time.time(), "initialized": state.initialized,
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
             "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
@@ -470,7 +487,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
                                             writer_cause=writer_cause, destination_binding=destination_binding), "runs": runs,
             "last_good": last_good,
             "recent_runs": [{'run_id': row['id'], 'created_at': row['created_at']} for row in recent_index(state, 'runs') if row['id'] is not None] if state.initialized else [],
-            "history_errors": page['errors'],
+            "history_errors": page['errors'], "unreadable": unreadable,
             "job_wait_overdue": job_wait_overdue(wait_evidence, journals, time.time()),
             "database_job_coordination": database_job_coordination(state),
             "s3_pending": {"count": len(pending_s3) if envelope and envelope["settings"]["destination"] == "s3" else 0,

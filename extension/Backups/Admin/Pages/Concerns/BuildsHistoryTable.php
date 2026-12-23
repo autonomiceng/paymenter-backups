@@ -46,6 +46,7 @@ trait BuildsHistoryTable
         $uploads = $this->uploadsToS3();
         $running = false;
         $runs = array_merge($this->overview()['runs'], $extraRuns);
+        $skipped = $this->skippedRuns();
         foreach ($runs as $run) {
             if ($run['request_id']) { $started[$run['request_id']] = true; }
             $running = $running || $run['status'] === 'running';
@@ -65,7 +66,7 @@ trait BuildsHistoryTable
             };
             $rows[] = ['__key' => 'request-' . $request['request_id'], 'kind' => 'request', 'request_id' => $request['request_id'],
                 'created_at' => $request['created_at'], 'type' => Messages::type($request['mode'] ?: ($this->configuration()['mode'] ?? null)), 'origin' => $request['scheduled'] ? 'Schedule' : 'Staff',
-                'size' => null, 'size_label' => '—', 'status_label' => $label, 'status_color' => $color, 'detail' => $detail, 'location' => '—',
+                'size' => null, 'size_label' => '—', 'status_label' => $label, 'status_color' => $color, 'detail' => $this->linkedNote($detail), 'location' => '—',
                 'cancel_request' => in_array($request['status'], ['pending', 'deferred'], true) ? $request['request_id'] : null,
                 'run_id' => null, 'run' => null];
         }
@@ -73,7 +74,7 @@ trait BuildsHistoryTable
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
             [$label, $color] = Messages::runStatus($run);
             $detail = Messages::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads]);
-            $cancel = null;
+            $cancel = $failed = null;
             $tasks = $this->tasksFor($run['run_id']);
             $active = array_values(array_filter($tasks, static fn ($task) => in_array($task['status'], self::ACTIVE, true)));
             if ($active) {
@@ -83,26 +84,33 @@ trait BuildsHistoryTable
                 }
                 $detail = Messages::taskProgress($task['action'], $task['status']) . ($detail ? ' ' . $detail : '');
                 if (in_array($task['status'], ['pending', 'deferred'], true)) { $cancel = $task['request_id']; }
-            } elseif ($run['status'] === 'ready') {
-                // Only the newest finished delete matters; a later success hides an older failure.
-                $latest = null;
-                foreach ($tasks as $task) {
-                    if ($task['action'] === 'delete' && ($latest === null || $task['created_at'] > $latest['created_at'])) { $latest = $task; }
-                }
-                if ($latest && $latest['status'] === 'failed') { $detail = 'The last deletion didn\'t finish. ' . Messages::error($latest['error']); }
-            }
-            // "Settings" in an upload failure's next step links to the S3 settings.
-            if ($run['remote'] === 'failed' && is_string($detail) && str_contains($detail, ' in Settings,')) {
-                $detail = new HtmlString(str_replace(' in Settings,', ' in <a class="underline" href="' . e($this->settingsUrl('s3')) . '">Settings</a>,', e($detail)));
+            } elseif (in_array($run['status'], ['ready', 'damaged'], true)) {
+                // Only the newest finished task matters; a later success hides an older failure.
+                $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
+                usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
+                $note = ($done[0]['status'] ?? null) === 'failed' ? Messages::failedTask($done[0], $run) : null;
+                if ($note !== null) { [$detail, $failed] = [$note, $done[0]]; }
             }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color,
-                'detail' => $detail, 'location' => Messages::location($run), 'cancel_request' => $cancel,
-                'run_id' => $run['run_id'], 'run' => $run];
+                'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel, 'failed_task' => $failed,
+                'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
-        usort($rows, static fn ($a, $b) => ($b['created_at'] ?? 0) <=> ($a['created_at'] ?? 0));
+        foreach ($this->overview()['unreadable'] ?? [] as $record) {
+            $rows[] = self::unreadableHistoryRow($record['id'], null, $record['code'], $record['family'] === 'runs' ? 'Backup ID' : 'Task ID',
+                $this->hasItem($this->setupGroups(), $record['code']) ? '#setup' : null);
+        }
+        usort($rows, static fn ($a, $b) => ($b['created_at'] ?? INF) <=> ($a['created_at'] ?? INF));
         return $rows;
+    }
+
+    /** A setting named in a note's next step links to where it is changed. */
+    private function linkedNote(string|HtmlString|null $note): string|HtmlString|null
+    {
+        if (!is_string($note) || !preg_match('/(?<=lower )Keep free|(?<=in )Settings(?=,)/', $note, $found)) { return $note; }
+        $anchor = $found[0] === 'Keep free' ? 'settingsForm.minimum_free_bytes' : (str_contains($note, 'Settings, This server') ? 'storage' : 's3');
+        return new HtmlString(str_replace($found[0], '<a class="underline" href="' . e($this->settingsUrl($anchor)) . '">' . $found[0] . '</a>', e($note)));
     }
 
     private function schedulerWaitLine(): \Illuminate\Support\HtmlString
@@ -146,7 +154,9 @@ trait BuildsHistoryTable
         foreach ($recent as $entry) {
             $rows[] = ['__key' => $entry['run_id'], 'created_at' => $entry['created_at'], 'history_pending' => true];
         }
-        usort($rows, static fn ($a, $b) => (($b['created_at'] ?? 0) <=> ($a['created_at'] ?? 0)) ?: strcmp($b['__key'], $a['__key']));
+        // An unreadable record has no time, and it stops new backups, so it comes first in either order.
+        $first = $ascending ? -INF : INF;
+        usort($rows, static fn ($a, $b) => (($b['created_at'] ?? $first) <=> ($a['created_at'] ?? $first)) ?: strcmp($b['__key'], $a['__key']));
         if ($ascending) { $rows = array_reverse($rows); }
         $total = count($rows);
         $rows = array_slice($rows, ($page - 1) * $perPage, $perPage);
@@ -159,11 +169,12 @@ trait BuildsHistoryTable
         return new LengthAwarePaginator($rows, $total, $perPage, $page);
     }
 
-    private static function unreadableHistoryRow(string $id, ?float $createdAt): array
+    /** $fix is where the page already shows the reason and what to do. Without one, the note says it. */
+    private static function unreadableHistoryRow(string $id, ?float $createdAt, string $code = 'state-unreadable', string $name = 'Backup ID', ?string $fix = null): array
     {
         return ['__key' => $id, 'kind' => 'history-error', 'run_id' => null, 'run' => null,
             'request_id' => null, 'created_at' => $createdAt, 'type' => 'Unknown', 'origin' => null,
-            'status_label' => 'Unreadable', 'status_color' => 'danger', 'detail' => Messages::error('state-unreadable') . ' Backup ID: ' . $id,
+            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Messages::error($code)) . '<br>') . $name . ': ' . e($id)),
             'size' => null, 'size_label' => '—', 'location' => '—', 'cancel_request' => null];
     }
 
@@ -175,7 +186,7 @@ trait BuildsHistoryTable
             ->description(fn () => $this->hasActiveWork() ? 'Updates every 5 seconds while a backup runs' : null)
             ->records(function (int|string $page, int|string $recordsPerPage, ?string $search, ?string $sortColumn = null, ?string $sortDirection = null) {
                 return $this->historyPage(max(1, (int) $page), max(1, (int) $recordsPerPage), $search,
-                    $sortColumn === 'created_at' && $sortDirection === 'asc');
+                    $sortDirection === 'asc');
             })
             ->paginated([25, 50, 100])->defaultPaginationPageOption(25)
             ->searchable()->searchPlaceholder('Search backup ID')
@@ -183,7 +194,9 @@ trait BuildsHistoryTable
             ->columnManagerTriggerAction(fn (Action $action) => $action->label('Columns')->button())
             // Merge, so the skin's shared table class set for every table stays.
             // On phones the rows stay rows: the table scrolls sideways inside its card, never the page.
-            ->extraAttributes(['class' => 'backups-own-table backups-history'], merge: true)
+            ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history',
+                // The browser looks for #history while the tab is still hidden, so the table goes there itself.
+                'x-init' => "location.hash === '#history' && setTimeout(() => \$el.scrollIntoView())"], merge: true)
             // No polling while a dialog is open: it would re-render the dialog, including a shown recovery key.
             ->poll(fn () => $this->hasActiveWork() && !$this->mountedActions ? '5s' : null)
             ->headerActions([
@@ -192,13 +205,18 @@ trait BuildsHistoryTable
                     ->action(function () { $this->showDeleted = !$this->showDeleted; $this->resetPage(); }),
             ])
             ->columns([
-                TextColumn::make('created_at')->label('Started')->sortable()
+                TextColumn::make('created_at')->label('Started')->visibleFrom('sm')->sortable()
                     ->formatStateUsing(fn ($state) => $this->moment($state)),
-                // Every column shows on phones, so the kind of backup stays in view.
+                // A phone shows the date, status and note together; the other columns stay a slide away.
+                TextColumn::make('phone')->label('Started')->hiddenFrom('sm')->sortable()
+                    // A cell with no state shows no status or note either.
+                    ->state(fn (array $record) => $record['created_at'] ?? '—')->formatStateUsing(fn (array $record) => $this->moment($record['created_at']))
+                    ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record, 'tone' => StatusTone::forLabel($record['status_label'])]))
+                    ->extraAttributes(['style' => 'width: calc(100vw - 4rem); white-space: normal']),
                 TextColumn::make('type')->label('Type')->toggleable(),
-                TextColumn::make('status_label')->label('Status')->badge()->color(fn (array $record) => $record['status_color'])
-                    ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => StatusTone::forLabel($record['status_label'])])->toggleable(),
-                TextColumn::make('detail')->label('Note')->wrap()->toggleable(),
+                TextColumn::make('status_label')->label('Status')->badge()->color(fn (array $record) => $record['status_color'])->url(fn (array $record) => $record['status_url'] ?? null)
+                    ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => StatusTone::forLabel($record['status_label'])])->visibleFrom('sm')->toggleable(),
+                TextColumn::make('detail')->label('Note')->wrap()->visibleFrom('sm')->toggleable(),
                 TextColumn::make('size_label')->label('Size')->alignEnd()->extraCellAttributes(['class' => 'tabular-nums'])->toggleable(),
                 TextColumn::make('location')->label('Location')->toggleable(),
                 TextColumn::make('origin')->label('Started by')->toggleable(isToggledHiddenByDefault: true),
@@ -243,7 +261,9 @@ trait BuildsHistoryTable
                         ->visible(fn (array $record) => $isRun($record) && self::verifiesInMenu($record['run']) && !$this->activeRequest('verify', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('verify', ['run_id' => $record['run_id']], 'Verification queued')),
                     Action::make('copy')->label('Upload to S3')->icon('ri-upload-cloud-2-line')
+                        // A new upload never replaces an encrypted copy, so it can't repair one.
                         ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$inS3($record)
+                            && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
                             && $record['run']['remote'] !== 'failed' && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
                     Action::make('cancelTask')->label(fn (array $record) => 'Cancel ' . strtolower($this->pendingTaskLabel($record)))->icon('ri-close-circle-line')
@@ -368,6 +388,8 @@ trait BuildsHistoryTable
             $run === null => $record['detail'],
             $record['status_label'] === 'Verified' && $run['verified_at'] => new HtmlString(e($run['verification_source'] === 'capture' ? 'Checked when it was made, ' : 'Checked ') . $this->moment($run['verified_at']) . '.'),
             $run['status'] === 'failed' && $took !== null => 'Stopped after ' . $took . '.',
+            // What went wrong says it, right below.
+            ($record['failed_task'] ?? $run['delete_error'] ?? null) !== null => null,
             default => $record['detail'],
         };
         return Head::make('Details', Reader::Staff)->badge($record['status_label'], $record['status_color'], $sentence)->line();
@@ -426,7 +448,7 @@ trait BuildsHistoryTable
             ]))];
         }
         $run = $record['run'];
-        $code = $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['retention_error'] ?? null;
+        $code = $record['failed_task']['error'] ?? $run['delete_error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
         [$reason, $next] = Messages::reasonAndNext($code);
         $action = $code ? (Messages::readinessItem($code, [])['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);
@@ -436,7 +458,7 @@ trait BuildsHistoryTable
             in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [Messages::location($run), Messages::runDetail($run)],
+            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][2] ?? 'S3', Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };

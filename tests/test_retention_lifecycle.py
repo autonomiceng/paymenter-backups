@@ -22,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 import test_admin_contracts as archive_fixture
 import test_engine as capture_fixture
-from paymenter_backups import artifacts, requests, retention, retrieval, storage
+from paymenter_backups import artifacts, discovery, requests, retention, retrieval, storage
 from paymenter_backups import engine
 from paymenter_backups import cli
 from paymenter_backups.common import BackupError, State, atomic_json, read_json
@@ -89,6 +89,10 @@ class RetentionLifecycle(unittest.TestCase):
             s3_endpoint="https://first.invalid", plaintext_offsite_acknowledged=True,
             minimum_free_bytes=0, local_byte_budget=1024**3, retention_keep=1,
             s3_retention_policy="keep-all")}
+        # Slots and copies are the subject here, never the jobs of the host that runs the test.
+        patched = patch.object(discovery, "refresh_cache")
+        patched.start()
+        self.addCleanup(patched.stop)
         self.store = ObjectStore()
         patched = patch.object(storage, "client", return_value=self.store)
         patched.start()
@@ -267,12 +271,24 @@ class RetentionLifecycle(unittest.TestCase):
         self.store.fail_delete_key = self.object("target")[1]
         with self.assertRaises(BackupError):
             retention.delete_run(self.state, self.envelope, "target", location="s3")
+        def row():
+            return next(run for run in overview(self.state, self.envelope)["runs"] if run["run_id"] == "target")
+        # The backup itself holds the reason, so no later task can push it out.
+        interrupted = ("delete-interrupted", "delete-remote-delete-failed")
+        self.assertEqual((row()["status"], row()["delete_error"]), interrupted)
+        # A retry for other locations is refused, and the refusal is not why this deletion stopped.
+        with self.assertRaisesRegex(BackupError, "delete-location-changed"):
+            retention.delete_run(self.state, self.envelope, "target", location="all")
+        self.assertEqual((row()["status"], row()["delete_error"]), interrupted)
         self.assertEqual(target.read_bytes(), expected)
         with tempfile.TemporaryFile() as output:
             artifacts.stream(self.state, "target", output.fileno())
             output.seek(0)
             output.readline()
             self.assertEqual(output.read(), expected)
+        self.store.fail_delete_key = None
+        retention.delete_run(self.state, self.envelope, "target", location="s3")
+        self.assertEqual((row()["status"], row()["delete_error"]), ("ready", None))
 
     def test_damaged_newest_local_copy_does_not_block_safe_retention(self):
         oldest, _ = self.backup("oldest", 10)
@@ -298,9 +314,81 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertNotIn(self.object("old"), self.store.objects)
         self.assertIn(self.object("good"), self.store.objects)
         self.assertEqual(self.item("missing")["remote_observation"]["status"], "missing")
+        self.assertEqual(overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]["skipped"], ["missing"])
         self.assertEqual(missing.read_bytes(), expected)
         pointer = ("fixture", storage.prefix(self.state, self.envelope) + "lastmanifest.json")
         self.assertEqual(json.loads(self.store.objects[pointer])["run_id"], "good")
+
+    def test_failed_cleanup_is_saved_until_a_cleanup_works(self):
+        self.backup("only", time.time())
+        def saved():
+            return overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]
+        def write(path, value):
+            with self.assertRaisesRegex(BackupError, "busy", msg="a later cleanup could save its result first"), self.state.lock():
+                pass
+            atomic_json(path, value)
+        def fails(code):
+            with patch.object(retention, "available_runs", side_effect=BackupError(code)), \
+                    patch.object(retention, "atomic_json", side_effect=write):
+                with self.assertRaisesRegex(BackupError, code):
+                    retention.retention(self.state, self.envelope, execute=True)
+        fails("state-unreadable")
+        self.assertEqual(saved()["error"], "state-unreadable")
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertIsNone(saved()["error"])
+        fails("busy")
+        self.assertIsNone(saved()["error"], "busy work tries again next minute")
+
+    def test_cleanup_that_cannot_write_to_the_bucket_says_so(self):
+        self.envelope["settings"].update(retention_keep=1, s3_retention_policy="count", s3_retention_keep=1)
+        for run_id, at in (("older", 10), ("newer", 20)):
+            self.backup(run_id, at)
+        def saved():
+            value = overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]
+            return value["error"], value["skipped"]
+        del self.store.objects[("fixture", storage.prefix(self.state, self.envelope) + "lastmanifest.json")]
+        with patch.object(self.store, "put_object", side_effect=RuntimeError("synthetic refusal")):
+            result = retention.retention(self.state, self.envelope, execute=True)
+        self.assertIn(self.object("older"), self.store.objects)
+        self.assertIn("retention-pointer-update-failed", [item["code"] for item in result["skipped"]])
+        self.assertEqual(saved(), ("retention-pointer-update-failed", []), "no backup's own row has this reason")
+        retention.retention(self.state, self.envelope, execute=True, local_only=True)
+        self.assertEqual(saved(), ("retention-pointer-update-failed", []), "making room here never tried S3")
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertNotIn(self.object("older"), self.store.objects)
+        self.assertEqual(saved(), (None, []))
+
+    def test_an_s3_check_that_works_ends_the_cleanup_note(self):
+        self.backup("only", time.time())
+        with patch.object(self.store, "head_object", side_effect=RuntimeError("synthetic outage")):
+            retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(self.item("only")["retention_error"]["code"], "remote-check-failed")
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertNotIn("retention_error", self.item("only"))
+
+    def test_cleanup_keeps_what_its_own_checks_found(self):
+        for run_id, at in (("oldest", 10), ("middle", 20), ("newest", 30)):
+            self.backup(run_id, at)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.envelope["settings"]["s3_retention_policy"] = "local-count"
+        # Sizes and small files still read, but no archive does. The oldest is checked as a survivor, then is itself due.
+        def outage(Bucket, Key, get=self.store.get_object):
+            if Key.endswith(".tar.gz"):
+                raise RuntimeError("synthetic outage")
+            return get(Bucket=Bucket, Key=Key)
+        with patch.object(self.store, "get_object", side_effect=outage):
+            retention.retention(self.state, self.envelope, execute=True)
+        item = self.item("oldest")
+        self.assertEqual((item["remote_verification"], item["remote_observation"]["error"]), ({}, "remote-check-failed"))
+        self.assertEqual(item["retention_error"]["code"], "delete-no-verified-s3-survivor")
+
+    def test_cleanup_keeps_a_new_local_check_beside_an_s3_copy(self):
+        self.backup("only", time.time())
+        item = self.item("only")
+        item.pop("verification", None)
+        self.state.save(item)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertTrue(self.item("only")["verification"])
 
     def test_remote_retrieval_recreates_exact_bytes_with_download_lease(self):
         older, _ = self.backup("older", 10)
@@ -347,6 +435,32 @@ class RetentionLifecycle(unittest.TestCase):
                 retrieval.retrieve(self.state, self.envelope, "older")
         self.assertTrue(replaced)
         self.assertEqual(list(exposed.iterdir()), [], "Retrieval wrote archive bytes through a replaced parent into the document root")
+
+    def test_local_failure_after_a_full_check_keeps_the_s3_proof(self):
+        older, _ = self.backup("older", 10)
+        self.backup("newer", 20)
+        retention.retention(self.state, self.envelope, execute=True)
+        with patch("paymenter_backups.retrieval.os.link", side_effect=OSError("controlled local failure")):
+            with self.assertRaises(BackupError):
+                retrieval.retrieve(self.state, self.envelope, "older")
+        item = self.item("older")
+        self.assertEqual(item["remote_observation"]["status"], "delivered")
+        self.assertEqual(item["remote_verification"]["source"], "s3-verify")
+        self.assertEqual([path.name for path in older.parent.iterdir() if path.name.startswith(".remote-")], [])
+        self.assertTrue(retrieval.retrieve(self.state, self.envelope, "older")["retrieved"])
+
+    def test_a_refused_retrieval_names_the_limit_that_stopped_it(self):
+        self.backup("older", 10)
+        self.backup("newer", 20)
+        retention.retention(self.state, self.envelope, execute=True)
+        used = engine.storage_usage(self.state, self.envelope["settings"])
+        for room in (0, 1):
+            for code, budget, free in (("local-byte-budget-exceeded", used + room, 1024**3),
+                                       ("disk-reserve-exceeded", 1024**3, room)):
+                with self.subTest(code=code, room=room), patch.dict(self.envelope["settings"], local_byte_budget=budget):
+                    with patch.object(engine.shutil, "disk_usage", return_value=types.SimpleNamespace(free=free)):
+                        with self.assertRaisesRegex(BackupError, code):
+                            retrieval.retrieve(self.state, self.envelope, "older")
 
     def test_retrieval_bounds_oversized_remote_manifest_before_publication(self):
         older, _ = self.backup("older", 10)
@@ -632,15 +746,21 @@ class AdmissionChecks(unittest.TestCase):
 
     def test_busy_scheduler_refuses_configuration_before_any_native_write(self):
         args = types.SimpleNamespace(php=self.fixture.envelope["tools"]["php"])
-        started = time.monotonic()
+        started = now = time.monotonic()
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+
         with self.fixture.state.lock("tick.lock"), \
+                patch.object(time, "monotonic", side_effect=lambda: now), patch.object(time, "sleep", side_effect=wait), \
                 patch.object(cli, "bridge", side_effect=lambda *_args: copy.deepcopy(self.fixture.envelope)), \
                 patch.object(cli, "run_native_writer") as native_writer:
             with self.assertRaisesRegex(BackupError, "busy"):
                 cli.set_config(args, self.fixture.state, {"settings": {"enabled": True, "mode": "database-online"}})
             native_writer.assert_not_called()
-        self.assertGreaterEqual(time.monotonic() - started, 9.9)
-        self.assertLess(time.monotonic() - started, 12)
+        self.assertGreaterEqual(now - started, 9.9)
+        self.assertLess(now - started, 12)
 
     def test_credentials_rechecked_against_locked_origin_before_any_save(self):
         locked = copy.deepcopy(self.fixture.envelope)
@@ -692,6 +812,12 @@ class AdmissionChecks(unittest.TestCase):
         self.assertTrue(third["local_complete"])
         self.assertFalse(pathlib.Path(first["archive_path"]).exists())
         self.assertTrue(pathlib.Path(second["archive_path"]).exists())
+        # Deleting old backups helps just as much when Keep free is what stops the work.
+        root = self.fixture.state.root
+        envelope["settings"].update(local_byte_budget=1024**3, minimum_free_bytes=1024**3 - engine.usage(root) + 1)
+        with patch.object(engine.shutil, "disk_usage", side_effect=lambda path: types.SimpleNamespace(free=1024**3 - engine.usage(root))):
+            self.assertTrue(engine.capture(self.fixture.state, envelope)["local_complete"])
+        self.assertFalse(pathlib.Path(second["archive_path"]).exists())
 
 
 class ArchiveStreamChecks(unittest.TestCase):

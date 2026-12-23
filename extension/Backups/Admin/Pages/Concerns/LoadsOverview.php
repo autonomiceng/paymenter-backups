@@ -165,15 +165,6 @@ trait LoadsOverview
         return null;
     }
 
-    private function latestRequest(string $action): ?array
-    {
-        $latest = null;
-        foreach ($this->overview()['requests'] as $request) {
-            if ($request['action'] === $action && ($latest === null || $request['created_at'] > $latest['created_at'])) { $latest = $request; }
-        }
-        return $latest;
-    }
-
     private function run(?string $runId): ?array
     {
         if ($runId === null) { return null; }

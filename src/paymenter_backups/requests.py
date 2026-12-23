@@ -110,17 +110,17 @@ def create(state, action="run", arguments=None, slot=None, scheduled_metadata=No
     return item
 
 
-def list_requests(state, history=True):
+def list_requests(state, history=True, unreadable=None):
     from .history import active_records
-    items = active_records(state, 'requests')
+    items = active_records(state, 'requests', unreadable=unreadable)
     if history:
         from .history import recent_index, read_entry
         items += [read_entry(state, 'requests', entry) for entry in recent_index(state, 'requests')]
     return items
 
 
-def iter_evidence(state, *, actions, statuses, terminal_after=None):
-    """Read work first, then one matching terminal payload at a time.
+def iter_evidence(state, *, actions, statuses, terminal_after=None, unreadable=None):
+    """Read work first, then one matching terminal payload at a time: active work, then the last finished first.
 
     Receipt metadata selects evidence without decoding unrelated history.
     Damaged terminal entries are local to that evidence; work still fails closed.
@@ -130,11 +130,13 @@ def iter_evidence(state, *, actions, statuses, terminal_after=None):
     def matches(item):
         return item.get('action') in actions and item.get('status') in statuses
 
-    work = list_requests(state, history=False)
-    seen = {item['request_id'] for item in work}
-    yield from (item for item in work if matches(item))
-    for entry in recent_index(state, 'requests'):
-        if entry['id'] is None or entry['id'] in seen:
+    work = list_requests(state, history=False, unreadable=unreadable)
+    seen = {None, *(item['request_id'] for item in work)}
+    rows = [item for item in work if matches(item)] + [entry for entry in recent_index(state, 'requests') if entry['id'] not in seen]
+    for entry in sorted(rows, reverse=True, key=lambda row: (row.get('status') in ACTIVE,
+                        row.get('terminal_at') or row.get('finished_at') or row['created_at'])):
+        if 'request_id' in entry:
+            yield entry
             continue
         if terminal_after is not None and entry['terminal_at'] is not None and entry['terminal_at'] < terminal_after:
             continue  # Callers that pass terminal_after only need history finished after it.
@@ -486,8 +488,7 @@ def _reconcile_coverage(state, envelope, cheap_only):
                         pass
                     if not proofs[run_id] and not cheap_only and envelope is not None and run.get("remote_delivered"):
                         try:
-                            with checked_remote(state, envelope, run) as (_path, manifest):
-                                proofs[run_id] = manifest.get("mode") == "full-quiesced"
+                            proofs[run_id] = checked_remote(state, envelope, run, record=True).get("mode") == "full-quiesced"
                         except BackupError:
                             pass
                 if proofs[run_id]:
@@ -502,7 +503,8 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
     from .engine import capture, verify
     from .retention import delete_run, retention
     from .retrieval import retrieve
-    from .storage import deliver, destination_test
+    from .presentation import destination_test_binding
+    from .storage import deliver, destination_test, remote_state
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
         if item["status"] != "launching":
@@ -554,7 +556,9 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
     except BackupError as error:
         item["status"] = "deferred" if error.code in TRANSIENT_ERRORS else "failed"
         if item["action"] == "deliver":
-            item["status"] = "deferred"
+            # Another try can't repair a copy S3 answered for.
+            answered = error.code.startswith("remote-") and remote_state(error.code) in ("missing", "damaged")
+            item["status"] = "failed" if answered else "deferred"
         elif item["action"] == "run" and error.code in CAPTURE_RETRY_ERRORS and item.get("capture_attempts", 0) < CAPTURE_ATTEMPTS:
             item["status"] = "deferred"
         if item["action"] == "run" and item.get("slot") and error.code == "extension-files-changed":
@@ -562,6 +566,8 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
         if error.code == "initial-maintenance-scheduled-skip":
             item["status"] = "skipped"
         item["error"] = error.code
+        if item["action"] == "destination-test":
+            item["result"] = destination_test_binding(state, envelope)
         if item["action"] == "run" and error.code in TRANSIENT_ERRORS:
             # Waiting for admission did not consume a capture attempt.
             item["capture_attempts"] = max(0, item.get("capture_attempts", 0) - 1)

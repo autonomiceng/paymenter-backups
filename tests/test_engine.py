@@ -22,7 +22,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from paymenter_backups.common import BackupError, State, atomic_json, digest, identity
 from paymenter_backups.config import DEFAULTS, billing_fingerprint, normalize, redact, validate
 from paymenter_backups.engine import capture, changed_storage_files, check_archive, external_symlinks, inventory, verify
-from paymenter_backups.maintenance import MARKERS, _legacy_cron_lock, billing_admission, cleanup, recover, systemd_locks
+from paymenter_backups.maintenance import MARKERS, _legacy_cron_lock, billing_admission, cleanup, job_lock_wait, recover, systemd_locks
 from paymenter_backups.process import group_members, process_identity, run
 from paymenter_backups.requests import cancel, create, due_slots
 
@@ -31,6 +31,10 @@ class Fixture(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
+        # No test here cuts the power, so none waits for the disk.
+        patched = patch.object(os, "fsync")
+        patched.start()
+        self.addCleanup(patched.stop)
         self.base = pathlib.Path(self.temporary.name)
         self.app = self.base / "app"
         (self.app / "storage/framework").mkdir(parents=True)
@@ -76,7 +80,7 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
                 pass
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.addCleanup(self.server.server_close)
-        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         self.addCleanup(self.server.shutdown)
         self.envelope["framework"]["app_url"] = "http://127.0.0.1:" + str(self.server.server_port)
@@ -603,8 +607,9 @@ else: print({show!r})"""))
             capture(self.state, self.envelope)
 
     def test_online_outlasts_a_normal_fifty_second_queue_run(self):
-        # Real queue process and flock: a short mocked wait misses minute-boundary starvation.
+        # The wait must be longer than a queue run; a real process and flock prove that capture waits for the lock.
         self.settings.update(mode="database-online", settings_version=2)
+        self.assertGreaterEqual(job_lock_wait(self.settings), 50 + 5)
         scheduler = pathlib.Path(self.settings["job_lock_paths"][0])
         scheduler.chmod(0o600)
         queue = self.base / "queue.lock"
@@ -614,7 +619,7 @@ else: print({show!r})"""))
         self.envelope["tools"]["crontab"] = str(self.script("crontab", "print(" + repr(cron) + ")"))
         self.settings["job_lock_paths"].append(str(queue))
         done = self.base / "queue-finished"
-        php = self.script("queue-php", f"import pathlib,time\nprint('ready', flush=True)\ntime.sleep(50)\npathlib.Path({str(done)!r}).touch()")
+        php = self.script("queue-php", f"import pathlib,time\nprint('ready', flush=True)\ntime.sleep(1)\npathlib.Path({str(done)!r}).touch()")
         proc = subprocess.Popen(["/usr/bin/flock", "-n", str(queue), str(php), str(self.app / "artisan"),
                                  "queue:work", "--stop-when-empty", "--max-time=50"], stdout=subprocess.PIPE,
                                 start_new_session=True)

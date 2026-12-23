@@ -211,7 +211,7 @@ class HistoryPaging(PrivateFixture):
         self.assertNotIn(damaged, payloads)
         self.assertEqual(len(result['requests']), 30)
         self.assertEqual(result['history_errors'], [])
-        self.assertTrue(next(row for row in result['requests'] if row['request_id'] == current['request_id'])['result_verified'])
+        self.assertEqual(result['configuration']['installation']['storage_test']['at'], current['finished_at'])
         self.assertEqual(result['configuration']['installation']['checks']['offsite']['state'], 'ready')
 
     def test_s3_readiness_keeps_off_page_evidence_past_a_damaged_matching_test(self):
@@ -351,7 +351,15 @@ class HistoryPaging(PrivateFixture):
                 }
             }
         }
+        namespace Illuminate\Support {
+            class HtmlString implements \JsonSerializable {
+                public function __construct(private string $html) {}
+                public function __toString(): string { return $this->html; }
+                public function jsonSerialize(): string { return $this->html; }
+            }
+        }
         namespace {
+            function e(string $text): string { return htmlspecialchars($text, ENT_QUOTES); }
             require 'extension/Backups/Messages.php';
             require 'extension/Backups/Admin/Support/HistorySearch.php';
             require 'extension/Backups/Admin/Pages/Concerns/BuildsHistoryTable.php';
@@ -368,6 +376,7 @@ class HistoryPaging(PrivateFixture):
                 private function tasksFor(string $id): array { return []; }
                 private function schedulerFresh(): bool { return true; }
                 private function configuration(): array { return []; }
+                private function skippedRuns(): array { return []; }
             }
             $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
             \Paymenter\Extensions\Others\Backups\Runtime::$rows = $input['runs'];
