@@ -104,9 +104,9 @@ def run_entry(state, item, active_runs, envelope=None):
             entry["remote_error"] = entry["remote"]
         if not entry["local"] and not artifacts.deleted(item):
             entry["size"] = number(((item.get("manifest") or {}).get("archive") or {}).get("size"))
-            can_get = envelope is not None and entry["remote"] in ("delivered", "present") and not retrieval.target_refusal(state, envelope, item)
-            entry["download"] = "retrieve" if can_get else None
-            if (can_get or entry["remote"] == "archive-key-unavailable") and status in ("ready", "damaged"):
+            in_s3 = envelope is not None and entry["remote"] in ("delivered", "present")
+            entry["download"] = (retrieval.target_refusal(state, envelope, item) or "retrieve") if in_s3 else None
+            if (in_s3 or entry["remote"] == "archive-key-unavailable") and status in ("ready", "damaged"):
                 entry["status"] = "ready"
     elif item.get("delivery_error") and status in ("ready", "damaged"):
         entry["remote"] = "failed"

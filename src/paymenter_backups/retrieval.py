@@ -22,7 +22,8 @@ def target_paths(state, envelope, item, *, create=False):
 
 def target_refusal(state, envelope, item):
     try:
-        if not item.get("retrieve_intent") and any(os.path.lexists(path) for path in target_paths(state, envelope, item)):
+        paths = target_paths(state, envelope, item)
+        if not item.get("retrieve_intent") and any(os.path.lexists(path) for path in paths):
             return "retrieve-local-copy-exists"
     except BackupError as error:
         return error.code
@@ -32,7 +33,6 @@ def target_refusal(state, envelope, item):
 
 def retrieve_plan(state, envelope, run_id):
     item = artifacts.journal(state, run_id)
-    refusal = None
     if item.get("retained_deleted"):
         refusal = "artifact-deleted"
     elif item.get("local_complete") and artifacts.local_copy(state, item)[0]:

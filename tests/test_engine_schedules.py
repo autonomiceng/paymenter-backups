@@ -673,7 +673,8 @@ class StorageTests(PrivateFixture):
             return row['download'], retrieval.retrieve_plan(self.state, self.envelope, 'disk')['refusal']
         for target in (current / manifest.name, current / archive.name):
             target.write_bytes(b'keep')
-            self.assertEqual(offer(), (None, 'retrieve-local-copy-exists'))
+            with self.subTest(target=target.name):
+                self.assertEqual(offer(), ('retrieve-local-copy-exists', 'retrieve-local-copy-exists'))
             with self.assertRaisesRegex(BackupError, 'retrieve-local-copy-exists'):
                 retrieval.retrieve(self.state, self.envelope, 'disk')
             self.assertEqual(target.read_bytes(), b'keep')
@@ -685,6 +686,12 @@ class StorageTests(PrivateFixture):
         self.assertTrue((current / archive.name).is_file())
         self.assertFalse(archive.exists())
         self.settings['local_path'] = str(archive.parent)
+        disconnected = current.rename(self.base / 'offline')
+        self.assertEqual(offer(), ('artifact-location-invalid', 'artifact-location-invalid'))
+        with self.assertRaisesRegex(BackupError, 'artifact-location-invalid'):
+            retrieval.retrieve(self.state, self.envelope, 'disk')
+        disconnected.rename(current)
+        self.assertEqual(offer(), ('retrieve', None))
         self.assertTrue(retrieval.retrieve(self.state, self.envelope, 'disk')['retrieved'])
         self.assertEqual(self.item('disk')['archive_path'], str(current / archive.name))
 
