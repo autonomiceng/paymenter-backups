@@ -21,8 +21,10 @@ def retrieve_plan(state, envelope, run_id):
         refusal = "retrieve-local-copy-exists"
     elif not item.get("remote_delivered"):
         refusal = "remote-copy-unavailable"
-    elif not storage.scope_matches(state, envelope, item):
-        refusal = "remote-scope-changed" if (item.get("remote") or {}).get("scope") else "remote-location-unbound"
+    else:
+        readiness = storage.remote_readiness(state, envelope, item)
+        refusal = {"scope-changed": "remote-scope-changed", "unbound": "remote-location-unbound",
+                   "archive-key-unavailable": "archive-key-unavailable"}.get(readiness)
     return {"run_id": run_id, "refusal": refusal, "resuming": bool(item.get("retrieve_intent")), "execute_required": True}
 
 
