@@ -180,15 +180,16 @@ trait BuildsPageContent
                 $blocks = array_map(fn ($item) => $this->setupItem($item, 'setupAll'), $groups['all']);
                 foreach (self::KIND_LABELS as $mode => $label) {
                     if (!$groups[$mode]) { continue; }
+                    $label .= $mode === 'full-quiesced' ? ' blocked' : ' only';
                     $prefix = 'setup' . ucfirst(self::KINDS[$mode]);
                     if (count($groups[$mode]) === 1) {
                         $item = $groups[$mode][0];
                         $item['text'] = $item['title'] . '. ' . $item['text'];
-                        $item['title'] = $label . ' only';
+                        $item['title'] = $label;
                         $blocks[] = $this->setupItem($item, $prefix);
                         continue;
                     }
-                    $blocks[] = Group::make([Text::make($label . ' only')->weight(FontWeight::SemiBold)->extraAttributes(['class' => 'backups-group-title']),
+                    $blocks[] = Group::make([Text::make($label)->weight(FontWeight::SemiBold)->extraAttributes(['class' => 'backups-group-title']),
                         ...array_map(fn ($item) => $this->setupItem($item, $prefix), $groups[$mode])]);
                 }
                 return $blocks;

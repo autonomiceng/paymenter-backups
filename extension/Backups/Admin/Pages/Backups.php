@@ -279,9 +279,10 @@ class Backups extends Page implements HasTable
                 Text::make('Restore into a new folder and a new database, never over the running site.'),
                 Group::make([
                     Text::make('1. Download the backup or export it.'),
+                    Text::make('Find the backup ID under More actions → Details.'),
                     Text::make('Export needs the live database.'),
                     $this->command('paymenter_backups export BACKUP-ID --output /new/folder'),
-                    Text::make('Offline, see step 2 in the guide.'),
+                    Text::make('If the database is down, follow step 2 under Full restore in RECOVERY.md.'),
                     Text::make('If this server is lost, download the backup\'s files from your bucket and decrypt them with your recovery key, as the full guide shows.'),
                     Text::make('2. Check the file against its manifest: the SHA-256 and size must match.'),
                     Text::make('3. Extract it into a private folder. It holds database.sql and, for a full backup, app.tar. Extract app.tar into a new application folder.'),
@@ -306,8 +307,7 @@ class Backups extends Page implements HasTable
                     $this->command('paymenter_backups recover --execute'),
                     Text::make('If you fixed the site by hand, let new backups start:'),
                     $this->command('paymenter_backups recover acknowledge --run BACKUP-ID'),
-                    Text::make('Find the backup ID in Details.'),
-                    Text::make('Show a local backup\'s manifest.'),
+                    Text::make('Verify a local backup and show its manifest.'),
                     $this->command('paymenter_backups verify BACKUP-ID --show'),
                 ])),
         ];

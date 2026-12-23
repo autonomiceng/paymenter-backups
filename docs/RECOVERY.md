@@ -40,8 +40,8 @@ with optional `--fingerprint FULL-FINGERPRINT`, and `credentials-rewrap`.
 Passphrases retain their exact UTF-8 bytes, including leading and trailing
 spaces. The administrator dialog shows and copies those same bytes; preserve
 all whitespace when saving or entering a recovery secret.
-If a backup says **Recovery key missing**, use `encryption-key import` with
-the original key and its exported fingerprint to restore **Get from S3**.
+**Recovery key missing.** Ask your server administrator to import the original
+key and fingerprint using `encryption-key import`. This restores **Get from S3**.
 Import reads JSON stdin containing `passphrase` and optional exported
 `fingerprint` parameters; acknowledgement reads JSON stdin containing the full
 `fingerprint`. Importing an exported identity preserves its scheme, salt,
@@ -52,7 +52,7 @@ and refuses overwrite. The admin download uses a five-minute signed link, checks
 extension-edit permission and records secret-free audit evidence before release;
 the attachment uses no-store and no-referrer headers.
 Both `export` and `recovery-key export` need the live Paymenter database.
-For offline local copies, see [step 2](#full-restore-into-an-isolated-new-hostpath).
+If the database is down, follow [step 2 under Full restore](#full-restore-into-an-isolated-new-hostpath) in RECOVERY.md.
 Both commands check current native document
 roots through the cold PHP/PDO bridge and refuse if those boundaries cannot be
 read or validated, even when a cached private policy exists. They need no dump
@@ -159,8 +159,8 @@ terminate only the scratch home's agent if cleanup is needed:
 Each backup tracks its local and S3 copies independently. Expiring a local copy
 does not expire its S3 copy. Use **Get from S3** on the page, or `retrieve ID
 --execute` from the CLI, to verify and restore a local copy before downloading.
-If the original folder is gone, set **Backup folder** to the replacement first.
-Retrieval uses that folder when the recorded one is missing.
+New retrievals use the current **Backup folder**, even if the old mount
+point still exists. An interrupted transfer resumes in its original folder.
 Retrieval respects disk limits and protects the resulting local copy from
 automatic retention for 24 hours. It never overwrites an existing archive or
 manifest. Verification and retrieval require the recorded S3 destination and
@@ -239,12 +239,14 @@ Failed payloads and journals remain for investigation and quota accounting.
    Preserve the destination's pre-restore files and DB. Do not overwrite the
    only working copy. Confirm this is a full-quiesced artifact; database-online
    artifacts contain only SQL and cannot supply an atomic app/files restore.
-2. Run `verify RUN-ID --show` against the original private state, or independently
-   validate the recovery kit's archive SHA256 and size from manifest.json.
+2. Verify a local backup and show its manifest.
+   Find the backup ID under More actions → Details. If the site is down,
+   use `overview --offline` to find the ID.
    If the database is down, copy `RUN-ID.tar.gz` and `RUN-ID.manifest.json`
    from the backup folder to private storage. With the original private
-   state, `verify RUN-ID --show` checks the local archive offline and prints
-   its full manifest. Keep that output with any browser download as well.
+   state, run `verify RUN-ID --show` offline. Keep that output with any browser
+   download as well. For a recovery kit, independently validate the archive
+   SHA256 and size from manifest.json.
    The manifest inside the archive lacks the outer archive checksum.
    An archive downloaded from the admin page arrives only when its streamed
    bytes matched the recorded SHA-256; an interrupted download is incomplete
