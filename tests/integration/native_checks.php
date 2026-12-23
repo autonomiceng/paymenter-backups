@@ -568,16 +568,16 @@ if ($mode === 'upload') {
         $record->settings()->where('key', 'python')->update(['value' => $configuredPython]);
     }
 
-    // Create backup dialog: blocked types are named, never counted; at most one callout.
+    // Create backup dialog: readiness and automatic cleanup have separate warnings.
     $dialogState = function () use ($page) {
         $dialog = Livewire\Livewire::test($page);
         $dialog->call('mountAction', 'createBackup');
         $instance = $dialog->instance();
         $schema = (new ReflectionMethod($instance, 'getMountedActionSchema'))->invoke($instance);
-        $state = ['submit' => (bool) $instance->getMountedAction()->getModalSubmitAction(), 'text' => '', 'callouts' => 0, 'disabled' => []];
+        $state = ['submit' => (bool) $instance->getMountedAction()->getModalSubmitAction(), 'text' => '', 'callouts' => [], 'disabled' => []];
         foreach ($schema->getFlatComponents() as $component) {
             if ($component instanceof Filament\Schemas\Components\Callout && $component->isVisible()) {
-                $state['callouts']++;
+                $state['callouts'][] = [$component->getStatus(), array_map(static fn ($action) => $action->getName(), $component->getFooterActions())];
                 $state['text'] .= $component->getHeading() . ' ' . $component->getDescription();
             } elseif ($component instanceof Filament\Forms\Components\Select) {
                 foreach ($component->getOptions() as $value => $label) { if ($component->isOptionDisabled($value, $label)) { $state['disabled'][] = $value; } }
@@ -590,13 +590,14 @@ if ($mode === 'upload') {
     try {
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => '0']);
         $blocked = $dialogState();
-        check(!$blocked['submit'] && $blocked['callouts'] === 1 && str_contains($blocked['text'], 'Confirm updates don\'t run during backups')
+        check(!$blocked['submit'] && $blocked['callouts'] === [['warning', ['createBackupSetup']]] && str_contains($blocked['text'], 'Confirm updates don\'t run during backups')
             && substr_count($blocked['text'], 'Confirm updates don\'t run during backups') === 1 && !preg_match('/\b\d+ items?\b/', $blocked['text']),
             'blocked dialog offers submit, counts items or repeats them: ' . $blocked['text']);
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => '1']);
         $partial = $dialogState();
         check($partial['submit'] && $partial['disabled'] === ['full-quiesced'] && $partial['selected'] === 'database-online'
-            && $partial['callouts'] === 1 && str_contains($partial['text'], 'Full backups aren\'t ready') && !preg_match('/\b\d+ items?\b/', $partial['text']),
+            && $partial['callouts'] === [['warning', ['createBackupSetup']], ['warning', ['createBackupLimits']]]
+            && str_contains($partial['text'], 'Full backups aren\'t ready') && !preg_match('/\b\d+ items?\b/', $partial['text']),
             'partially blocked dialog not guided: ' . json_encode($partial));
     } finally {
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => $ddl]);
