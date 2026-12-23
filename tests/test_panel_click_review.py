@@ -110,10 +110,12 @@ if ($input['case'] === 'health') {
             'remote' => 'none', 'remote_checked_at' => null, 'local' => true, 'size' => 128];
     $record = ['__key' => $run['run_id'], 'kind' => 'run', 'run_id' => $run['run_id'], 'run' => $run, 'origin' => 'Staff'];
     $rows = [];
+    $kept = null;
     foreach (flatten(Filament\Schemas\Schema::make($page)->components($call('detailsSchema', $record))->getComponents()) as $component) {
         // Each row is its entry, then the actions beside it.
         if ($component instanceof Filament\Schemas\Components\Section) $entry = 'section ' . $component->getHeading();
         if ($component instanceof Filament\Infolists\Components\TextEntry) $entry = $component->getName();
+        if ($component instanceof Filament\Infolists\Components\TextEntry && $entry === 'd_keep_local') $kept = $component->getState();
         if ($component instanceof Filament\Actions\Action && $component->isVisible()) {
             $rows[$entry][] = ['name' => $component->getName(), 'label' => $component->getLabel(), 'url' => $component->getUrl()];
         }
@@ -127,7 +129,7 @@ if ($input['case'] === 'health') {
             if (in_array($item->getName(), ['verifyFirst', 'verify'], true)) $verify[$item->getName()] = $item->isVisible();
         }
     }
-    echo json_encode(['rows' => $rows, 'verify' => $verify]);
+    echo json_encode(['rows' => $rows, 'verify' => $verify, 'kept' => $kept]);
 } elseif ($input['case'] === 'head') {
     $head = $call('head');
     echo json_encode([$part($head, 'state')?->value, $part($head, 'link')['url'] ?? null]);
@@ -340,6 +342,25 @@ class ClickReview(unittest.TestCase):
         seen = pages(self, [rules(*policies) for policies in (('local-count', 'local-count'), ('keep-all', 'keep-all'), ('age', 'count'), ('age', 'keep-all'))])
         numbers = [[re.findall(r'\b\d+', line) for line in text.split('\n')] for text in seen]
         self.assertEqual(numbers, [[['3', '11']], [[]], [['40'], ['12']], [['40'], []]])
+
+    def test_details_say_when_a_copy_here_goes_by_what_cleanup_does_with_it(self):
+        def kept(automatic, keep_local=False, **run):
+            return {'case': 'detail-rows', 'run': dict(status='ready', download='ready', **run),
+                    'settings': {'keep_local': keep_local, 'upload_s3': True, 'automatic_retention': automatic, 'retention_keep_database': 11}}
+        later, past = time.time() + 3600, time.time() - 3600
+        cases = {
+            'limit': [kept(True, True), kept(False, True, remote='delivered', local_download_until=later)],
+            # Cleanup can't remove a copy without a proven S3 copy in the current bucket and folder.
+            'waits': [kept(True), kept(False), kept(False, remote='failed', delivery_error='s3-delivery-failed'), kept(False, remote='scope-changed'), kept(False, remote='missing'),
+                      kept(True, remote='delivered')],
+            'cleanup': [kept(False, remote='delivered'), kept(False, remote='present', local_download_until=past)],
+            'download': [kept(automatic, remote='present', local_download_until=later) for automatic in (True, False)],
+        }
+        shown = iter(pages(self, [case for group in cases.values() for case in group]))
+        seen = {name: {next(shown)['kept'] for _ in group} for name, group in cases.items()}
+        self.assertEqual({name: len(texts) for name, texts in seen.items()}, dict.fromkeys(cases, 1), seen)
+        self.assertEqual(len(set.union(*seen.values())), len(cases), seen)
+        self.assertEqual([name for name, texts in seen.items() if re.search(r'\b11\b', *texts)], ['limit'])
 
     def test_details_offer_verify_wherever_the_row_does(self):
         # A damaged copy shows Verify on its row; its Details must offer it too.

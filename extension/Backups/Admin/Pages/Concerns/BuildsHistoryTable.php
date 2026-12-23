@@ -404,15 +404,24 @@ trait BuildsHistoryTable
         $type = strtolower(Messages::type($run['mode']));
         $below = static fn (?string $text) => $text === null ? [] : [Text::make($text)];
         $rows = [];
-        // Off only stops the automatic run: Run cleanup still applies each place's rule below.
-        if (!($values['automatic_retention'] ?? true)) {
+        $automatic = $values['automatic_retention'] ?? true;
+        $keepsHere = $values['keep_local'] ?? true;
+        // Off only stops the automatic run: Run cleanup still applies each place's rule below, and an upload still removes its own copy.
+        if (!$automatic) {
             $rows[] = Sheet::row(TextEntry::make('d_keep')->label('Cleanup')->state('Automatic cleanup is off')
-                ->belowContent($below('The rules below apply only when you run cleanup.')),
+                ->belowContent($below($keepsHere ? 'The rules below apply only when you run cleanup.' : 'Uploads still remove local copies after verification.')),
                 [$this->link('detailsKeep', 'Change', $this->settingsUrl('storage'))]);
         }
         $local = (int) ($values['retention_keep_' . $kind] ?? 0);
         if ($run['local']) {
-            $rows[] = Sheet::row(TextEntry::make('d_keep_local')->label('This server')->state('Deleted after ' . $local . ' newer ' . $type . ' backups')
+            // With Keep backups here off no limit applies: a copy goes once its S3 copy is proven, and a download is protected first.
+            $state = match (true) {
+                $keepsHere => 'Deleted after ' . $local . ' newer ' . $type . ' backups',
+                ($run['local_download_until'] ?? 0) > time() => 'Kept here for at least 24 hours after download',
+                !$automatic && in_array($run['remote'], ['delivered', 'present'], true) => 'Run cleanup to verify the S3 copy and delete this copy',
+                default => 'Kept here until the S3 copy is verified',
+            };
+            $rows[] = Sheet::row(TextEntry::make('d_keep_local')->label('This server')->state($state)
                 ->belowContent($below('Or delete it yourself from the row menu.')),
                 [$this->link('detailsKeepLocal', 'Change', $this->settingsUrl('storage'))]);
         }
