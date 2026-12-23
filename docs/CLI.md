@@ -210,8 +210,8 @@ Defaults and prerequisites:
   accounting runs at output boundaries. Reserve and budget include retained failed payloads. A
   filesystem's available space does not establish a hosting subscription quota.
   Size these limits against the actual quota and expected app/database size.
-* Capture timeout 300 seconds, drain 30 seconds, lock wait 15 seconds, billing
-  margin 120 seconds, billing guard age 180 seconds. Full capture has a shared
+* Capture timeout 300 seconds, lock wait 15 seconds, billing margin 120 seconds.
+  A billing guard older than 180 seconds always refuses. Full capture has a shared
   deadline across inventory, dump, app capture and stability dump. Coordinated
   database-only capture shares one deadline across inventory and dump, with no drain.
   Its lock wait is max(lock_timeout, 60 seconds), reserving 390 seconds at defaults

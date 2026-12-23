@@ -26,6 +26,8 @@ from .process import app_workers, group_members, run
 
 
 DATABASE_LOCK_WAIT = 60
+# Paymenter's cron job records the billing times every minute.
+BILLING_GUARD_MAX_AGE = 180
 
 
 def job_lock_wait(settings):
@@ -203,7 +205,7 @@ def billing_admission(state, envelope, now=None):
         if not envelope.get("billing", {}).get("daily_time") or guard["fingerprint"] != billing_fingerprint(envelope["billing"]):
             raise ValueError()
         age = now - guard["generated_at"]
-        if not 0 <= age <= settings["billing_guard_max_age"] or not guard["instants"] or max(guard["instants"]) < now + 86400:
+        if not 0 <= age <= BILLING_GUARD_MAX_AGE or not guard["instants"] or max(guard["instants"]) < now + 86400:
             raise ValueError()
         protected = [float(item) for item in guard["instants"]]
     except (KeyError, TypeError, ValueError, BackupError):

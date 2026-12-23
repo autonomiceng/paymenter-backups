@@ -30,7 +30,7 @@ final class Settings
         // Confirmations
         'full_host_assumptions_acknowledged' => false, 'no_concurrent_ddl_acknowledged' => false,
         // Advanced
-        'capture_timeout' => 300, 'drain_seconds' => 30, 'lock_timeout' => 15, 'billing_margin_seconds' => 120, 'billing_guard_max_age' => 180,
+        'capture_timeout' => 300, 'lock_timeout' => 15, 'billing_margin_seconds' => 120,
         'request_max_age' => 86400, 's3_timeout' => 30, 's3_retries' => 3,
         'job_lock_paths' => [], 'extra_docroots' => [], 'private_root' => '',
         'python' => '', 'php' => '', 'dump' => '', 'mysql' => '', 'tar' => '', 'gzip' => '', 'gpg' => '',
@@ -49,7 +49,7 @@ final class Settings
 
     /** The engine requires these integers to be greater than zero; the rest may be zero. */
     public const POSITIVE = [
-        'local_byte_budget', 'capture_timeout', 'billing_guard_max_age', 'request_max_age', 's3_timeout', 's3_retries',
+        'local_byte_budget', 'capture_timeout', 'request_max_age', 's3_timeout', 's3_retries',
         'retention_keep_full', 'retention_keep_database', 's3_retention_keep_full', 's3_retention_days_full',
         's3_retention_keep_database', 's3_retention_days_database', 'database_every_hours',
         'retention_keep', 's3_retention_keep', 's3_retention_days',
@@ -99,8 +99,8 @@ final class Settings
         'no_concurrent_ddl_acknowledged' => ['No updates, extension installs or migrations during either type of backup'],
         'python' => ['Python 3'], 'php' => ['PHP'], 'dump' => ['mysqldump or mariadb-dump'], 'mysql' => ['mysql or mariadb client'],
         'tar' => ['tar'], 'gzip' => ['gzip'], 'gpg' => ['GnuPG (gpg)'],
-        'capture_timeout' => ['Backup time limit'], 'drain_seconds' => ['Wait for open requests'], 'lock_timeout' => ['Wait for running cron jobs'],
-        'billing_margin_seconds' => ['Billing safety margin'], 'billing_guard_max_age' => ['Billing time check max age'],
+        'capture_timeout' => ['Backup time limit'], 'lock_timeout' => ['Wait for running cron jobs'],
+        'billing_margin_seconds' => ['Billing safety margin'],
         'request_max_age' => ['Queued task expiry'], 's3_timeout' => ['S3 timeout'], 's3_retries' => ['S3 retries'],
         'job_lock_paths' => ['Lock files (override)'], 'private_root' => ['Data folder'], 'extra_docroots' => ['Other public web folders'],
         'enabled' => ['Automatic backups', '0.3'], 'mode' => ['Backup type', '0.3'], 'destination' => ['Storage', '0.3'],

@@ -482,7 +482,7 @@ def main():
             if regular_output.returncode == 0 or rejected.stat().st_size or b'private-pipe-required' not in regular_output.stderr:
                 raise RuntimeError('internal secret envelope permits ordinary file output')
             # Fresh native process discovers command and actual schedule.
-            settings = {'settings_version': 2, 'private_root': str(private), 'python': sys.executable, 'mode': 'full-quiesced', 'full_time': '02:00', 'full_weekdays': '[0,2]', 'local_byte_budget': 2 * 1024**3, 'minimum_free_bytes': 1024**2, 'drain_seconds': 1, 'capture_timeout': 120, 'no_concurrent_ddl_acknowledged': True, 'full_host_assumptions_acknowledged': True}
+            settings = {'settings_version': 2, 'private_root': str(private), 'python': sys.executable, 'mode': 'full-quiesced', 'full_time': '02:00', 'full_weekdays': '[0,2]', 'local_byte_budget': 2 * 1024**3, 'minimum_free_bytes': 1024**2, 'capture_timeout': 120, 'no_concurrent_ddl_acknowledged': True, 'full_host_assumptions_acknowledged': True}
             execute([args.php, 'artisan', 'backups:config-set'], cwd=app, input=json.dumps(settings).encode())
             php_alias = work / 'php-alias'
             php_alias.symlink_to(pathlib.Path(args.php).resolve())
@@ -697,7 +697,7 @@ def main():
                 time.sleep(args.slow_step_delay)
                 earlier_guard = json.loads((private / 'billing-guard.json').read_text())
                 print('Fixture slow step: earlier billing guard age is ' + str(round(time.time() - earlier_guard['generated_at'], 1)) +
-                      ' seconds (maximum ' + str(persisted_config['billing_guard_max_age']) + ')', file=sys.stderr, flush=True)
+                      ' seconds', file=sys.stderr, flush=True)
             # Commission only the disposable fixture: real tick/observer receipts, fake host inventory.
             # Tick as Paymenter's scheduled event does; readiness ignores manual ticks.
             execute(capture_cli + ['tick', '--execute', '--scheduled'])

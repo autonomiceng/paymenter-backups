@@ -49,7 +49,7 @@ class Fixture(unittest.TestCase):
         (self.app / ".env").write_text("APP_KEY=fixture-canary-key\nDB_PASSWORD=fixture-canary-password\n")
         (self.app / "artisan").write_text("fixture")
         self.state = State(self.app, self.base / "private")
-        self.settings = dict(DEFAULTS, minimum_free_bytes=0, drain_seconds=0,
+        self.settings = dict(DEFAULTS, minimum_free_bytes=0,
                              capture_timeout=10, no_concurrent_ddl_acknowledged=True,
                              cooperative_writers_acknowledged=True, external_state_acknowledged=True)
         self.envelope = {"app": str(self.app), "settings": self.settings,

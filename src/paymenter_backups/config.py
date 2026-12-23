@@ -25,8 +25,8 @@ DEFAULTS = {
     "enabled": False, "mode": "full-quiesced", "destination": "local",
     "schedule_frequency": "daily", "schedule_time": "02:00", "schedule_weekdays": [0],
     "schedule_timezone": "UTC", "local_byte_budget": 10 * 1024**3,
-    "minimum_free_bytes": 1024**3, "capture_timeout": 300, "drain_seconds": 30,
-    "lock_timeout": 15, "billing_margin_seconds": 120, "billing_guard_max_age": 180,
+    "minimum_free_bytes": 1024**3, "capture_timeout": 300,
+    "lock_timeout": 15, "billing_margin_seconds": 120,
     "request_max_age": 86400, "job_lock_paths": [], "retention_keep": 7,
     "plaintext_offsite_acknowledged": False, "s3_region": "us-east-1", "s3_bucket": "",
     "s3_endpoint": "", "s3_prefix": "paymenter", "s3_path_style": False,
@@ -400,13 +400,13 @@ def validate(envelope, check_tools=True):
         raise BackupError("config-invalid", "schedule_weekdays")
     if settings["enabled"] and settings["schedule_frequency"] == "weekly" and not days:
         raise BackupError("config-invalid", "schedule_weekdays")
-    for key in ("local_byte_budget", "capture_timeout", "billing_guard_max_age", "request_max_age", "s3_timeout", "s3_retries", "retention_keep", "s3_retention_keep", "s3_retention_days"):
+    for key in ("local_byte_budget", "capture_timeout", "request_max_age", "s3_timeout", "s3_retries", "retention_keep", "s3_retention_keep", "s3_retention_days"):
         try:
             if isinstance(settings[key], bool) or int(settings[key]) <= 0:
                 raise BackupError("config-invalid", key)
         except (KeyError, TypeError, ValueError, OverflowError):
             raise BackupError("config-invalid", key) from None
-    for key in ("minimum_free_bytes", "drain_seconds", "lock_timeout", "billing_margin_seconds"):
+    for key in ("minimum_free_bytes", "lock_timeout", "billing_margin_seconds"):
         try:
             if isinstance(settings[key], bool) or int(settings[key]) < 0:
                 raise BackupError("config-invalid", key)
