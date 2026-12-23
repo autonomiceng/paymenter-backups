@@ -8,15 +8,6 @@ final class Messages
     public const INSTALLATION_CHECKS = ['tools' => 'Tools', 'scheduler' => 'Cron job', 'observer' => 'Health check',
         'private_state' => 'Data folder', 'local_storage' => 'This server', 'offsite' => 'S3'];
 
-    /** @return array{0: string, 1: string, 2: ?string} State word, Filament color and the next step, if any. */
-    public static function installationState(string $key, array $check): array
-    {
-        [$status, $color] = match ($check['state']) { 'ready' => ['OK', 'success'], 'pending' => ['Off', 'gray'], default => ['Missing', 'danger'] };
-        $next = $check['code'] ? self::error($check['code']) : ($key === 'offsite' && $check['state'] === 'pending'
-            ? 'Optional. Set up S3 for a copy off this server.' : null);
-        return [$status, $color, $next];
-    }
-
     /** @return array{0: string, 1: ?string} An error's first sentence, what happened, then the rest, what to do. */
     public static function reasonAndNext(?string $code): array
     {

@@ -88,7 +88,6 @@ trait BuildsReadiness
         // checks that only the cron job can refresh stay quiet until it runs.
         $cronFresh = $this->schedulerFresh();
         $cronCodes = [];
-        $engineStorageTest = false;
         foreach (array_keys(self::KINDS) as $mode) {
             foreach ($this->readiness($mode)['items'] as $item) {
                 if (($item['code'] ?? null) === 'installation-not-initialized' && !$this->initialized()) { continue; }
@@ -96,7 +95,6 @@ trait BuildsReadiness
                 // Ordinary admission waits belong in Checks, not the setup checklist.
                 if (in_array($item['code'], self::TRANSIENT, true)) { continue; }
                 if (!$cronFresh && in_array($item['code'], self::CRON_QUIET, true)) { continue; }
-                $engineStorageTest = $engineStorageTest || $item['code'] === 'storage-untested';
                 $rendered = $render($item);
                 $byMode[$mode][$rendered['id']] = $rendered;
             }
@@ -116,7 +114,7 @@ trait BuildsReadiness
             }
         }
         // A local test is optional. S3 needs a verified destination before scheduling.
-        if (!$engineStorageTest && $this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && ($configuration['installation']['storage_test']['state'] ?? null) !== 'passed') {
+        if ($this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && ($configuration['installation']['storage_test']['state'] ?? null) !== 'passed') {
             $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
         }
         if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {

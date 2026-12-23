@@ -56,12 +56,9 @@ def run_status(item, active_runs):
         if not item.get("local_complete") and (item.get("remote_observation") or {}).get("status") in ("missing", "damaged"):
             return "damaged"
         return "damaged" if item.get("verification_error") and not item.get("verification") else "ready"
-    unresolved = not item.get("service_recovered") and not item.get("recovery_acknowledged")
     if item.get("phase") == "failed":
-        return "attention" if unresolved else "failed"
-    if alive(item):
-        return "running"
-    return "attention" if unresolved else "interrupted"
+        return "failed"
+    return "running" if alive(item) else "interrupted"
 
 
 def run_entry(state, item, active_runs, envelope=None):

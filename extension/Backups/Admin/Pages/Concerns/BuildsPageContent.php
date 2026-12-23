@@ -429,7 +429,7 @@ trait BuildsPageContent
         $checks = $this->configuration()['installation']['checks'] ?? [];
         foreach (['observer', 'tools', 'private_state', 'local_storage', 'offsite'] as $key) {
             if (!isset($checks[$key]) || ($key === 'offsite' && !$this->uploadsToS3())) { continue; }
-            [, , $next] = Messages::installationState($key, $checks[$key]);
+            $next = $checks[$key]['code'] ? Messages::error($checks[$key]['code']) : null;
             $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet), default => State::Failed };
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
             if ($key === 'offsite' && $state === State::NotVerified) { $next = null; }
