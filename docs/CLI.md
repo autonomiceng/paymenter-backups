@@ -27,12 +27,12 @@ field/detail diagnostics to stderr and exit 1.
 | `config set` | JSON stdin; native nonsecret writes through audited Eloquent |
 | `init` | Explicitly provision private installation identity and policy |
 | `readiness [--prepare]` | Installation checks and per-type schedule blockers; prepare private/local storage without enabling schedules |
-| `schedule show [--kind full\|database]` | Versioned schedule configuration and next slots |
+| `schedule show [--kind full\|database]` | Per-type schedule configuration and next slots |
 | `schedule set --kind full\|database` | JSON stdin; frequency/time/weekdays/timezone, database every_hours/minute |
 | `schedule enable`, `schedule disable` | Optional --kind; unqualified disable disables both; ambiguous set/enable refuse |
 | `plan` | Admission assessment and consistency scope |
 | `run` | Plan only |
-| `run --execute` | Foreground capture using configured mode, then delivery; `remote_delivered: true` follows S3 readback |
+| `run --execute` | Foreground full backup (`full-quiesced`), then delivery if configured. `remote_delivered: true` follows S3 readback |
 | `run --execute --mode database-online` | Transactional SQL snapshot only |
 | `list`, `status` | Offline durable runs, recovery state and requests. A record that can't be read is `{family, id, code}`: last in `list`, under `unreadable` in `status` |
 | `overview [--offline]` | Whitelisted backups, tasks and readiness; no archive paths, manifests or results |
@@ -86,18 +86,18 @@ epochs and waiting requests. A partial response reports confirmed outcomes;
 receipt. The private save intent then blocks credential-bearing backup work with
 `config-save-outcome-unknown`. Check the current settings and repeat `config set`
 with the intended settings. Only if the uncertain save included S3 credentials,
-enter them again too, or send explicit `{ "clear": true }` to remove them: a
-settings-only save or `init` cannot resolve those. Secret material remains on
-stdin and never appears in the intent or public response.
+enter them again too, or send `{"credentials":{"clear":true}}` to remove the S3
+keys: a settings-only save or `init` cannot resolve those. Secret material
+remains on stdin and never appears in the intent or public response.
 
 Examples use a private stdin pipe; substitute real paths and use your secret
 manager rather than saving credential JSON in shell history:
 
 ```sh
-printf '%s\n' '{"settings":{"mode":"database-online","no_concurrent_ddl_acknowledged":true}}' |
+printf '%s\n' '{"settings":{"no_concurrent_ddl_acknowledged":true}}' |
   bin/paymenter-backups --app /srv/paymenter config set
-printf '%s\n' '{"schedule_frequency":"weekly","schedule_time":"02:15","schedule_weekdays":[0,3],"schedule_timezone":"UTC"}' |
-  bin/paymenter-backups --app /srv/paymenter schedule set
+printf '%s\n' '{"frequency":"weekly","time":"02:15","weekdays":[0,3],"timezone":"UTC"}' |
+  bin/paymenter-backups --app /srv/paymenter schedule set --kind database
 secret-manager-command |
   bin/paymenter-backups --app /srv/paymenter config set
 printf '%s\n' '{"run_id":"RUN-ID"}' |
@@ -213,9 +213,9 @@ Defaults and prerequisites:
   plus the billing margin. Job/lock-verification waits retain automatic retries
   past request_max_age. Full mode keeps its configured lock wait.
 * Set `no_concurrent_ddl_acknowledged=true` only after excluding concurrent DDL.
-  Full capture also requires `cooperative_writers_acknowledged=true` and
-  `external_state_acknowledged=true`, native file maintenance, no external
-  symlink targets and supported local/database storage drivers. Acknowledgement
+  Full capture also requires `full_host_assumptions_acknowledged=true`,
+  native file maintenance, no external symlink targets and supported
+  local/database storage drivers. Acknowledgement
   does not make uncontrolled writers or external durable state safe.
 * Configure existing job lock paths, owned by the app UID. Real account cron
   must directly run `flock PATH php APP/artisan schedule:run` / `queue:work`, or
@@ -284,17 +284,20 @@ or deletes other installation prefixes. Failed/unresolved runs remain outside
 retention until reviewed. Tracked incomplete multipart work is visible in its
 journal and aborts on delivery retry; resolve a changed destination explicitly.
 
-Configure retention independently:
+To keep seven full backups on this server and 90 days of full backups in S3,
+pass this JSON to `config set`.
 
 ```json
-{"settings":{"retention_keep":7,"s3_retention_policy":"age","s3_retention_days":90}}
+{"settings":{"retention_keep_full":7,"s3_retention_policy_full":"age","s3_retention_days_full":90}}
 ```
 
-`retention_keep` controls this server. S3 policies are `local-count` to keep the
-same number, `count` with `s3_retention_keep`, `age` with `s3_retention_days`, or
-`keep-all`. The default is `local-count`; the default 30-copy and 90-day values
-do not activate those policies. Age uses the backup's creation time. Cleanup
-runs after successful capture/delivery or `retention apply`. Failed uploads,
+Use the suffix `_full` for full backups and `_database` for database backups.
+For example, `retention_keep_database` controls the database count on this server.
+Set `s3_retention_policy_database` to `local-count` (the default) to use that
+count in S3, `count` to use `s3_retention_keep_database`, `age` to use
+`s3_retention_days_database`, or `keep-all` to keep every copy.
+Age uses the backup's creation time. Cleanup runs after successful capture or
+delivery when automatic retention is on, or on `retention apply`. Failed uploads,
 damaged copies and freshly retrieved copies may temporarily exceed the count.
 Skipped copies and partial cleanup are visible in overview and run details.
 Bucket lifecycle can remove objects independently; this extension does not

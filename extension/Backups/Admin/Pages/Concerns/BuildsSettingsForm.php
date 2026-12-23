@@ -160,7 +160,7 @@ trait BuildsSettingsForm
                         Group::make()->id('encryption')->columns(1)->schema([
                             Text::make('Encryption')->weight(FontWeight::SemiBold)->columnSpanFull(),
                             Toggle::make('s3_encryption')->label($label('s3_encryption'))
-                                ->helperText('Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.'),
+                                ->helperText(Messages::S3_ENCRYPTION_HELP),
                             EmbeddedSchema::make('encryptionForm')
                                 ->visible(fn () => $this->keyState() === 'none')->visibleJs("\$get('s3_encryption')"),
                             Group::make([

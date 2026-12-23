@@ -408,18 +408,18 @@ trait BuildsHistoryTable
         $keepsHere = $values['keep_local'] ?? true;
         // Off only stops the automatic run: Run cleanup still applies each place's rule below, and an upload still removes its own copy.
         if (!$automatic) {
-            $rows[] = Sheet::row(TextEntry::make('d_keep')->label('Cleanup')->state('Automatic cleanup is off')
-                ->belowContent($below($keepsHere ? 'The rules below apply only when you run cleanup.' : 'Uploads still remove local copies after verification.')),
+            $rows[] = Sheet::row(TextEntry::make('d_keep')->label('Cleanup')->state(Messages::CLEANUP_OFF)
+                ->belowContent($below($keepsHere ? Messages::MANUAL_CLEANUP : Messages::CLEANUP_AFTER_UPLOAD)),
                 [$this->link('detailsKeep', 'Change', $this->settingsUrl('storage'))]);
         }
         $local = (int) ($values['retention_keep_' . $kind] ?? 0);
         if ($run['local']) {
             // With Keep backups here off no limit applies: a copy goes once its S3 copy is proven, and a download is protected first.
             $state = match (true) {
-                $keepsHere => 'Deleted after ' . $local . ' newer ' . $type . ' backups',
-                ($run['local_download_until'] ?? 0) > time() => 'Kept here for at least 24 hours after download',
-                !$automatic && in_array($run['remote'], ['delivered', 'present'], true) => 'Run cleanup to verify the S3 copy and delete this copy',
-                default => 'Kept here until the S3 copy is verified',
+                $keepsHere => Messages::deletedAfter($local, $type),
+                ($run['local_download_until'] ?? 0) > time() => Messages::DOWNLOADED_COPY,
+                !$automatic && in_array($run['remote'], ['delivered', 'present'], true) => Messages::VERIFY_BEFORE_CLEANUP,
+                default => Messages::WAIT_FOR_S3,
             };
             $rows[] = Sheet::row(TextEntry::make('d_keep_local')->label('This server')->state($state)
                 ->belowContent($below('Or delete it yourself from the row menu.')),
@@ -428,10 +428,10 @@ trait BuildsHistoryTable
         if (in_array($run['remote'], ['delivered', 'present'], true)) {
             $policy = $values['s3_retention_policy_' . $kind] ?? 'local-count';
             $state = match ($policy) {
-                'count' => 'Deleted after ' . (int) ($values['s3_retention_keep_' . $kind] ?? 0) . ' newer ' . $type . ' backups',
+                'count' => Messages::deletedAfter((int) ($values['s3_retention_keep_' . $kind] ?? 0), $type),
                 'age' => 'Deleted ' . (int) ($values['s3_retention_days_' . $kind] ?? 0) . ' days after it was made',
                 'keep-all' => 'Kept. Cleanup never deletes it',
-                default => 'Deleted after ' . $local . ' newer ' . $type . ' backups',
+                default => Messages::deletedAfter($local, $type),
             };
             $rows[] = Sheet::row(TextEntry::make('d_keep_s3')->label('S3')->state($state)
                 ->belowContent($below(($policy === 'keep-all' ? '' : 'The newest backup in S3 is always kept. ') . 'Bucket lifecycle rules can also delete it.')),

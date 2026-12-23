@@ -93,8 +93,9 @@ Defaults: full off, 03:00, Sunday [6]; database off, hourly interval 1 at
 minute 0, daily/weekly time 02:00, weekdays [0,1,2,3,4,5,6]; timezone UTC.
 Full allows off/daily/weekly; database additionally allows hourly, with local
 hours divisible by 1,2,3,4,6,8 or 12 at minute 0-59. Weekly requires days 0-6.
-`mode` remains the terminal default. `keep_local=true`, `upload_s3=false`; at
-least one must be true. `destination` is derived as s3 iff uploads are enabled.
+The CLI defaults to `full-quiesced` unless the run specifies `--mode database-online`.
+Storage defaults to `keep_local=true` and `upload_s3=false`. At least one must
+be true. `destination` is derived as s3 iff uploads are enabled.
 Local counts are full 7/database 24; S3 policies default to local-count, with
 inactive independent counts 30/168 and ages 90/90 days. Positive counts are
 required even for S3-only storage. Empty program paths select trusted
@@ -311,9 +312,9 @@ about the copy. The worker's coverage check of an S3 copy saves its result;
 `verify` without `--record` never does.
 
 For each kind, independent S3 policies are
-`local-count`, `count`, `age` and `keep-all`. The compatibility default
-`local-count` preserves the previous configured count. `s3_retention_keep=30`
-and `s3_retention_days=90` are inactive until their policy is selected. Age is
+`local-count`, `count`, `age` and `keep-all`. The default `local-count` uses the local
+count for that type. The separate S3 counts (30 full, 168 database) and
+ages (90 days for each) are inactive until their policy is selected. Age is
 measured from backup creation in UTC seconds. Cleanup runs after successful
 capture/delivery or an explicit Delete old backups now request on the page; it
 does not configure bucket lifecycle rules or promise deletion at an exact

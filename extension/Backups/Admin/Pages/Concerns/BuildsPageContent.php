@@ -115,14 +115,14 @@ trait BuildsPageContent
         if (!$this->schedulerFresh()) {
             $head->state(State::NotRunning, 'backups');
             if ($this->lastScheduledTick() !== null) { $head->fact('Cron job last ran', Fact::date((int) $this->lastScheduledTick(), Reader::Staff)); }
-            return $head->link('See the fix', '#setup');
+            return $head->link(Messages::SEE_THE_FIX, '#setup');
         }
-        if ($this->nothingCanStart()) { return $head->state(State::NeedsReview, 'backups')->link('See the fix', '#setup'); }
+        if ($this->nothingCanStart()) { return $head->state(State::NeedsReview, 'backups')->link(Messages::SEE_THE_FIX, '#setup'); }
         if (($worst = $this->worstState()) !== null) {
             $head->state($worst, 'backups');
-            if ($worst === State::NeedsReview && $this->backupFolderMissing()) { $head->link('Go to Settings', $this->settingsUrl()); }
+            if ($worst === State::NeedsReview && $this->backupFolderMissing()) { $head->link(Messages::GO_TO_SETTINGS, $this->settingsUrl()); }
             // Paymenter's cron job runs, so this is the health check's.
-            if ($worst === State::NotRunning) { $head->link('See the fix', '#checks'); }
+            if ($worst === State::NotRunning) { $head->link(Messages::SEE_THE_FIX, '#checks'); }
             return $last === null ? $head : $head->fact('Last backup', $last);
         }
         // With both types off nothing runs on its own, so the head never reads OK.
@@ -148,7 +148,7 @@ trait BuildsPageContent
         if ($newest !== null && in_array($newest['status'], ['failed', 'interrupted', 'attention', 'damaged'], true)) {
             return ['at' => $newest['created_at'] === null ? null : Fact::date((int) $newest['created_at'], Reader::Staff)];
         }
-        if ($this->worstState(Tone::Failed) !== null) { return ['link' => ['See the fix', '#checks']]; }
+        if ($this->worstState(Tone::Failed) !== null) { return ['link' => [Messages::SEE_THE_FIX, '#checks']]; }
         return null;
     }
 
@@ -333,7 +333,7 @@ trait BuildsPageContent
         };
         $values = $this->formValues();
         [$keep, $more] = $this->keepRules($values, !$local && $this->uploadsToS3());
-        $more = implode('. ', array_filter([$more, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'])) ?: null;
+        $more = implode('. ', array_filter([$more, ($values['automatic_retention'] ?? true) ? null : Messages::CLEANUP_OFF . '.'])) ?: null;
         $error = $this->cleanupError();
         return ['server' => $server, 's3' => $s3, 'keep' => Value::fact(Fact::names([$keep]), $more),
             'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Messages::error($error), 'cleanup-failed')];
@@ -354,16 +354,7 @@ trait BuildsPageContent
                 default => $values['retention_keep_' . $kind],
             }];
         }
-        $place = $s3Only ? ' in S3' : '';
-        $both = array_unique(array_column($rules, 0));
-        if ($both === ['newest']) { return ['Newest ' . $rules['full'][1] . ' full and ' . $rules['database'][1] . ' database backups' . $place, null]; }
-        if ($both === ['keep-all']) { return ['All backups' . $place, null]; }
-        $line = static fn (string $kind) => match ($rules[$kind][0]) {
-            'newest' => 'Newest ' . $rules[$kind][1] . ' ' . $kind . ($rules[$kind][1] === 1 ? ' backup' : ' backups') . $place,
-            'age' => ucfirst($kind) . ' backups' . $place . ' for ' . $rules[$kind][1] . ($rules[$kind][1] === 1 ? ' day' : ' days'),
-            default => 'All ' . $kind . ' backups' . $place,
-        };
-        return [$line('full'), $line('database')];
+        return Messages::keepRules($rules, $s3Only);
     }
 
     private function storageSection(): PanelSection
@@ -389,17 +380,13 @@ trait BuildsPageContent
     /** What cleanup never deletes, named only for the places that keep copies. */
     private function keepHint(): string
     {
-        $places = implode(' and ', $this->keepPlaces());
-        if ($places === '') { return ''; }
-        // With S3 on, every upload is required, and cleanup keeps a backup until its S3 copy is made.
-        return 'Cleanup keeps the newest verified backup of each type ' . $places . '. It also skips backups that failed a check'
-            . ($this->uploadsToS3() ? ' and those waiting for upload to S3.' : '.');
+        return Messages::keepHint($this->keepPlaces());
     }
 
-    /** The places set to keep backups, as a sentence names them. */
     private function keepPlaces(): array
     {
-        return array_filter(['local' => ($this->storage()['keep_local'] ?? true) ? 'on this server' : null, 's3' => $this->uploadsToS3() ? 'in S3' : null]);
+        return array_filter(['local' => ($this->storage()['keep_local'] ?? true) ? Messages::ON_SERVER : null,
+            's3' => $this->uploadsToS3() ? Messages::IN_S3 : null]);
     }
 
     /** What the S3 copy needs, or when it was last made. */
@@ -460,13 +447,13 @@ trait BuildsPageContent
             // The next Save creates these, so nothing has failed.
             $unsaved = match ($checks[$key]['code'] ?? null) { 'installation-not-initialized' => State::NotSet, 'backup-folder-not-created' => State::NeedsReview, default => null };
             if ($unsaved !== null) {
-                $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $unsaved, 'reason' => $unsaved === State::NotSet ? null : $next, 'link' => $this->link('check_' . $key, 'Go to Settings', $this->settingsUrl())];
+                $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $unsaved, 'reason' => $unsaved === State::NotSet ? null : $next, 'link' => $this->link('check_' . $key, Messages::GO_TO_SETTINGS, $this->settingsUrl())];
                 continue;
             }
             if ($key === 'offsite' && $state === State::NotVerified) { $next = null; }
             if ($key === 'offsite' && $state === State::Ok && ($short = $this->keyInfo()['short'])) { $next = 'Uploads encrypted with recovery key ' . $short . '.'; }
             // Setup already says how to fix it, once.
-            $link = $state === State::Failed && $this->hasItem($this->setupGroups(), (string) $checks[$key]['code']) ? $this->link('check_' . $key, 'See the fix', '#setup') : null;
+            $link = $state === State::Failed && $this->hasItem($this->setupGroups(), (string) $checks[$key]['code']) ? $this->link('check_' . $key, Messages::SEE_THE_FIX, '#setup') : null;
             $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $state, 'reason' => $link || ($state === State::Ok && $key !== 'offsite') ? null : $next, 'link' => $link];
         }
         if ($this->uploadsToS3() && !$this->savedS3Keys()) {

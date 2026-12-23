@@ -417,7 +417,7 @@ intentional empty list. Bootstrap repair validates those folders before writing,
 compares the exact native row snapshot again under native row locks and, for an
 initialized root, configuration/tick locks. Fresh repair uses a native snapshot
 transaction before initialization. It preserves an initialized directory and identity, and publishes no
-secrets or settings-version adoption. Ordinary Save never repairs this guard
+secrets. Ordinary Save never repairs this guard
 from defaults. Until repair succeeds, exports still refuse unknown boundaries.
 Implicit default repairs for unrelated damaged settings are deferred until the
 next ordinary Save, so they cannot block a folder-list-only bootstrap repair.
