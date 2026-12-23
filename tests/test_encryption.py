@@ -405,6 +405,21 @@ class Encryption(unittest.TestCase):
               'gpg stops': patch.object(encryption, 'transform', side_effect=stops)}[cause]:
             yield
 
+    def test_missing_local_key_preserves_proof_and_get_works_when_it_returns(self):
+        from paymenter_backups.engine import verify
+        from paymenter_backups.presentation import overview
+        from paymenter_backups.tools import checks
+        self.envelope['tool_checks'] = checks(self.envelope)
+        saved = self.s3_only('copy')
+        with self.broken_check('key', saved['remote']):
+            with self.assertRaisesRegex(BackupError, 'archive-key-unavailable'):
+                verify(self.state, 'copy', record=True, envelope=self.envelope)
+            self.assertIsNone(overview(self.state, self.envelope, error='synthetic-settings-error')['last_good']['s3'])
+        current = artifacts.journal(self.state, 'copy')
+        self.assertEqual(current['remote_verification'], saved['remote_verification'])
+        self.assertEqual(overview(self.state, self.envelope, error='synthetic-settings-error')['last_good']['s3'], 'copy')
+        self.assertTrue(retrieval.retrieve(self.state, self.envelope, 'copy')['retrieved'])
+
     def test_only_a_full_check_ends_a_failed_full_check(self):
         from paymenter_backups.engine import verify
         from paymenter_backups.presentation import overview
@@ -414,7 +429,7 @@ class Encryption(unittest.TestCase):
         for encrypted, cause, status, code in (
                 (True, 'bytes', 'damaged', 'remote-archive-checksum-mismatch'), (False, 'bytes', 'damaged', 'remote-archive-checksum-mismatch'),
                 (True, 'outage', 'unknown', 'remote-check-failed'), (False, 'outage', 'unknown', 'remote-check-failed'),
-                (True, 'key', 'unknown', 'archive-key-unavailable'), (True, 'tool', 'unknown', 'archive-encryption-tool-missing'),
+                (True, 'tool', 'unknown', 'archive-encryption-tool-missing'),
                 (True, 'gpg stops', 'unknown', 'archive-decryption-failed')):
             with self.subTest(encrypted=encrypted, cause=cause):
                 self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
