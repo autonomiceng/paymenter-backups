@@ -280,11 +280,11 @@ Full restore into an isolated new host/path:
    provider identities and detach the copied webhook identity. Update the
    native global `app_url`, which overrides the environment value.
 6. Prepare the document-root symlink to app/public and the PHP runtime.
-   Separately record `settings_version` and the original values of every
+   Separately record the original values of every
    setting you change below. Keep this record apart from the step 5 checks.
-   For version 1, set `enabled` to
-   false and `destination` to `local`. For version 2, set `full_schedule` and
-   `database_schedule` to `off`, `keep_local` to true and `upload_s3` to false.
+   Set `full_schedule` and `database_schedule` to `off`, `keep_local` to true
+   and `upload_s3` to false. A backup of a site with Backups 0.3 has no such
+   settings: set `enabled` to false and `destination` to `local` instead.
    Point `private_root` and `local_path` at
    new private directories outside web roots. Correct any copied lock path
    overrides. The archive excludes host configuration, cron, Redis, remote

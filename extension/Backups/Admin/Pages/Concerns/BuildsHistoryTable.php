@@ -65,7 +65,7 @@ trait BuildsHistoryTable
                 default => Messages::error($request['error']),
             };
             $rows[] = ['__key' => 'request-' . $request['request_id'], 'kind' => 'request', 'request_id' => $request['request_id'],
-                'created_at' => $request['created_at'], 'type' => Messages::type($request['mode'] ?: ($this->configuration()['mode'] ?? null)), 'origin' => $request['scheduled'] ? 'Schedule' : 'Staff',
+                'created_at' => $request['created_at'], 'type' => Messages::type($request['mode'] ?: 'full-quiesced'), 'origin' => $request['scheduled'] ? 'Schedule' : 'Staff',
                 'size' => null, 'size_label' => '—', 'status_label' => $label, 'status_color' => $color, 'status_tone' => $tone, 'detail' => $this->linkedNote($detail), 'location' => '—',
                 'cancel_request' => in_array($request['status'], ['pending', 'deferred'], true) ? $request['request_id'] : null,
                 'run_id' => null, 'run' => null];

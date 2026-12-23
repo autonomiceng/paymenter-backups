@@ -102,7 +102,7 @@ trait LoadsOverview
         $destination = $configuration['destination'] ?? [];
         return ($configuration['storage'] ?? []) + [
             'keep_local' => true, 'upload_s3' => ($destination['type'] ?? null) === 's3',
-            'local_path' => $destination['local_path'] ?? null, 'default_local_path' => null, 'legacy_default_path' => null,
+            'local_path' => $destination['local_path'] ?? null, 'default_local_path' => null,
             's3_bucket' => $destination['s3_bucket'] ?? null,
         ];
     }
@@ -123,12 +123,6 @@ trait LoadsOverview
         $key = $this->keyInfo();
         if (filled($key['pending_short'])) { return $key['pending_short']; }
         return $key['state'] === 'pending' || ($key['state'] === 'active' && !$key['acknowledged']) ? ($key['short'] ?: null) : null;
-    }
-
-    private function settingsVersion(): int
-    {
-        $this->formValues();
-        return (int) ($this->configuration()['settings_version'] ?? $this->storedVersion);
     }
 
     /** The last check-in from Paymenter's scheduled event; a manual tick never counts as the cron job running. */

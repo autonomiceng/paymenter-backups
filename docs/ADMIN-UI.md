@@ -190,12 +190,9 @@ These rules bind the page to the engine. The engine stays authoritative.
    as a separate `Runtime::encryptionKey()` operation; its failure warns that
    settings were saved and the key was not created. Secret inputs are cleared
    on every response.
-4. **Settings versions.** Rows with `settings_version` absent or 1 keep their
-   0.3 meaning. The page shows them through `Settings::fromLegacy()`, the PHP
-   half of the shared v1-to-v2 adapter, and proposes encryption on. The first
-   Save writes `settings_version=2` and every version 2 key explicitly, and
-   clears the old plaintext acknowledgement. Legacy uploads stay plaintext until
-   that save.
+4. **Rows from version 0.3.** Its schedule, storage, count and confirmation
+   rows stay in the database and nothing reads them. The page shows both
+   schedules off until staff set them.
 5. **Guards that never default.** Malformed non-guard rows show trusted defaults,
    are rewritten by the next save and are named in a warning. Malformed
    public-directory guard JSON stays refusing until the complete list is entered

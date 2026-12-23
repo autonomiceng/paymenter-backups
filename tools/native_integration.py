@@ -213,7 +213,7 @@ def admin_history(args, app, checker, cli, private, run, native_url, work):
     if hashlib.sha256(again.read_bytes()).hexdigest() != expected:
         raise RuntimeError('reverified download differs')
     execute(ui + ['delete-refused', run['run_id'], 'only usable backup'])
-    # V2 deletion requires a survivor of the same kind. Two database copies
+    # Deletion requires a survivor of the same kind. Two database copies
     # exercise retention and deletion without another full capture.
     online = json.loads(guarded_write(cli, ['run', '--execute', '--mode', 'database-online'], timeout=300))
     survivor = json.loads(guarded_write(cli, ['run', '--execute', '--mode', 'database-online'], timeout=300))
@@ -237,49 +237,6 @@ def admin_history(args, app, checker, cli, private, run, native_url, work):
     return {'download_matches_archive': True, 'download_audited': True, 'unauthenticated_redirected': True,
             'stale_verification_refused': True, 'queued_verify_restores_download': True,
             'last_backup_delete_refused': True, 'retention_offered_with_real_backups': True, 'queued_delete_removed_selected_only': True}
-
-
-def legacy_configuration_check(cli):
-    """Capture-free v1 probe; the caller must supply its own legacy identity."""
-    current = json.loads(execute(cli + ['config', 'show']))['settings']
-    if current['settings_version'] != 1:
-        raise RuntimeError('legacy compatibility requires an isolated v1 installation')
-    guarded_write(cli, ['config', 'set'], input=json.dumps({'settings': {'enabled': False, 'retention_keep': 3}}).encode())
-    guarded_write(cli, ['schedule', 'set'], input=json.dumps({'schedule_frequency': 'weekly', 'schedule_time': '02:30', 'schedule_weekdays': [0, 2], 'schedule_timezone': 'UTC'}).encode())
-    guarded_write(cli, ['schedule', 'disable'])
-    written = json.loads(execute(cli + ['schedule', 'show']))
-    legacy = json.loads(execute(cli + ['config', 'show']))['settings']
-    if legacy['settings_version'] != 1 or legacy['retention_keep'] != 3 or written['enabled'] or written['schedule_weekdays'] != [0, 2] or written['schedule_time'] != '02:30':
-        raise RuntimeError('legacy v1 CLI configuration compatibility changed')
-    return {'settings_version': 1, 'total_retention_readable': True, 'singleton_schedule_writable': True}
-
-
-def legacy_configuration_fixture(work, app, php, checker):
-    """Separate native rows, application identity and private root; never downgrade v2."""
-    legacy_app = work / 'legacy-app'
-    legacy_private = work / 'legacy-private'
-    # Runtime/application source is copied; the immutable dependency tree may be
-    # shared. Laravel caches and storage remain owned by this separate app.
-    shutil.copytree(app, legacy_app, ignore=shutil.ignore_patterns('vendor', '.git'))
-    (legacy_app / 'vendor').symlink_to(app / 'vendor', target_is_directory=True)
-    for cached in (legacy_app / 'bootstrap/cache').glob('*.php'):
-        if cached.name not in ('packages.php', 'services.php'):
-            cached.unlink()
-    env = (legacy_app / '.env').read_text()
-    if env.count('/paymenter_fixture?') != 1:
-        raise RuntimeError('legacy fixture database binding unavailable')
-    env = env.replace('/paymenter_fixture?', '/paymenter_legacy_fixture?')
-    (legacy_app / '.env').write_text(env)
-    execute([php, 'artisan', 'migrate', '--force', '--seed'], cwd=legacy_app)
-    execute([php, checker, legacy_app, 'seed', 'http://127.0.0.1:1'])
-    # Seed legacy rows before installing defaults or initializing private state.
-    # This separate native record never contains marker/schema-2 schedule state.
-    execute([php, checker, legacy_app, 'legacy-install', legacy_private, sys.executable])
-    bridge = legacy_app / 'extensions/Others/Backups/bridge.php'
-    legacy_cli = [sys.executable, '-I', '-B', legacy_app / 'extensions/Others/Backups/runtime/cli.py',
-                  '--app', legacy_app, '--private-root', legacy_private, '--bridge', bridge, '--php', php]
-    execute(legacy_cli + ['init'])
-    return legacy_configuration_check(legacy_cli)
 
 
 def panel_regressions(app, php, work):
@@ -442,7 +399,7 @@ def main():
         private.mkdir(mode=0o700)
         with maria(work) as (sock, db_port):
             sock = require_maria_socket_path(sock)
-            execute(['mariadb', '--no-defaults', '--socket=' + sock, '-uroot', '-e', "CREATE DATABASE paymenter_fixture; CREATE DATABASE paymenter_restore; CREATE DATABASE paymenter_legacy_fixture; CREATE USER 'paymenter_fixture_user'@'localhost' IDENTIFIED BY 'paymenter-fixture-password'; CREATE USER 'paymenter_fixture_user'@'127.0.0.1' IDENTIFIED BY 'paymenter-fixture-password'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'127.0.0.1'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_restore.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_legacy_fixture.* TO 'paymenter_fixture_user'@'localhost';"])
+            execute(['mariadb', '--no-defaults', '--socket=' + sock, '-uroot', '-e', "CREATE DATABASE paymenter_fixture; CREATE DATABASE paymenter_restore; CREATE USER 'paymenter_fixture_user'@'localhost' IDENTIFIED BY 'paymenter-fixture-password'; CREATE USER 'paymenter_fixture_user'@'127.0.0.1' IDENTIFIED BY 'paymenter-fixture-password'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'127.0.0.1'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_restore.* TO 'paymenter_fixture_user'@'localhost';"])
             sys.path.insert(0, str(ROOT / 'tests/integration'))
             from database_visibility import check_visibility
             visibility = check_visibility(work, sock)
@@ -482,7 +439,7 @@ def main():
             if regular_output.returncode == 0 or rejected.stat().st_size or b'private-pipe-required' not in regular_output.stderr:
                 raise RuntimeError('internal secret envelope permits ordinary file output')
             # Fresh native process discovers command and actual schedule.
-            settings = {'settings_version': 2, 'private_root': str(private), 'python': sys.executable, 'mode': 'full-quiesced', 'full_time': '02:00', 'full_weekdays': '[0,2]', 'local_byte_budget': 2 * 1024**3, 'minimum_free_bytes': 1024**2, 'capture_timeout': 120, 'no_concurrent_ddl_acknowledged': True, 'full_host_assumptions_acknowledged': True}
+            settings = {'private_root': str(private), 'python': sys.executable, 'full_time': '02:00', 'full_weekdays': '[0,2]', 'local_byte_budget': 2 * 1024**3, 'minimum_free_bytes': 1024**2, 'capture_timeout': 120, 'no_concurrent_ddl_acknowledged': True, 'full_host_assumptions_acknowledged': True}
             execute([args.php, 'artisan', 'backups:config-set'], cwd=app, input=json.dumps(settings).encode())
             php_alias = work / 'php-alias'
             php_alias.symlink_to(pathlib.Path(args.php).resolve())
@@ -626,7 +583,7 @@ def main():
             # This is the installed CLI's real config.lock/tick.lock path. The
             # audited Artisan write must not recursively run init under tick.lock.
             persisted_config = json.loads(execute(cli + ['config', 'show']))['settings']
-            if persisted_config['settings_version'] != 2 or persisted_config['retention_keep_full'] != 5 or persisted_config['retention_keep_database'] != 25:
+            if persisted_config['retention_keep_full'] != 5 or persisted_config['retention_keep_database'] != 25:
                 raise RuntimeError('installed CLI config-set under tick.lock did not persist')
             if not (private / 'schedule.json').is_file() or not (private / 'policy.json').is_file():
                 raise RuntimeError('installed CLI config-set did not publish policy and schedule state')
@@ -678,8 +635,7 @@ def main():
                 guarded_write(capture_cli, ['schedule', 'disable', '--kind', kind])
                 written = json.loads(execute(cli + ['schedule', 'show', '--kind', kind]))['schedules'][kind]
                 if written['schedule'] != 'off' or written['weekdays'] != [0, 2] or written['time'] != '02:30':
-                    raise RuntimeError('native v2 CLI schedule write did not persist for ' + kind)
-            results['legacy_v1_configuration'] = legacy_configuration_fixture(work, app, args.php, checker)
+                    raise RuntimeError('native CLI schedule write did not persist for ' + kind)
             execute(cli + ['plan'])
             # Use one UTC minute throughout; retry if slow commands cross it.
             for _ in range(3):

@@ -233,7 +233,7 @@ try {
         $freshNativeRows = Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record);
         $lifecycle = Livewire\Livewire::test(App\Admin\Resources\ExtensionResource\Pages\EditExtension::class, ['record' => $record->getRouteKey()]);
         $lifecycle->update(calls: [['method' => 'save', 'params' => []]], updates: [
-            'data.settings.private_root' => $freshRoot . '-forged', 'data.settings.settings_version' => '1',
+            'data.settings.private_root' => $freshRoot . '-forged',
             'data.settings.extra_docroots' => '[]', 'data.settings.s3_secret_key' => 'TEST-SECRET-CANARY']);
         testCheck(Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record) === $freshNativeRows
             && !file_exists($freshRoot) && !file_exists($freshRoot . '-forged'), 'Native lifecycle Save initialized fresh private storage or changed settings');
@@ -561,9 +561,8 @@ PHP;
         $mixedRepair = submitSettings($class, ['extra_docroots' => implode("\n", json_decode($initialRows['extra_docroots'], true)), 'confirm_public_directories' => true]);
         testCheck($mixedRepair->instance()->getErrorBag()->isEmpty()
             && $record->settings()->where('key', 'extra_docroots')->value('value') === $initialRows['extra_docroots']
-            && $record->settings()->where('key', 'retention_keep_full')->value('value') === 'damaged-other-field'
-            && $record->settings()->where('key', 'settings_version')->value('value') === $initialRows['settings_version'],
-            'Folder-only repair was blocked by an implicit default or published another damaged row/version');
+            && $record->settings()->where('key', 'retention_keep_full')->value('value') === 'damaged-other-field',
+            'Folder-only repair was blocked by an implicit default or published another damaged row');
         $record->settings()->where('key', 'retention_keep_full')->update(['value' => $initialRows['retention_keep_full']]);
         // Uploads off: a Save with encrypted uploads on creates a recovery key, which is not a repair.
         $uploadBefore = $record->settings()->where('key', 'upload_s3')->value('value');
@@ -574,9 +573,8 @@ PHP;
         $consentRepair = submitSettings($class, ['extra_docroots' => implode("\n", json_decode($initialRows['extra_docroots'], true)), 'confirm_public_directories' => true]);
         testCheck($consentRepair->instance()->getErrorBag()->isEmpty()
             && $record->settings()->where('key', 'extra_docroots')->value('value') === $initialRows['extra_docroots']
-            && $record->settings()->where('key', 'plaintext_offsite_acknowledged')->value('value') === '1'
-            && $record->settings()->where('key', 'settings_version')->value('value') === $initialRows['settings_version'],
-            'Folder-only repair cleared redundant plaintext consent or changed settings version');
+            && $record->settings()->where('key', 'plaintext_offsite_acknowledged')->value('value') === '1',
+            'Folder-only repair cleared redundant plaintext consent');
         $normalSave = submitSettings($class, []);
         testCheck($normalSave->instance()->getErrorBag()->isEmpty()
             && $record->settings()->where('key', 'plaintext_offsite_acknowledged')->value('value') === '0',
@@ -585,30 +583,6 @@ PHP;
             $record->settings()->where('key', $key)->update(['value' => $initialRows[$key]]);
         }
         $record->settings()->where('key', 'upload_s3')->update(['value' => $uploadBefore]);
-        // A 0.3 installation stored its legacy keys beside settings_version 1. First install
-        // no longer seeds them, so write them as 0.3 did, with a non-default count.
-        foreach (Paymenter\Extensions\Others\Backups\Settings::LEGACY as $key) {
-            $legacyValue = $key === 'retention_keep' ? '3'
-                : Paymenter\Extensions\Others\Backups\SettingsWriter::stored($key, Paymenter\Extensions\Others\Backups\Settings::DEFAULTS[$key]);
-            $record->settings()->updateOrCreate(['key' => $key], ['value' => $legacyValue, 'type' => 'string', 'encrypted' => false]);
-        }
-        $record->settings()->where('key', 'settings_version')->update(['value' => '1']);
-        $record->settings()->where('key', 'retention_keep_full')->update(['value' => 'damaged-adapter-field']);
-        $record->settings()->where('key', 'extra_docroots')->update(['value' => 'invalid-json']);
-        $legacyRepair = submitSettings($class, ['extra_docroots' => implode("\n", json_decode($initialRows['extra_docroots'], true)), 'confirm_public_directories' => true]);
-        testCheck($legacyRepair->instance()->getErrorBag()->isEmpty()
-            && $record->settings()->where('key', 'extra_docroots')->value('value') === $initialRows['extra_docroots']
-            && $record->settings()->where('key', 'retention_keep_full')->value('value') === 'damaged-adapter-field'
-            && $record->settings()->where('key', 'retention_keep')->value('value') === '3'
-            && $record->settings()->where('key', 'settings_version')->value('value') === '1',
-            'Folder-only repair mistook a trusted legacy-adapter count for an explicit edit');
-        foreach (['settings_version', 'retention_keep_full', ...Paymenter\Extensions\Others\Backups\Settings::LEGACY] as $key) {
-            if (array_key_exists($key, $initialRows)) {
-                $record->settings()->where('key', $key)->update(['value' => $initialRows[$key]]);
-            } else {
-                $record->settings()->where('key', $key)->delete();
-            }
-        }
         $record->settings()->where('key', 'extra_docroots')->update(['value' => 'invalid-json']);
         $stalePage = Livewire\Livewire::test($class);
         $expectedRepair = Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record);

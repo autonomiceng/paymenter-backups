@@ -12,18 +12,17 @@ STORE_RULES = (
 )
 
 
-def stores(envelope, legacy_policy=False):
+def stores(envelope):
     framework = envelope.get('framework', {})
     resolved = framework.get('stores', {})
     result = []
     for kind, key, env, suggest, allowed in STORE_RULES:
         data = resolved.get(kind, {})
-        driver = framework.get(key) if legacy_policy else data.get('driver', framework.get(key))
+        driver = data.get('driver', framework.get(key))
         driver = driver if isinstance(driver, str) and re.fullmatch(r'[A-Za-z0-9_.\-]{1,64}', driver) else 'unknown'
-        supported = driver in allowed if legacy_policy else data.get('supported')
+        supported = data.get('supported')
         if type(supported) is not bool:
-            # v1 envelopes predate resolved stores. Preserve their allowlist.
-            supported = driver in allowed if envelope['settings'].get('settings_version', 1) == 1 or kind == 'maintenance' else None
+            supported = driver in allowed if kind == 'maintenance' else None
         result.append({'kind': kind, 'driver': driver, 'env': env, 'supported': supported,
                        'suggest': None if supported else suggest})
     return result

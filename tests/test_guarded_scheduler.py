@@ -380,20 +380,19 @@ class GuardedSchedulerTests(unittest.TestCase):
     def test_cron_environment_directives_do_not_become_launchers(self):
         from paymenter_backups.maintenance import coordination
         for value in ('/opt/paymenter/scheduler.php', '"/opt/paymenter/scheduler.php"', "'/opt/paymenter/scheduler.php'"):
-            for version in (1, 2):
-                cron = ('  PAYMENTER_BACKUPS_GUARDED_SCHEDULER = ' + value + '\n' + self.line + '\n').encode()
-                envelope = {'settings': {'settings_version': version, 'job_lock_paths': [str(self.lock)], 'lock_timeout': 1},
-                            'tools': {'php': '/usr/local/bin/php'}}
-                with self.subTest(value=value, version=version), \
-                        patch.object(discovery, 'probe', return_value=(0, cron, b'')), patch.object(discovery, 'systemd', return_value=[]), \
-                        patch('paymenter_backups.maintenance.run', return_value=cron), \
-                        patch('paymenter_backups.maintenance.systemd_locks', return_value=set()), \
-                        patch('paymenter_backups.maintenance.app_workers', return_value=[]):
-                    inventory = discovery.discover(self.state, envelope)
-                    self.assertEqual(len(inventory['items']), 1)
-                    self.assertEqual(discovery.admission(envelope, inventory), ([], [str(self.lock)]))
-                    with coordination(self.state, envelope):
-                        pass
+            cron = ('  PAYMENTER_BACKUPS_GUARDED_SCHEDULER = ' + value + '\n' + self.line + '\n').encode()
+            envelope = {'settings': {'job_lock_paths': [str(self.lock)], 'lock_timeout': 1},
+                        'tools': {'php': '/usr/local/bin/php'}}
+            with self.subTest(value=value), \
+                    patch.object(discovery, 'probe', return_value=(0, cron, b'')), patch.object(discovery, 'systemd', return_value=[]), \
+                    patch('paymenter_backups.maintenance.run', return_value=cron), \
+                    patch('paymenter_backups.maintenance.systemd_locks', return_value=set()), \
+                    patch('paymenter_backups.maintenance.app_workers', return_value=[]):
+                inventory = discovery.discover(self.state, envelope)
+                self.assertEqual(len(inventory['items']), 1)
+                self.assertEqual(discovery.admission(envelope, inventory), ([], [str(self.lock)]))
+                with coordination(self.state, envelope):
+                    pass
         for line in ('* * * * * PAYMENTER_BACKUPS_GUARDED_SCHEDULER=/opt/paymenter/scheduler.php /usr/local/bin/php /opt/paymenter/scheduler.php',
                      'export PAYMENTER_BACKUPS_GUARDED_SCHEDULER=/opt/paymenter/scheduler.php',
                      'PAYMENTER_BACKUPS_GUARDED_SCHEDULER="/opt/paymenter/scheduler.php'):
@@ -413,7 +412,7 @@ class GuardedSchedulerTests(unittest.TestCase):
         (child / 'cwd').symlink_to('/')
         cmdline = child / 'cmdline'
         replacement = self.line.replace('/opt/paymenter/scheduler.php', '/app/artisan schedule:run')
-        envelope = {'settings': {'settings_version': 2, 'job_lock_paths': [], 'lock_timeout': 1},
+        envelope = {'settings': {'job_lock_paths': [], 'lock_timeout': 1},
                     'tools': {'php': '/usr/local/bin/php'}}
         for retired in ('/opt/paymenter/old-runner', '/opt/paymenter/artisan'):
             cmdline.write_bytes(b'/usr/local/bin/php\0' + os.fsencode(retired) + b'\0')

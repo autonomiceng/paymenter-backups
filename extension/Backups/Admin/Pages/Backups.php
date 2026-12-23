@@ -119,7 +119,6 @@ class Backups extends Page implements HasTable
     private ?array $setupCacheFor = null;
     /** Current native rows in form shape; the server-side baseline for change detection. */
     private ?array $storedForm = null;
-    private int $storedVersion = 2;
     private array $malformedKeys = [];
     private ?array $storedRows = null;
     #[Locked]

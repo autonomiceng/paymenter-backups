@@ -79,8 +79,6 @@ final class Messages
         'job-lock-override-mismatch' => 'The lock files under Advanced don\'t match the ones your cron jobs use. Clear the field to use the detected ones.',
         'job-workers-running' => 'A Paymenter job is still running even though its lock files are held. Full backups wait until it stops.',
         'tool-capability-unsupported' => 'A binary is installed but lacks a feature backups need. Check its version under Advanced, Binary paths.',
-        'cooperative-writers-acknowledged' => 'Confirm in Settings that no other program writes to Paymenter\'s database or files.',
-        'external-state-acknowledged' => 'Confirm in Settings that no other program writes to Paymenter\'s database or files.',
         'full-host-assumptions-acknowledgement-required' => 'Confirm in Settings that no other program writes to Paymenter\'s database or files.',
         'no-concurrent-ddl-acknowledgement-required' => 'Confirm in Settings that updates and migrations don\'t run during backups.',
         'recovery-required' => 'A full backup didn\'t finish cleanly. Run paymenter_backups recover to see what to fix (Help, Recovery).',
@@ -744,8 +742,6 @@ final class Messages
                 return $item('Paymenter stores data in ' . $named, 'Full backups can\'t copy data held outside Paymenter\'s database and files.', $fixes);
             case 'maintenance-driver-unsupported':
                 return $item('Use file-based maintenance mode', 'Full backups show Paymenter\'s maintenance page and need it stored as a file.', [['lead' => 'Set this in ' . ($context['env_path'] ?? '.env') . ':', 'code' => 'APP_MAINTENANCE_DRIVER=file']]);
-            case 'cooperative-writers-acknowledged':
-            case 'external-state-acknowledged':
             case 'full-host-assumptions-acknowledgement-required':
                 return $item('Confirm nothing else writes to Paymenter', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 'no-concurrent-ddl-acknowledgement-required':

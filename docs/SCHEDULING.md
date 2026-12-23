@@ -12,8 +12,9 @@ systemd timer or cron job that invokes its scheduler. Backups never installs,
 enables, disables or edits those host jobs. Help links to Paymenter's
 installation guide and explains this ownership.
 
-V2 schedule.json holds schema_version 2 and `kinds.full` / `kinds.database`,
-each with fingerprint/since. Legacy state keeps schema_version 1 unchanged.
+schedule.json holds schema_version 2 and `kinds.full` / `kinds.database`,
+each with fingerprint/since. A schema_version 1 file from version 0.3 is
+replaced without starting anything.
 Saving a changed schedule records a private fingerprint and start time per kind;
 timezone changes affect both, unrelated edits affect neither.
 Enabling or editing the schedule starts with the next future slot. After an
@@ -26,8 +27,8 @@ epoch and wall slot, with explicit mode/schedule_kind. Each kind catches up its
 latest slot within eight days; supersession never crosses kinds. Hourly slots
 skip DST gaps and the second occurrence of repeated wall times. Least recently
 attempted eligible work is selected fairly with a 60-second retry delay; a new
-same-tick full obligation wins the initial tie. Legacy mode-less waiting requests
-are frozen before terminal default edits.
+same-tick full obligation wins the initial tie. Scheduled requests from
+version 0.3, which name no backup type, are cancelled.
 
 Immediately before the SQL dump, capture persists database_snapshot_lower_bound.
 After archive verification and service recovery it persists database_coverage
@@ -106,7 +107,7 @@ The extra 30 seconds covers process termination and release overhead. Native
 Laravel daily schedules do not catch up automatically after a skipped minute. UTC is recommended;
 document and test DST gaps and repeated local slots.
 
-V2 full admission uses the same sanitized discovery/parser module as overview.
+Full admission uses the same sanitized discovery/parser module as overview.
 The tick refreshes owner-private discovery.json no more than once every five
 minutes; overview only reads it and labels data older than 15 minutes stale.
 Capture always rediscovers and validates; cached diagnostics never authorize it.
@@ -126,7 +127,7 @@ lock, otherwise the private `queue.lock` fallback. Later matches never replace
 either choice. These display suggestions do not authorize capture.
 No scheduler, failed/incomplete discovery, unsupported/uncoordinated jobs,
 continuous workers, unsafe/missing locks and explicit-list mismatch refuse.
-Empty v2 job_lock_paths derives the verified union; nonempty lists must match.
+Empty job_lock_paths derives the verified union; nonempty lists must match.
 Locks open without creation, in stable order, and identity/remaining workers
 are rechecked after acquisition. init creates only the suggested scheduler.lock
 and queue.lock as 0600 owner-private regular files and validates existing
@@ -144,8 +145,7 @@ Continuous workers, including stock systemd `queue:work`, may keep running durin
 a database-only snapshot. Their lifetime lock cannot provide a boundary between
 jobs, so database admission excludes it and the continuous process from its writer
 check. Bounded workers with a verified cooperative lock still wait, even when
-systemd restarts them. V1 with explicit locks retains the legacy finite launcher
-syntax, including queue selection options; v2 retains its strict parser. Full admission
+systemd restarts them. Full admission
 continues to refuse continuous workers.
 Worker classification reads the command after `artisan`, skipping only `--quiet`,
 `-q`, `--no-interaction` and `-n`, as discovery does. Queue names and other argument
@@ -223,7 +223,7 @@ invocation that is still running under its previous lock.
 Commands are reconstructed from recognized nonsecret tokens; ini values, raw
 cron/service/process text and process identities never enter discovery records.
 
-V2 full plan also checks effective cached framework stores: database-backed
+The full plan also checks effective cached framework stores: database-backed
 stores must use the captured connection; file stores and a local filesystem
 disk must resolve within the app. Unsupported and unknown stores refuse full.
 The full assumptions confirmation still covers custom extensions, direct Redis,
@@ -250,7 +250,7 @@ Full mode still refuses missing or unverified job locks, unsupported engines,
 unaccounted durable external stores, external symlink targets and uncontrolled
 scheduler/queue writers. A host that cannot provide verified locks cannot take a
 full backup; it may use the explicitly qualified database-only fallback. Empty
-v2 overrides derive verified locks, never an unlocked full capture. Both modes
+overrides derive verified locks, never an unlocked full capture. Both modes
 keep the no-concurrent-DDL condition and all tool capability checks.
 
 Before the dump and after the app tar, compare the complete extension tree's

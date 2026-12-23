@@ -16,7 +16,7 @@ private root and fake credentials created by `tools/native_integration.py` or
 | Setup readiness | Backups tab, Setup: per type, named items with fixes | `overview` `configuration.readiness[mode]`, capture `admission[mode]`, `checks` | Native `check`: Create dialog names blockers once, never counts; `admin_contracts.php field_help`: deep-link targets |
 | Status | Backups tab: status line, Schedule, Storage, Checks, history | `overview`: runs, requests, `last_good`, `schedules`, `storage` | Native `ui-history render` |
 | Edit settings | Settings, one Save | Rules, then `config check`, then changed native rows through Eloquent (audited), then `init` with row rollback | Native `check`: invalid values, GiB conversion, weekly days, no storage place, billing-window save, row diff, audit, credential digest; contract test `validation`, `baseline` |
-| First v2 save | Save on 0.3 rows | `Settings::fromLegacy()` view; writes `settings_version=2` and every v2 key | `tests/integration/settings_migration.php` against the shared vectors |
+| Rows from 0.3 | Backups tab | Nothing reads them: both schedules off, old backups listed | `test_panel_click_review.py` with the engine's overview |
 | Malformed rows | Save | Defaults written and named in a warning; malformed guard JSON refused | Native `check`; contract test `repair` |
 | S3 keys | Storage, Upload to S3, key fields | `Runtime::saveConfiguration()` with the settings in one Save; `{"clear":true}` to remove | Native `check`: incomplete pair writes nothing, canaries cleared, encrypted at rest, settings-only save keeps keys; contract test `credentials`, `modals` |
 | Recovery key | Storage and Setup: Show, Download, I saved it, Create a new recovery key, Discard | `Runtime::encryptionKey()`, `revealRecoveryKey($fingerprint)` (render only; full granted identity), `recoveryKeyUrl()` | Native `check`: Save offers the key, key only in the dialog partial, confirmation needs the checkbox and activates the key; isolated page/bridge tests refuse replaced or disappeared granted keys |
@@ -37,7 +37,7 @@ private root and fake credentials created by `tools/native_integration.py` or
 | Run states and details | History rows and Details: running, failed, Upload failed, waiting, Took, Not recorded | `overview` runs with `finished_at` (null on older runs) | `test_history_states` through the history fixture; `test_run_finish_time` on the engine |
 
 The native `check` and contract-test phases exercise engine readiness items,
-`config check` for version 2 keys, billing-window waits, and recovery-key state.
+`config check`, billing-window waits, and recovery-key state.
 
 ## Browser checklist
 
@@ -98,8 +98,7 @@ captures and non-capture actions remain available. `worker --allow-full` is an
 explicit opt-in for an authorized disposable full-capture drill; it defaults off.
 The guard tests mock execution even when checking that opt-in. The fixture
 corruption helper resolves the installation-bound journal and owned artifact
-location, confined to its recorded default directory (`backups` for new
-bindings, `artifacts` for legacy bindings).
+location, confined to the default `backups` directory.
 
 ## Remaining limits
 
@@ -124,6 +123,5 @@ bindings, `artifacts` for legacy bindings).
   [runtime bridge](../extension/Backups/Runtime.php).
 * [Native checks](../tests/integration/native_checks.php),
   [admin contract tests](../tests/integration/admin_contracts.php),
-  [settings migration vectors](../tests/integration/settings_migration.php),
   [browser checks](../tools/browser_ui_checks.mjs),
   [fixture orchestration](../tools/native_integration.py).

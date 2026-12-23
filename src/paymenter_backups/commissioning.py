@@ -10,9 +10,6 @@ from .common import BackupError, TRANSIENT_ERRORS, private_file, read_json
 
 def chosen_schedules(original, proposed, changes):
     """Gate explicit schedule activation/edits, while leaving setup repairs and Off usable."""
-    if proposed.get('settings_version', 1) == 1:
-        return [('full' if proposed['mode'] == 'full-quiesced' else 'database')] if proposed['enabled'] and (
-            not original.get('enabled') or any(key.startswith('schedule_') or key in ('enabled', 'mode') for key in changes)) else []
     from .config import normalize
     baseline = dict(original)
     try:
@@ -57,8 +54,7 @@ def local_storage(state, envelope, prepare=False):
         path = destination(state, envelope)
     else:
         value = envelope['settings'].get('local_path')
-        path = pathlib.Path(value) if value else (state.root / 'backups'
-            if envelope['settings'].get('settings_version', 1) == 2 else state.default_destination())
+        path = pathlib.Path(value) if value else state.root / 'backups'
         if path.is_symlink() or path.resolve() == state.app or state.app in path.resolve().parents:
             raise BackupError('destination-unsafe')
         state.guard_location(path)

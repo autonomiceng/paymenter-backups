@@ -78,7 +78,6 @@ def emitted_codes():
                         and node.right.value.startswith('-')):
                     codes.update(prefix + node.right.value for prefix in prefixes)
     codes.update('remote-copy-' + state for state in ('missing', 'damaged', 'unknown', 'error'))
-    codes.update(('cooperative-writers-acknowledged', 'external-state-acknowledged'))
 
     # Include native Runtime/bridge refusals, bounded fallback codes and command
     # errors. No Laravel, native database, filesystem mutation or transfer runs.
@@ -195,7 +194,7 @@ $result = [
     'config' => \Paymenter\Extensions\Others\Backups\Messages::error('config-invalid'),
     'timezone' => \Paymenter\Extensions\Others\Backups\Messages::error('timezone-data-unavailable'),
     'gzip' => \Paymenter\Extensions\Others\Backups\Messages::readinessItem('gzip-busybox', [])['text'],
-    'details' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-invalid","field":"schedule_time","detail":{"value":"secret"}}'),
+    'details' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-invalid","field":"full_time","detail":{"value":"secret"}}'),
     'database_cause' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"database-pdo-driver-unavailable"}}'),
     'timezone_cause' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-invalid","field":"schedule_timezone","detail":{"writer_cause":"validation:schedule_timezone:timezone"}}'),
     'unknown_cause' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"arbitrary-sensitive-text"}}'),
@@ -214,7 +213,7 @@ echo json_encode($result, JSON_THROW_ON_ERROR);
         self.assertNotIn('highlighted setting', self.messages(('schedule-field-invalid',))['schedule-field-invalid'][1])
         self.assertIn('tzdata', value['timezone'])
         self.assertEqual(value['gzip'], 'gzip on this server is BusyBox; Backups needs GNU gzip')
-        self.assertEqual(value['details'], {'code': 'config-invalid', 'field': 'schedule_time', 'cause': None})
+        self.assertEqual(value['details'], {'code': 'config-invalid', 'field': 'full_time', 'cause': None})
         self.assertEqual(value['database_cause']['cause'], 'database-pdo-driver-unavailable')
         self.assertEqual(value['timezone_cause']['cause'], 'validation:schedule_timezone:timezone')
         self.assertEqual(value['unknown_cause']['cause'], 'unrecognized')
@@ -248,11 +247,11 @@ echo (string) \Paymenter\Extensions\Others\Backups\Messages::schedulerWaitLine('
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         value = json.loads(result.stdout)
-        self.assertEqual(value['details'], {'code': 'config-invalid', 'field': 'schedule_time',
+        self.assertEqual(value['details'], {'code': 'config-invalid', 'field': 'full_time',
                                             'cause': 'actor-login-failed'})
-        self.assertIn('settings.schedule_time', value['errors'])
+        self.assertIn('settings.full_time', value['errors'])
         self.assertIn('Writer cause: actor-login-failed.', value['notification']['body'])
-        self.assertNotIn('highlighted setting', value['errors']['settings.schedule_time'])
+        self.assertNotIn('highlighted setting', value['errors']['settings.full_time'])
         self.assertNotIn('highlighted setting', value['notification']['body'])
         self.assertEqual(value['credentials_notification'], {
             'title': 'Settings not saved',
@@ -260,7 +259,7 @@ echo (string) \Paymenter\Extensions\Others\Backups\Messages::schedulerWaitLine('
             'body': self.messages(('credentials-unreadable',))['credentials-unreadable'][1],
         })
         self.assertFalse(value['credentials_errors'])
-        self.assertNotIn('Open Settings and save', value['errors']['settings.schedule_time'])
+        self.assertNotIn('Open Settings and save', value['errors']['settings.full_time'])
         self.assertNotIn('Open Settings and save', value['notification']['body'])
         self.assertIn('Backups settings command', value['command_notification']['body'])
         self.assertIn('database', value['command_notification']['body'])

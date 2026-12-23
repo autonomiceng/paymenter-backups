@@ -257,7 +257,6 @@ class AdminWorkflowTests(unittest.TestCase):
 
     def test_aged_job_wait_retries_through_billing_then_captures(self):
         # Real admission and durable request transitions catch expiry between attempts.
-        self.fixture.settings["enabled"] = False
         item = create(self.state, arguments={"mode": "database-online"})
         now = time.time()
         item.update(status="deferred", error="job-lock-busy", created_at=now - 86410,
@@ -284,7 +283,7 @@ class AdminWorkflowTests(unittest.TestCase):
         settings = self.fixture.settings
         lock = pathlib.Path(settings["job_lock_paths"][0])
         lock.chmod(0o600)
-        settings.update(settings_version=2, lock_timeout=0)
+        settings.update(lock_timeout=0)
         crontab = self.envelope["tools"]["crontab"]
         guard_path = self.state.root / "billing-guard.json"
         guard = read_json(guard_path)
@@ -354,7 +353,7 @@ class AdminWorkflowTests(unittest.TestCase):
 
     def test_delete_request_removes_only_target_after_full_survivor_verification(self):
         older, newer = self.backup(), self.backup()
-        keep = self.fixture.settings["retention_keep"]
+        keep = self.fixture.settings["retention_keep_database"]
         request = create(self.state, "delete", {"run_id": older["run_id"], "execute": True, "actor": 1})
         again = create(self.state, "delete", {"run_id": older["run_id"], "execute": True, "actor": 2})
         self.assertEqual(request["request_id"], again["request_id"])
@@ -365,7 +364,7 @@ class AdminWorkflowTests(unittest.TestCase):
         item = self.journal(older["run_id"])
         self.assertEqual((item["retained_deleted"], item["deletion"]["reason"], item["delete_intent"]["survivor"]), (True, "manual", newer["run_id"]))
         self.assertEqual(self.journal(newer["run_id"])["verification"]["source"], "verify")
-        self.assertEqual(self.fixture.settings["retention_keep"], keep)
+        self.assertEqual(self.fixture.settings["retention_keep_database"], keep)
         self.assertEqual([entry["status"] for entry in overview(self.state)["runs"]], ["ready", "deleted"])
 
     def test_delete_refuses_when_no_survivor_passes_full_verification(self):
@@ -456,7 +455,7 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertFalse((self.fixture.app / "storage/framework/down").exists())
 
     def test_manual_backup_with_stale_guard_stays_queued_for_tick_retry(self):
-        self.envelope["settings"].update(mode="full-quiesced", enabled=False, settings_version=1)
+        self.envelope["settings"].update(mode="full-quiesced")
         atomic_json(self.state.root / "billing-guard.json", {
             "generated_at": time.time() - 1000,
             "fingerprint": billing_fingerprint(self.envelope["billing"]),
@@ -479,7 +478,7 @@ class AdminWorkflowTests(unittest.TestCase):
     def test_billing_window_race_does_not_leave_a_failed_run(self):
         for mode in ("full-quiesced", "database-online"):
             with self.subTest(mode=mode):
-                self.envelope["settings"].update(mode=mode, enabled=False, settings_version=1)
+                self.envelope["settings"].update(mode=mode)
                 request = create(self.state, "run", {"mode": mode})
                 checks = 0
 
@@ -505,21 +504,21 @@ class AdminWorkflowTests(unittest.TestCase):
             with patch("paymenter_backups.cli.bridge", return_value=json.loads(json.dumps(self.envelope))), \
                     patch("paymenter_backups.cli.stdin_json", return_value={"settings": settings}):
                 return dispatch(args)
-        self.assertEqual(check({"retention_keep": 3, "schedule_weekdays": [0, 6]}), {"valid": True})
-        for invalid in ({"retention_keep": 0}, {"capture_timeout": "0"}, {"schedule_weekdays": [7]},
-                        {"enabled": True, "schedule_frequency": "weekly", "schedule_weekdays": []},
+        self.assertEqual(check({"retention_keep_full": 3, "full_weekdays": [0, 6]}), {"valid": True})
+        for invalid in ({"retention_keep_full": 0}, {"capture_timeout": "0"}, {"full_weekdays": [7]},
+                        {"full_schedule": "weekly", "full_weekdays": []},
                         {"job_lock_paths": ["relative.lock"]}, {"unknown": 1}):
             with self.assertRaisesRegex(BackupError, "config-invalid"):
                 check(invalid)
         with self.assertRaisesRegex(BackupError, "plaintext-offsite-acknowledgement-required"):
-            check({"destination": "s3", "s3_bucket": "fixture"})
+            check({"upload_s3": True, "s3_encryption": False, "s3_bucket": "fixture"})
         with self.assertRaisesRegex(BackupError, "s3-tls-required"):
-            check({"destination": "s3", "s3_bucket": "fixture", "plaintext_offsite_acknowledged": True, "s3_endpoint": "http://fixture.invalid"})
+            check({"upload_s3": True, "s3_encryption": False, "s3_bucket": "fixture", "plaintext_offsite_acknowledged": True, "s3_endpoint": "http://fixture.invalid"})
         self.assertEqual(sorted(str(path) for path in self.state.root.rglob("*")), before)
 
     def test_saving_settings_does_not_require_a_fresh_billing_guard(self):
-        self.envelope["settings"].update(mode="full-quiesced", enabled=True, settings_version=1)
-        changes = {"mode": "full-quiesced", "enabled": True}
+        self.envelope["settings"].update(mode="full-quiesced", full_schedule="daily")
+        changes = {"full_schedule": "daily"}
         atomic_json(self.state.root / "billing-guard.json", {
             "generated_at": time.time() - 1000,
             "fingerprint": billing_fingerprint(self.envelope["billing"]),
@@ -568,15 +567,15 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertAlmostEqual(overview(self.state)["scheduler"]["last_tick_at"], time.time(), delta=5)
 
     def test_next_slot_matches_schedule_rules(self):
-        settings = dict(self.fixture.settings, schedule_time="02:00", schedule_timezone="UTC", schedule_frequency="weekly", schedule_weekdays=[2])
+        settings = dict(self.fixture.settings, database_time="02:00", schedule_timezone="UTC", database_schedule="weekly", database_weekdays=[2])
         monday = 1767571200  # 2026-01-05T00:00:00Z
-        self.assertEqual(next_slot(settings, monday), monday + 2 * 86400 + 7200)
-        settings.update(schedule_frequency="daily")
-        self.assertEqual(next_slot(settings, monday + 7200), monday + 86400 + 7200)
+        self.assertEqual(next_slot(settings, monday, kind="database"), monday + 2 * 86400 + 7200)
+        settings.update(database_schedule="daily")
+        self.assertEqual(next_slot(settings, monday + 7200, kind="database"), monday + 86400 + 7200)
         # 02:30 does not exist in New York on 2026-03-08; the next slot is the following day.
-        settings.update(schedule_time="02:30", schedule_timezone="America/New_York")
+        settings.update(database_time="02:30", schedule_timezone="America/New_York")
         gap_day = 1772946000  # 2026-03-08T05:00:00Z
-        self.assertEqual(next_slot(settings, gap_day), 1773037800)
+        self.assertEqual(next_slot(settings, gap_day, kind="database"), 1773037800)
 
 
 if __name__ == "__main__":

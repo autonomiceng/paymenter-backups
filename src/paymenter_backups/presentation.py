@@ -165,7 +165,6 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
             result["writer_cause"] = writer_cause
         return result
     settings = envelope["settings"]
-    v2 = settings.get("settings_version", 1) == 2
     from .maintenance import web_origin
     from .tools import checks
     tool_reports = envelope.get("tool_checks")
@@ -174,21 +173,14 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
     # "tool not found" diagnostics.
     if not isinstance(tool_reports, dict):
         tool_reports = checks(envelope, capabilities=error is not None)
-    local_path = settings.get("local_path") or str(state.root / "backups" if v2 else state.default_destination())
+    local_path = settings.get("local_path") or str(state.root / "backups")
     result = {"available": True, "valid": error is None, "error": code(error),
               "extension_enabled": bool(settings.get("extension_enabled", True)),
-              "mode": code(settings["mode"]),
               "destination": {"type": code(settings["destination"]), "local_path": local_path,
                               "s3_bucket": settings["s3_bucket"], "s3_region": settings["s3_region"],
                               "s3_endpoint": web_origin(settings["s3_endpoint"]) or "", "s3_prefix": settings["s3_prefix"],
                               "s3_path_style": bool(settings["s3_path_style"])},
-              "schedule": {"enabled": bool(settings["enabled"]), "frequency": code(settings["schedule_frequency"]),
-                           "time": settings["schedule_time"], "weekdays": list(settings["schedule_weekdays"]),
-                           "timezone": settings["schedule_timezone"], "next_at": None},
-              "retention": {"keep": settings["retention_keep"], "local_keep": settings["retention_keep"],
-                            "s3_policy": settings.get("s3_retention_policy", "local-count"),
-                            "s3_keep": settings.get("s3_retention_keep", 30), "s3_days": settings.get("s3_retention_days", 90),
-                            "automatic": bool(settings["automatic_retention"])},
+              "retention": {"automatic": bool(settings["automatic_retention"])},
               "space": {"budget": settings["local_byte_budget"], "minimum_free": settings["minimum_free_bytes"], "used": None},
               # Booleans only. The key avoids names that public output redaction replaces.
               "saved_keys": {"s3": bool((envelope.get("credentials") or {}).get("access_key") and (envelope.get("credentials") or {}).get("secret_key"))},
@@ -225,7 +217,6 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         "readiness_code": encryption.readiness(envelope, key_status=encryption_key_status)}
     from .discovery import cached, suggestions
     from .readiness import state_for, stores
-    result['settings_version'] = settings.get('settings_version', 1)
     result['schedules'] = {'timezone': settings['schedule_timezone']}
     for kind in ('full', 'database'):
         result['schedules'][kind] = {'frequency': settings[kind + '_schedule'], 'time': settings[kind + '_time'],
@@ -233,20 +224,12 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         if kind == 'database':
             result['schedules'][kind].update(every_hours=settings['database_every_hours'], minute=settings['database_minute'])
         try:
-            # Adapted v1 fields are for display; singleton next-slot semantics stay.
-            selected = 'full' if settings['mode'] == 'full-quiesced' else 'database'
-            if v2:
-                result['schedules'][kind]['next_at'] = next_slot(settings, kind=kind)
-            elif kind == selected and settings['enabled']:
-                result['schedules'][kind]['next_at'] = next_slot(settings)
+            result['schedules'][kind]['next_at'] = next_slot(settings, kind=kind)
         except (BackupError, KeyError, ValueError):
             pass
     result['storage'] = {'keep_local': bool(settings['keep_local']), 'upload_s3': bool(settings['upload_s3']),
                          'local_path': local_path, 'default_local_path': str(state.root / 'backups'),
-                         'legacy_default_path': str(state.default_destination()) if state.default_destination() != state.root / 'backups' else None,
                          **{key: result['destination'][key] for key in ('s3_bucket', 's3_region', 's3_endpoint', 's3_prefix', 's3_path_style')}}
-    if v2:
-        result['retention'] = {'automatic': bool(settings['automatic_retention'])}
     for kind in ('full', 'database'):
         result['retention'][kind] = {'local_keep': settings['retention_keep_' + kind],
                                     **{'s3_' + suffix: settings['s3_retention_' + suffix + '_' + kind] for suffix in ('policy', 'keep', 'days')}}
@@ -265,8 +248,6 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         'configured': settings.get('gpg', ''),
         'resolved': tool_status['path'], 'ok': tool_status['ok'], 'code': tool_status['code']}
     result['readiness'] = {}
-    if settings['enabled'] and error is None and not v2:
-        result['schedule']['next_at'] = next_slot(settings)
     for mode in ('full-quiesced', 'database-online'):
         proposed = dict(envelope, settings=dict(settings, mode=mode), tool_checks=tool_reports)
         try:
@@ -290,8 +271,6 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         result["space"]["used"] = used
         result["space"]["state"] = "full" if used >= settings["local_byte_budget"] else "ok"
     result["retention"]["pending"] = {kind: {"local": None, "s3": None} for kind in ("full", "database")}
-    if not v2:
-        result["retention"]["pending"].update(local=None, s3=None)
     result["retention"]["last_apply"] = None
     try:
         private_file(state.root / "retention.json")
@@ -306,17 +285,12 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         result["destination"]["id"] = destination_id(state, envelope)
         try:
             preview = retention(state, envelope)
-            if v2:
-                result['retention']['pending'] = {kind: {'local': len(part['local_delete']), 's3': len(part['remote_delete'])} for kind, part in preview['by_kind'].items()}
-                journal_kinds = {item['run_id']: 'full' if item.get('mode') == 'full-quiesced' else 'database' for item in state.journals()}
-                for run_id in preview.get('staging_removal', []):
-                    kind = journal_kinds[run_id]
-                    if run_id not in preview['by_kind'][kind]['local_delete']:
-                        result['retention']['pending'][kind]['local'] += 1
-            else:
-                modes = {item['run_id']: item.get('mode') for item in state.journals()}
-                result['retention']['pending'] = {kind: {location: sum(modes.get(run_id) == mode for run_id in preview[key]) for location, key in (('local', 'local_delete'), ('s3', 'remote_delete'))} for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online'))}
-                result['retention']['pending'].update(local=len(preview['local_delete']), s3=len(preview['remote_delete']))
+            result['retention']['pending'] = {kind: {'local': len(part['local_delete']), 's3': len(part['remote_delete'])} for kind, part in preview['by_kind'].items()}
+            journal_kinds = {item['run_id']: 'full' if item.get('mode') == 'full-quiesced' else 'database' for item in state.journals()}
+            for run_id in preview.get('staging_removal', []):
+                kind = journal_kinds[run_id]
+                if run_id not in preview['by_kind'][kind]['local_delete']:
+                    result['retention']['pending'][kind]['local'] += 1
         except BackupError:
             pass
     return result
@@ -328,10 +302,7 @@ def billing_window(settings, billing):
     try:
         daily = datetime.datetime.strptime(value['time'], '%H:%M')
         from .maintenance import job_lock_wait
-        wait = job_lock_wait(settings)
-        if settings.get('settings_version', 1) == 2:
-            wait = max(settings['lock_timeout'],
-                       job_lock_wait(dict(settings, mode='database-online')))
+        wait = max(settings['lock_timeout'], job_lock_wait(dict(settings, mode='database-online')))
         before = wait + settings['capture_timeout'] + 30 + settings['billing_margin_seconds']
         after = 60 + settings['billing_margin_seconds']
         value['window_before'] = (daily - datetime.timedelta(seconds=before)).strftime('%H:%M')

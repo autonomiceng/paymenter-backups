@@ -34,16 +34,26 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PHP = os.environ.get('PAYMENTER_BACKUPS_TEST_PHP') or shutil.which('php')
 
 
+# What an install of version 0.3 stored, with its one schedule on. Nothing reads these names any more.
+VERSION_03_ROWS = {'enabled': '1', 'mode': 'database-online', 'destination': 's3', 'schedule_frequency': 'daily',
+                   'schedule_time': '02:00', 'schedule_weekdays': 'not a list', 'retention_keep': '0', 'settings_version': '1',
+                   's3_retention_policy': 'count', 's3_retention_keep': '1', 's3_retention_days': '1',
+                   'cooperative_writers_acknowledged': '1', 'external_state_acknowledged': '1'}
+
+
 def instant(value):
     return datetime.datetime.fromisoformat(value).timestamp()
 
 
 def settings(**changes):
-    value = dict(config.DEFAULTS, settings_version=2, mode='database-online',
-                 minimum_free_bytes=0, no_concurrent_ddl_acknowledged=True,
+    value = dict(config.DEFAULTS, minimum_free_bytes=0, no_concurrent_ddl_acknowledged=True,
                  full_host_assumptions_acknowledged=True, **changes)
     config.normalize(value)
-    return value
+    return dict(value, mode='database-online')
+
+
+def tool_reports(*args, **kwargs):
+    return {name: {'configured': '', 'resolved': sys.executable, 'ok': True, 'code': None} for name in tools.CANDIDATES}
 
 
 class PrivateFixture(unittest.TestCase):
@@ -74,8 +84,8 @@ class PrivateFixture(unittest.TestCase):
         target.chmod(0o700)
         return str(target)
 
-    def backup(self, run_id, mode='database-online', created_at=1, deliver=False):
-        directory = self.state.root / 'backups'
+    def backup(self, run_id, mode='database-online', created_at=1, deliver=False, folder='backups'):
+        directory = self.state.root / folder
         directory.mkdir(mode=0o700, exist_ok=True)
         payloads = {'database.sql': b'CREATE TABLE fixture(id INT);\n'}
         if mode == 'full-quiesced':
@@ -132,23 +142,16 @@ class PrivateFixture(unittest.TestCase):
 
 
 class ConfigurationTests(PrivateFixture):
-    def tool_reports(self, *args, **kwargs):
-        return {name: {'configured': '', 'resolved': sys.executable, 'ok': True, 'code': None} for name in tools.CANDIDATES}
-
     def validate(self, value):
-        with patch.object(tools, 'checks', side_effect=self.tool_reports):
+        with patch.object(tools, 'checks', side_effect=tool_reports):
             return config.validate({'settings': value})
 
-    def test_shared_python_legacy_vectors_and_absent_marker(self):
-        vectors = json.loads((ROOT / 'tests/fixtures/settings-migration.json').read_text())['vectors']
-        for vector in vectors:
-            with self.subTest(vector=vector['name']):
-                self.assertEqual(config.from_legacy(vector['legacy']), vector['expected'])
-                value = dict(vector['legacy'])
-                config.normalize(value)
-                self.assertEqual(value['settings_version'], 1)
-                for key, expected in vector['expected'].items():
-                    self.assertEqual(value[key], expected)
+    def test_rows_from_version_03_schedule_nothing_and_shared_settings_stay(self):
+        value = dict(VERSION_03_ROWS, capture_timeout='900')
+        config.normalize(value)
+        self.validate(value)
+        self.assertEqual((value['full_schedule'], value['database_schedule'], value['upload_s3']), ('off', 'off', False))
+        self.assertEqual((value['mode'], value['destination'], value['capture_timeout']), ('full-quiesced', 'local', 900))
 
     def test_v2_defaults_and_all_valid_storage_combinations(self):
         self.assertEqual((self.settings['full_schedule'], self.settings['database_schedule']), ('off', 'off'))
@@ -170,28 +173,13 @@ class ConfigurationTests(PrivateFixture):
         cli.require_fresh_plaintext_ack(self.settings, {'s3_encryption': False, 'plaintext_offsite_acknowledged': True})
 
 
-    def test_nonsecret_repair_can_replace_invalid_legacy_json_before_parsing(self):
-        previous = {'settings_version': 1, 'job_lock_paths': 'invalid-json', 'schedule_weekdays': 'invalid-json'}
-        cli.require_fresh_plaintext_ack(previous, {'job_lock_paths': [], 'schedule_weekdays': [0]})
-        cli.require_fresh_plaintext_ack(previous, {'settings_version': 2, 's3_encryption': False, 'plaintext_offsite_acknowledged': True})
-        value = settings()
-        value.update(schedule_weekdays='stale invalid legacy row', retention_keep='stale invalid count')
-        config.normalize(value)
-        self.validate(value)
+    def test_nonsecret_repair_can_replace_an_invalid_list_before_parsing(self):
+        previous = {'job_lock_paths': 'invalid-json'}
+        cli.require_fresh_plaintext_ack(previous, {'job_lock_paths': []})
+        cli.require_fresh_plaintext_ack(previous, {'s3_encryption': False, 'plaintext_offsite_acknowledged': True})
 
-    def test_legacy_s3_stays_plaintext_and_unacknowledged_legacy_still_refuses(self):
-        legacy = dict(config.DEFAULTS, destination='s3', s3_bucket='fixture', plaintext_offsite_acknowledged=True)
-        config.normalize(legacy)
-        self.assertFalse(legacy['s3_encryption'])
-        self.assertTrue(legacy['keep_local'])
-        self.validate(legacy)
-        legacy['plaintext_offsite_acknowledged'] = False
-        config.normalize(legacy)
-        with self.assertRaisesRegex(BackupError, 'plaintext-offsite'):
-            self.validate(legacy)
-
-    def test_weekdays_times_hours_counts_and_versions_refuse_invalid_rows(self):
-        invalid = ({'settings_version': 3}, {'full_schedule': 'hourly'}, {'full_schedule': 'weekly', 'full_weekdays': []},
+    def test_weekdays_times_hours_counts_refuse_invalid_rows(self):
+        invalid = ({'full_schedule': 'hourly'}, {'full_schedule': 'weekly', 'full_weekdays': []},
                    {'database_schedule': 'weekly', 'database_weekdays': [7]}, {'database_time': '2:00'},
                    {'database_schedule': 'hourly', 'database_every_hours': 5}, {'database_schedule': 'hourly', 'database_minute': 60},
                    {'retention_keep_full': 0}, {'s3_retention_policy_database': 'other'}, {'gpg': 'relative/gpg'})
@@ -221,7 +209,7 @@ class ConfigurationTests(PrivateFixture):
                         with patch.object(cli, 'bridge', side_effect=lambda *a, **k: copy.deepcopy(self.envelope)), \
                              patch.object(config, 'bridge', side_effect=lambda *a, **k: copy.deepcopy(self.envelope)), \
                              patch.object(cli, 'stdin_json', return_value=payload), \
-                             patch.object(tools, 'checks', side_effect=self.tool_reports), \
+                             patch.object(tools, 'checks', side_effect=tool_reports), \
                              patch.object(cli, 'run_native_writer', side_effect=publish), \
                              patch.object(cli, 'capture', return_value={'run_id': 'stubbed-database', 'archive_path': '/fixture'}) as capture:
                             result = cli.dispatch(args)
@@ -245,7 +233,7 @@ class ConfigurationTests(PrivateFixture):
                 raise BackupError('credentials-unreadable')
             return copy.deepcopy(self.envelope)
         args = cli.parser().parse_args(['--app', str(self.app), '--private-root', str(self.state.root), '--php', '/usr/bin/php', 'init'])
-        with patch.object(cli, 'bridge', side_effect=bridge), patch.object(config, 'bridge', side_effect=bridge), patch.object(tools, 'checks', side_effect=self.tool_reports):
+        with patch.object(cli, 'bridge', side_effect=bridge), patch.object(config, 'bridge', side_effect=bridge), patch.object(tools, 'checks', side_effect=tool_reports):
             self.assertTrue(cli.dispatch(args)['initialized'])
             self.assertTrue(cli.check_config(args, self.state, {'settings': {'dump': ''}})['valid'])
         self.assertTrue(calls)
@@ -255,28 +243,6 @@ class ConfigurationTests(PrivateFixture):
         cli.override_tools(value, {'dump': '', 'php': ''}, '/usr/bin/php')
         self.assertEqual(value['tools']['dump'], '')
         self.assertEqual(value['tools']['php'], '/usr/bin/php')
-
-
-    def test_legacy_overview_keeps_total_pending_and_adds_per_kind_counts(self):
-        self.settings['settings_version'] = 1
-        self.settings.update(retention_keep=1, cooperative_writers_acknowledged=False)
-        config.normalize(self.settings)
-        self.backup('old', created_at=1)
-        self.backup('new', created_at=2)
-        value = presentation.overview(self.state, self.envelope)['configuration']['retention']['pending']
-        self.assertEqual((value['local'], value['s3']), (1, 0))
-        self.assertEqual(value['database'], {'local': 1, 's3': 0})
-        self.assertEqual(value['full'], {'local': 0, 's3': 0})
-
-    def test_v2_directory_preserves_legacy_binding_and_counted_paths(self):
-        binding = read_json(self.state.binding)
-        binding.pop('default_local_directory')
-        atomic_json(self.state.binding, binding)
-        legacy = State(self.app, self.state.root)
-        before = legacy.binding.read_bytes()
-        self.assertEqual(engine.destination(legacy, self.envelope), self.state.root / 'backups')
-        self.assertEqual(legacy.binding.read_bytes(), before)
-        self.assertEqual(legacy.default_destination(), self.state.root / 'artifacts')
 
 
 class SchedulerTests(PrivateFixture):
@@ -647,10 +613,15 @@ class SchedulerTests(PrivateFixture):
             requests.reconcile_coverage(self.state)
             self.assertEqual(read_json(requests.path(self.state, request['request_id']))['status'], 'pending')
 
-    def test_legacy_mode_less_requests_freeze_before_default_changes(self):
-        item = requests.create(self.state)
-        requests.freeze_legacy_requests(self.state, 'database-online')
-        self.assertEqual(read_json(requests.path(self.state, item['request_id']))['arguments']['mode'], 'database-online')
+    def test_waiting_scheduled_backup_from_version_03_never_starts(self):
+        # Version 0.3 kept one schedule: its record and its queued slots name no backup type.
+        since = instant('2026-10-14T01:55:00+00:00')
+        atomic_json(self.state.root / 'schedule.json', {'schema_version': 1, 'fingerprint': 'f' * 64, 'since': since})
+        item = requests.create(self.state, slot='2026-10-14T02:00@UTC', scheduled_metadata={
+            'slot_at': since + 300, 'schedule_fingerprint': 'f' * 64, 'schedule_since': since})
+        self.assertEqual(self.tick(since + 360), {'launched': []})
+        self.assertEqual(read_json(requests.path(self.state, item['request_id']))['status'], 'cancelled')
+        self.assertEqual(set(read_json(self.state.root / 'schedule.json')['kinds']), {'full', 'database'})
 
     def test_v2_cli_kind_selection_and_unqualified_disable(self):
         self.envelope.update(schema_version=1, owner_uid=os.getuid(), private_root=str(self.state.root))
@@ -957,14 +928,6 @@ class DiscoveryTests(PrivateFixture):
             self.assertEqual(row['command'], '')
 
 
-    def test_legacy_queue_options_remain_readable_until_v2_adoption(self):
-        from paymenter_backups.maintenance import _legacy_cron_lock
-        lock = str(self.state.root / 'queue.lock')
-        line = f'* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty --queue=high'
-        self.assertEqual(_legacy_cron_lock(line, self.app, [lock]), lock)
-        with self.assertRaises(BackupError):
-            discovery.parse(line, self.app)
-
     def test_diagnostic_output_is_bounded_and_never_cached_raw(self):
         self.envelope['tools']['crontab'] = self.script('large-crontab', "print('secret-canary' * 30000)")
         value = discovery.discover(self.state, self.envelope)
@@ -1112,59 +1075,6 @@ class DiscoveryTests(PrivateFixture):
         self.assertEqual(current['items'], inventory['items'])
         self.assertEqual(discovery.admission(self.envelope, current), (fresh_errors, fresh_locks))
 
-    def test_legacy_coordination_and_discovery_admission_agree_on_restarting_finite_worker(self):
-        unit = 'paymenter-worker.service'
-        lock = self.state.root / 'queue.lock'
-        lock.touch(mode=0o600, exist_ok=True)
-        command = f'/usr/bin/flock -n {lock} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty'
-        self.envelope['tools']['systemctl'] = self.script('restart-aware-systemctl', "print('[]')")
-        show = {
-            'Id': unit,
-            'ExecStart': f'{{ path=/usr/bin/flock ; argv[]={command} ; ignore_errors=no ; }}',
-            'User': str(os.getuid()),
-            'WorkingDirectory': str(self.app),
-            'DynamicUser': 'no',
-            'LoadState': 'loaded',
-            'Restart': 'always',
-        }
-
-        def systemctl(arguments, timeout):
-            if '--user' in arguments:
-                return b'[]'
-            if 'list-timers' in arguments:
-                return json.dumps([{'activates': unit}]).encode()
-            if 'list-units' in arguments:
-                return json.dumps([{'unit': unit, 'active': 'active'}]).encode()
-            if 'list-unit-files' in arguments:
-                return json.dumps([{'unit_file': unit, 'state': 'enabled'}]).encode()
-            if 'show' in arguments:
-                requested = next(value.partition('=')[2].split(',') for value in arguments
-                                 if value.startswith('--property='))
-                return ('\n'.join(f'{name}={show[name]}' for name in requested) + '\n').encode()
-            raise AssertionError(f'unexpected systemctl command: {arguments}')
-
-        def maintenance_command(arguments, timeout):
-            if arguments[0] == self.envelope['tools']['crontab']:
-                return b'# no fixture jobs\n'
-            return systemctl(arguments, timeout)
-
-        with patch.object(discovery, 'run', side_effect=systemctl):
-            rows = discovery.systemd(self.app, self.envelope['tools'])
-        inventory = dict(self.inventory(), app=str(self.app), schema_version=1,
-                         parser_version=discovery.PARSER_VERSION)
-        inventory['items'].extend(rows)
-        errors, _ = discovery.admission(self.envelope, inventory)
-        self.assertIn('continuous-worker-present', [item['code'] for item in errors])
-
-        legacy = dict(self.envelope, settings=dict(self.settings, settings_version=1,
-                                                    job_lock_paths=[str(lock)]))
-        with patch('paymenter_backups.maintenance.run', side_effect=maintenance_command), \
-             patch('paymenter_backups.maintenance.app_workers', return_value=[]), \
-             self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-            with coordination(self.state, legacy):
-                self.fail('a restarting finite worker must not be admitted')
-
-
 class ReadinessTests(PrivateFixture):
     def full_plan(self, inventory=None):
         self.settings['mode'] = 'full-quiesced'
@@ -1225,14 +1135,6 @@ class ReadinessTests(PrivateFixture):
         self.assertIn('external-durable-state-unsupported', result['admission_errors'])
         self.assertTrue(all(item['supported'] is None for item in stores(self.envelope)[1:]))
 
-    def test_v1_preserves_old_store_allowlists_until_explicit_adoption(self):
-        self.settings['settings_version'] = 1
-        self.settings.update(cooperative_writers_acknowledged=True, external_state_acknowledged=True,
-                             job_lock_paths=[str(self.state.root / 'scheduler.lock')])
-        self.envelope['framework'].update(cache_driver='file', session_driver='file', queue_driver='database', filesystem_driver='local')
-        self.envelope['framework']['stores']['cache']['supported'] = False
-        self.assertNotIn('external-durable-state-unsupported', self.full_plan()['admission_errors'])
-
     def test_lock_contention_is_waiting_and_continuous_worker_is_setup(self):
         with (self.state.root / 'scheduler.lock').open('r+b') as held:
             fcntl.flock(held, fcntl.LOCK_EX)
@@ -1251,11 +1153,10 @@ class ReadinessTests(PrivateFixture):
         self.envelope['credentials'] = {'access_key': 'secret-canary', 'secret_key': 'secret-canary'}
         result = presentation.overview(self.state, self.envelope)
         conf = result['configuration']
-        self.assertEqual(conf['settings_version'], 2)
         self.assertEqual(set(conf['schedules']), {'timezone', 'full', 'database'})
         self.assertEqual(set(conf['schedules']['full']), {'frequency', 'time', 'weekdays', 'next_at'})
         self.assertEqual(set(conf['schedules']['database']), {'frequency', 'every_hours', 'minute', 'time', 'weekdays', 'next_at'})
-        self.assertEqual(set(conf['storage']), {'keep_local', 'upload_s3', 'local_path', 'default_local_path', 'legacy_default_path', 's3_bucket', 's3_region', 's3_endpoint', 's3_prefix', 's3_path_style'})
+        self.assertEqual(set(conf['storage']), {'keep_local', 'upload_s3', 'local_path', 'default_local_path', 's3_bucket', 's3_region', 's3_endpoint', 's3_prefix', 's3_path_style'})
         self.assertEqual(set(conf['retention']), {'automatic', 'full', 'database', 'pending', 'last_apply'})
         self.assertEqual(set(conf['retention']['pending']), {'full', 'database'})
         self.assertEqual(set(conf['checks']), {'jobs', 'stores', 'tools', 'billing'})
@@ -1276,8 +1177,7 @@ class ReadinessTests(PrivateFixture):
 class TimezoneDataTests(PrivateFixture):
     def setUp(self):
         super().setUp()
-        self.settings.update(settings_version=1, enabled=True, schedule_frequency='daily',
-                             schedule_time='02:00', schedule_timezone='UTC')
+        self.settings.update(full_schedule='daily', full_time='02:00', schedule_timezone='UTC')
         config.normalize(self.settings)
         self.envelope['settings'] = self.settings
         self.envelope['tools'] = {name: sys.executable for name in tools.CANDIDATES}
@@ -1326,8 +1226,8 @@ class TimezoneDataTests(PrivateFixture):
         self.without_timezone_data()
         self.valid_toolchain()
         config.validate(self.envelope)
-        self.assertIsInstance(requests.next_slot(self.settings, now=instant('2026-10-23T00:00:00+00:00')), int)
-        self.assertTrue(list(requests.due_slots(self.settings, now=instant('2026-10-23T02:00:10+00:00'))))
+        self.assertIsInstance(requests.next_slot(self.settings, now=instant('2026-10-23T00:00:00+00:00'), kind='full'), int)
+        self.assertTrue(list(requests.due_slots(self.settings, now=instant('2026-10-23T02:00:10+00:00'), kind='full')))
 
     def test_other_zones_report_missing_timezone_data_and_field(self):
         self.without_timezone_data()
@@ -1338,10 +1238,10 @@ class TimezoneDataTests(PrivateFixture):
                          ('timezone-data-unavailable', 'schedule_timezone'))
 
     def test_invalid_single_schedule_value_names_its_field(self):
-        self.settings['schedule_time'] = 'not-a-time'
+        self.settings['full_time'] = 'not-a-time'
         with self.assertRaises(BackupError) as refused:
             config.validate(self.envelope)
-        self.assertEqual((refused.exception.code, refused.exception.field), ('config-invalid', 'schedule_time'))
+        self.assertEqual((refused.exception.code, refused.exception.field), ('config-invalid', 'full_time'))
 
     def test_bad_timezone_key_errors_are_field_specific_and_overview_survives(self):
         self.settings['schedule_timezone'] = 'Europe/Berlin'
@@ -1370,7 +1270,7 @@ class TimezoneDataTests(PrivateFixture):
             binary.write_text('#!/bin/sh\n' + output + '\n')
             binary.chmod(0o700)
         self.envelope['tools'] = {name: '' for name in tools.CANDIDATES}
-        self.settings['schedule_time'] = 'not-a-time'
+        self.settings['full_time'] = 'not-a-time'
         with patch.object(tools, 'TRUSTED_PATH', str(bindir)):
             try:
                 config.validate(self.envelope)
@@ -1386,7 +1286,7 @@ class TimezoneDataTests(PrivateFixture):
                 self.assertTrue(reports[name]['ok'], reports[name])
                 self.assertTrue(reports[name]['resolved'], reports[name])
                 self.assertNotIn('tool-unavailable', configuration['admission']['database-online'])
-        self.assertTrue(any(item['code'] == 'config-invalid' and item['field'] == 'schedule_time'
+        self.assertTrue(any(item['code'] == 'config-invalid' and item['field'] == 'full_time'
                             for item in configuration['readiness']['database-online']['items']))
 
     def test_busybox_gzip_is_reported_as_unsupported_in_overview(self):
@@ -1405,12 +1305,12 @@ class TimezoneDataTests(PrivateFixture):
             binary.write_text('#!/bin/sh\n' + output + '\n')
             binary.chmod(0o700)
         self.envelope['tools'] = {name: '' for name in tools.CANDIDATES}
-        self.settings['schedule_time'] = 'not-a-time'
+        self.settings['full_time'] = 'not-a-time'
         with patch.object(tools, 'TRUSTED_PATH', str(bindir)):
             try:
                 config.validate(self.envelope)
             except BackupError as error:
-                self.assertEqual((error.code, error.field), ('config-invalid', 'schedule_time'))
+                self.assertEqual((error.code, error.field), ('config-invalid', 'full_time'))
                 self.envelope['validation_error'] = {'field': error.field, 'detail': error.detail}
                 result = presentation.overview(self.state, self.envelope, error.code)
             else:

@@ -130,29 +130,14 @@ refuses visible nonzero and query errors; visible-zero records current-user gran
 and explicitly leaves hidden objects unknown. MariaDB versions with different
 visibility need the same privilege and inventory tests.
 
-## Settings adapter contract
+## Settings contract
 
-Version 2 has independent schedules and retention by backup type, full-to-database
-coverage, S3-only staging removal, strict launcher discovery, and trusted tool
-detection. Legacy behavior remains until `settings_version=2`. See
-[ARCHITECTURE.md](ARCHITECTURE.md) for the invariants and overview whitelist.
-
-`tests/fixtures/settings-migration.json` contains the shared migration vectors.
-Python tests compare the complete adapter projection. The PHP parity checker in
-`tests/integration/settings_migration.php` checks every expected value and type,
-including list shape, absent markers, enabled and disabled schedules, plaintext
-S3, both retention kinds, acknowledgement combinations, and preserved pins.
-A missing adapter method must fail this check.
-
-PHP `Settings.php` and the Python configuration adapter share these keys,
-defaults, and validation rules. Fresh records write version 2; existing records
-use version 1 until the first explicit page Save writes every v2 field.
-`Settings::fromLegacy()` proposes values without enabling another schedule or
-changing pinned paths.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the invariants and overview whitelist.
+PHP `Settings.php` and Python `config.py` share these keys, defaults, and
+validation rules. Both ignore stored rows with other keys.
 
 | Keys | Defaults | Rules |
 | --- | --- | --- |
-| settings_version | fresh 2; missing interpreted 1 | integer 1 or 2 |
 | full_schedule / full_time / full_weekdays | off / 03:00 / [6] | off,daily,weekly; HH:MM; JSON weekdays 0-6, nonempty for weekly |
 | database_schedule / database_time / database_weekdays | off / 02:00 / [0,1,2,3,4,5,6] | off,hourly,daily,weekly; HH:MM; JSON weekdays, nonempty for weekly |
 | database_every_hours / database_minute | 1 / 0 | hourly: N in 1,2,3,4,6,8,12; minute 0-59 |
@@ -165,20 +150,19 @@ changing pinned paths.
 | full_host_assumptions_acknowledged | false | boolean; full only |
 | no_concurrent_ddl_acknowledged | existing false default | boolean; both kinds |
 | s3_encryption / gpg | true / empty | boolean / optional absolute executable path |
-| job_lock_paths | [] | absolute JSON list; empty v2 means derive |
+| job_lock_paths | [] | absolute JSON list; empty means derive |
 | python,php,dump,mysql,tar,gzip | empty | optional absolute paths; empty means detect |
 | plaintext_offsite_acknowledged | false | required for plaintext S3; freshly submitted when disabling encryption |
 
-Other keys retain their portable defaults and validation rules. A blank v2
+Other keys retain their portable defaults and validation rules. A blank
 `local_path` uses `PRIVATE_ROOT/backups`; recorded older locations remain valid.
-Keep legacy enabled/mode/schedule/destination/retention/acknowledgement keys in
-storage for v1. Configuration repair merges replacement values before validating
+Configuration repair merges replacement values before validating
 malformed saved rows; public-directory validation remains strict.
 
 Page Save uses `Runtime::saveConfiguration` to coordinate settings and credential
 changes under the configuration/tick locks. It validates and initializes state
 before merging submitted credentials while native settings rows are locked.
-Blank S3 fields keep the saved keys. Test PHP adapter parity,
+Blank S3 fields keep the saved keys. Test
 native Save rollback, and partial outcomes. `CredentialInput` validates the S3 keys
 before merging and preserves the archive-encryption namespace under the shared
 credential flock and atomic writer.
@@ -191,7 +175,7 @@ before delivery. Encryption never falls back to plaintext.
 
 | Code | Meaning |
 | --- | --- |
-| schedule-kind-required | Select a schedule kind when set/enable is ambiguous or differs from v1's selected kind. |
+| schedule-kind-required | Select a schedule kind when set/enable is ambiguous. |
 | storage-required | Keep local or upload to S3 must be enabled. |
 | full-host-assumptions-acknowledgement-required | Full mode needs the merged host assumptions confirmation. |
 | tool-capability-unsupported | The named executable lacks the supported runtime/client identity. |

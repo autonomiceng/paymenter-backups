@@ -11,7 +11,7 @@ import stat
 import shlex
 import time
 
-from .scheduler import cron_environment_assignment, guarded_relevant
+from .scheduler import guarded_relevant
 from .common import BackupError, atomic_json, identity, read_json
 from .config import billing_fingerprint
 from .process import app_workers, group_members, run
@@ -95,40 +95,15 @@ def billing_admission(state, envelope, now=None):
             "expression": guard.get("expression")}
 
 
-def coordination_paths(state, envelope, inventory=None, *, database_only=False):
+def coordination_paths(state, envelope, inventory=None):
     """Verify launcher configuration before taking any of its locks."""
-    paths = envelope["settings"]["job_lock_paths"]
-    v2 = envelope["settings"].get("settings_version", 1) == 2
-    if v2 or (inventory is not None and not paths):
-        from .discovery import admission, discover
-        errors, paths = admission(envelope, inventory if inventory is not None else discover(state, envelope))
-        if errors:
-            first = errors[0]
-            raise BackupError(first["code"], first["field"], first["detail"])
+    from .discovery import admission, discover
+    errors, paths = admission(envelope, inventory if inventory is not None else discover(state, envelope))
+    if errors:
+        first = errors[0]
+        raise BackupError(first["code"], first["field"], first["detail"])
     if not paths:
         raise BackupError("job-locks-unverified")
-    if not v2:
-        try:
-            crontab = run([envelope["tools"].get("crontab", "/usr/bin/crontab"), "-l"], 5).decode()
-        except FileNotFoundError:
-            crontab = ""
-        except BackupError as error:
-            if error.code != "child-failed":
-                raise
-            crontab = ""
-        commands = ("schedule:run", "queue:work", "schedule:work", "queue:listen", "horizon") if database_only else ("schedule:run", "queue:work")
-        jobs = [line for line in crontab.splitlines() if line.strip() and not line.lstrip().startswith("#") and not cron_environment_assignment(line) and (any(word in line for word in commands) or guarded_relevant(line, state.app))]
-        continuous_locks = set() if database_only else None
-        verified = set()
-        for line in jobs:
-            lock = _legacy_cron_lock(line, state.app, paths, continuous_locks=continuous_locks)
-            if lock is not None:
-                verified.add(lock)
-        verified.update(systemd_locks(state.app, paths, envelope.get("tools", {}), continuous_locks=continuous_locks))
-        if set(paths) not in (verified, verified | (continuous_locks or set())):
-            raise BackupError("job-locks-unverified")
-        if database_only:
-            paths = sorted(verified)
     for path in paths:
         info = os.stat(path, follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
@@ -146,8 +121,6 @@ def database_coordination_paths(state, envelope, inventory=None):
             item["coordination"] in ("uncoordinated", "continuous") and item["lock"] is None
             for item in inventory["items"]):
         return []
-    if envelope["settings"].get("settings_version", 1) == 1 and envelope["settings"]["job_lock_paths"]:
-        return coordination_paths(state, envelope, inventory, database_only=True)
     errors, paths = admission(envelope, inventory, database_only=True)
     if errors:
         first = errors[0]
@@ -172,13 +145,12 @@ def coordination(state, envelope, *, required=True):
             atomic_json(state.root / "job-coordination.json", {"state": "verified", "checked_at": time.time()})
             # A partial acquisition can already pause the scheduler.
             billing_admission(state, envelope)
-        v2 = envelope["settings"].get("settings_version", 1) == 2
         deadline = time.monotonic() + (job_lock_wait(envelope["settings"]) if not required else envelope["settings"]["lock_timeout"])
         for path in sorted(set(paths)):
             descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
             descriptors.append(descriptor)
             info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or (v2 and (stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1)):
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
                 raise BackupError("job-locks-unverified")
             while True:
                 try:
@@ -192,9 +164,9 @@ def coordination(state, envelope, *, required=True):
             current = os.stat(path, follow_symlinks=False)
             held = os.fstat(descriptor)
             if (current.st_dev, current.st_ino) != (held.st_dev, held.st_ino):
-                raise BackupError("job-lock-unsafe" if v2 else "job-locks-unverified")
+                raise BackupError("job-lock-unsafe")
         if app_workers(state.app, held_locks=descriptors, allow_continuous=not required):
-            raise BackupError("job-workers-running" if v2 else "job-locks-unverified")
+            raise BackupError("job-workers-running")
         entered = True
         yield True
     except (BackupError, OSError) as error:
@@ -461,13 +433,11 @@ def recover(state, execute=False, auto=False, run_id=None, acknowledge=False):
 def schedule_admission(state, envelope):
     """Validate future backup slots against observed native billing instants."""
     from .requests import due_slots
-    settings = envelope["settings"]
-    if settings.get("settings_version", 1) == 2:
-        from .config import schedule_settings
-        settings = schedule_settings(settings, "full")
-        envelope = dict(envelope, settings=settings)
-    if (settings.get("settings_version", 1) == 1 and settings["mode"] != "full-quiesced") or not settings["enabled"]:
+    from .config import schedule_settings
+    settings = schedule_settings(envelope["settings"], "full")
+    if not settings["enabled"]:
         return
+    envelope = dict(envelope, settings=settings)
     now = time.time()
     try:
         billing_admission(state, envelope, now)

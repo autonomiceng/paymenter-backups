@@ -1,7 +1,7 @@
 # Architecture and build contract
 
 This document defines the implementation contracts and consistency guarantees.
-Settings v2 starts with both automatic schedules off and local storage on.
+Settings start with both automatic schedules off and local storage on.
 Full checkpoints and online database snapshots have independent schedules. Implementation and tests use
 disposable fixtures with fake credentials.
 
@@ -84,17 +84,12 @@ include `maintenance_driver`, `cache_driver`, `session_driver`, `queue_driver`,
 Billing fields include `daily_time` and its timezone. Tools specify absolute
 Python/PHP/dump/tar/gzip paths. Public output redacts secrets.
 
-The persisted `settings_version` is read before defaults: absent/1 preserves
-0.3 scheduling, storage and total-count retention; 2 adopts independent policies.
-The Python `from_legacy` and PHP `Settings::fromLegacy` adapter contract is
-`tests/fixtures/settings-migration.json`. Adapter output proposes v2 values but
-never changes the marker or writes rows. A legacy schedule maps only to its
-selected mode; disabled schedules remain off with their time/weekdays retained.
-Local storage maps to local only; legacy S3 maps to local plus S3. Counts/policies
-copy to both kinds, full assumptions map by AND, and acknowledged legacy S3
-stays plaintext until explicit adoption. Existing program/lock pins are kept.
+A stored row whose key is not in the settings list is ignored. Version 0.3 saved
+one schedule, destination, count and `settings_version` under names no longer
+used, so such an installation starts with both schedules off. Shared keys, such
+as program and lock pins, keep their values.
 
-V2 defaults: full off, 03:00, Sunday [6]; database off, hourly interval 1 at
+Defaults: full off, 03:00, Sunday [6]; database off, hourly interval 1 at
 minute 0, daily/weekly time 02:00, weekdays [0,1,2,3,4,5,6]; timezone UTC.
 Full allows off/daily/weekly; database additionally allows hourly, with local
 hours divisible by 1,2,3,4,6,8 or 12 at minute 0-59. Weekly requires days 0-6.
@@ -102,7 +97,7 @@ hours divisible by 1,2,3,4,6,8 or 12 at minute 0-59. Weekly requires days 0-6.
 least one must be true. `destination` is derived as s3 iff uploads are enabled.
 Local counts are full 7/database 24; S3 policies default to local-count, with
 inactive independent counts 30/168 and ages 90/90 days. Positive counts are
-required even for S3-only storage. Empty v2 program paths select trusted
+required even for S3-only storage. Empty program paths select trusted
 candidates; nonempty paths pin. Python >=3.10, PHP CLI >=8.3, GNU tar and supported
 MariaDB/MySQL client identities are checked with bounded probes. Configured and
 resolved paths remain distinct. PHP detection follows the running CLI or the
@@ -259,10 +254,9 @@ policies to `when_required` for compatibility. Verify whole-object SHA256 throug
 streamed GET; never substitute multipart ETag/composite checksums. The commit
 descriptor is published last. Preserve local data on delivery failure.
 
-New installation bindings choose PRIVATE_ROOT/backups. V1 bindings without the
-directory field keep PRIVATE_ROOT/artifacts. For v2, empty local_path selects
-PRIVATE_ROOT/backups for future captures even with an old binding. Explicit
-local_path overrides this. Recorded old paths, UUID and binding bytes are kept.
+Empty local_path selects PRIVATE_ROOT/backups for new captures and an explicit
+local_path overrides it. Each backup's journal records its own paths, so backups
+that version 0.3 wrote to PRIVATE_ROOT/artifacts stay listed and usable there.
 Space accounting includes earlier journaled archive directories after a path
 change, as well as the private data directory.
 
@@ -278,7 +272,7 @@ operator can resolve them through the known provider or a bucket rule that
 aborts incomplete multipart uploads; changing settings cannot establish that
 missing ownership evidence.
 
-V1 `retention_keep` remains total newest-N. V2 partitions by the recorded mode
+Retention partitions by the recorded mode
 in agreement with its owned manifest. Unknown/inconsistent mode never permits
 deletion or survivor substitution. Local keep sets are newest verified N of
 that kind; ordinary local/S3 deletion requires another fully verified survivor
@@ -432,13 +426,11 @@ recovery documents and frozen delivery preparation. Storage calls these at
 explicit remote lifecycle seams. Local tar.gz manifests and Download retain
 their existing contract.
 
-Settings use `s3_encryption` (default true for v2) and `gpg` (empty detects
+Settings use `s3_encryption` (default true) and `gpg` (empty detects
 `/usr/bin/gpg`, then PATH; a nonempty value pins the executable). Missing tools,
 keys or acknowledgement affect delivery readiness, not local configuration
-initialization or legacy plaintext retrieval. Legacy v1 interpretation belongs
-to the settings adapter: accepted plaintext S3 uploads continue until the
-administrator saves v2. Plaintext upload requires explicit current plaintext
-acknowledgement. Encryption never falls back to plaintext.
+initialization or plaintext retrieval. Plaintext upload requires explicit current
+plaintext acknowledgement. Encryption never falls back to plaintext.
 
 The fixed remote format is `openpgp-symmetric-aes256-seipd-v1`: binary symmetric
 AES256, SEIPD v1/MDC, salted iterated S2K mode 3/SHA256/count 65011712, no extra
@@ -527,7 +519,7 @@ is `passed`, `failed`, `stale` (no test counts for the current settings and key;
 settings and the newest one failed without such evidence, `state` is `failed`
 and `error` is its own. `passed` needs a completed successful test matching the
 current destination binding and remote format, plus the active acknowledged fingerprint for encrypted
-S3. Legacy plaintext tests become stale when encryption is enabled; activation
+S3. Plaintext tests become stale when encryption is enabled; activation
 of a rotated key makes earlier encrypted tests stale. A pending rotation preserves
 a test using the still-active key.
 
@@ -648,16 +640,15 @@ Use disposable applications, databases and storage for tests.
 The project uses MIT and includes third-party notices. CI runs tests, PHP lint,
 reproducible builds and native integration tests. Dependency updates use the same checks.
 
-## Overview fields for settings version 2
+## Overview fields
 
-The existing overview envelope stays schema_version 1. These are the exact new
-fields for an available v2 configuration (types are shown below); unavailable
+The overview envelope is schema_version 1. These are the exact
+fields for an available configuration (types are shown below); unavailable
 configuration retains `{available:false, valid:false, error:code}`. Operational
 program/lock/directory paths are narrowly allowed configuration diagnostics;
 archive/manifest paths, raw discovery output, secrets and processes remain absent.
 
 ```text
-configuration.settings_version: 1|2
 configuration.schedules:
   timezone: string
   full: {frequency, time, weekdays:[integer], next_at:number|null}
@@ -665,7 +656,7 @@ configuration.schedules:
              weekdays:[integer], next_at:number|null}
 configuration.storage:
   {keep_local:boolean, upload_s3:boolean, local_path:string,
-   default_local_path:string, legacy_default_path:string|null,
+   default_local_path:string,
    s3_bucket, s3_region, s3_endpoint, s3_prefix, s3_path_style:boolean}
 configuration.retention:
   {automatic:boolean,

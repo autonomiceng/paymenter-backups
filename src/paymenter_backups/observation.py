@@ -49,11 +49,9 @@ def check(state, envelope, now=None):
     checks = []
     active_since = []
     for kind, mode in MODES.items():
-        if settings["settings_version"] == 1 and settings["mode"] != mode:
-            continue
         view = schedule_settings(settings, kind)
         enabled = view["enabled"] and view["schedule_frequency"] != "off"
-        current = epoch.get("kinds", {}).get(kind, {}) if settings["settings_version"] == 2 else epoch
+        current = epoch.get("kinds", {}).get(kind, {})
         since = current.get("since", initialized_at)
         if enabled:
             active_since.append(since)

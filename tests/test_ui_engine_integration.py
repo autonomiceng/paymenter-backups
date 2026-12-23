@@ -236,11 +236,6 @@ class PageEngineContracts(PrivateFixture):
                 self.assertEqual(actual, {'time': daily, 'timezone': 'UTC',
                                           'start': window['window_before'], 'end': window['window_after']})
 
-    def test_native_migration_adapter_matches_shared_vectors(self):
-        result = subprocess.run([PHP, str(ROOT / 'tests/integration/settings_migration.php')],
-                                text=True, capture_output=True, timeout=10, check=True)
-        self.assertEqual(json.loads(result.stdout), {'settings_migration_vectors': 11})
-
     def pending_configuration(self, fingerprint):
         return {'available': True, 'valid': True, 'encryption': {'key': {
             'state': 'pending', 'short': fingerprint[:16], 'pending_short': fingerprint[:16],

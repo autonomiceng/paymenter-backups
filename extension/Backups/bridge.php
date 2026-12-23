@@ -102,8 +102,8 @@ try {
         if ($row['encrypted'] || preg_match('/access_key|secret_key|session_token|password|archive_encryption|passphrase|recovery_key|recovery_secret/i', $row['key'])) { throw new RuntimeException('native-secret-row-refused'); }
         $settings[$row['key']] = $row['value'];
     }
-    // Inspect the persisted marker before defaults can mask an existing install.
-    $settings['settings_version'] ??= 1;
+    // Rows an older version saved under names this one does not know stay in the database, unread.
+    $settings = array_intersect_key($settings, \Paymenter\Extensions\Others\Backups\Settings::DEFAULTS);
     $settings = \Paymenter\Extensions\Others\Backups\Settings::normalize($settings, preserveInvalidJson: true);
     $root = PrivateStore::root($base, $arguments['--private-root'] ?? ($settings['private_root'] ?? null), false, $settings['extra_docroots']);
     $identityPath = $root . '/installation.json';

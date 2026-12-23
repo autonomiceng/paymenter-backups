@@ -68,9 +68,8 @@ confirm it before saving; leave it empty only if there are no other public web
 folders on the account. If the saved data-directory path itself is unusable,
 follow [the CLI correction instructions](CLI.md) with its existing canonical
 directory and known installation UUID. The web page never guesses a replacement
-installation. Fresh records write settings_version=2 and only version 2 rows;
-records with existing rows and no marker receive marker 1 and retain 0.3
-behavior until the Backups page explicitly saves every v2 field. Both new
+installation. Installing over version 0.3 keeps its old rows but reads none of
+its schedule, storage or count settings: enter them again. Both
 schedules default off, local storage on, full local count 7 and database local
 count 24, with a 10-GiB budget and 1-GiB reserve. Suggested operating cadence is
 database hourly/full weekly after readiness passes; enabling the extension alone
@@ -82,10 +81,10 @@ pre-credential failures restore unchanged setting rows. An uncertain commit
 pauses backup work until a complete Save resubmits the intended settings and
 uncertain credential groups; partial successes are reported explicitly.
 
-Empty v2 binary paths mean trusted detection (Python, matching hosting PHP,
+Empty binary paths mean trusted detection (Python, matching hosting PHP,
 MariaDB/MySQL dump/client alternatives, GNU tar, GNU gzip; GPG belongs to encryption
-setup). Nonempty legacy pins remain pinned. New v2 captures with blank
-local_path use PRIVATE_ROOT/backups, including old artifacts bindings. Recorded
+setup). Nonempty paths remain pinned. New captures with blank
+local_path use PRIVATE_ROOT/backups. Recorded
 old backups and immutable identity stay unchanged and count toward the budget.
 Local/S3 choices are independent and at least one is required. S3-only still
 requires capture/staging/retrieval capacity; local staging is removed only after
@@ -96,7 +95,7 @@ Both modes require no concurrent updates/migrations/DDL. Full additionally
 requires the merged host assumptions confirmation, supported
 resolved stores inside the app/default database, and verified job coordination.
 The tick caches sanitized account-crontab/systemd diagnostics for the page;
-capture rediscovers. Empty v2 lock overrides derive the verified union. No
+capture rediscovers. Empty lock overrides derive the verified union. No
 scheduler, incomplete discovery, unparseable/unlocked/continuous jobs or unsafe
 locks refuse. Custom extensions and panel/Supervisor writers remain declared
 host assumptions. Full never kills provider work to achieve idle.
@@ -200,7 +199,7 @@ Full backups never contact the web server or enter maintenance. Full backups req
 cannot provide them, full capture refuses; database-only snapshots may run under
 the explicitly documented no-coordination fallback.
 
-S3 requires TLS. V2 encryption defaults on. When **Upload to S3** and **Encrypt
+S3 requires TLS. Encryption defaults on. When **Upload to S3** and **Encrypt
 backups in S3** are on with no recovery key, Save generates a pending random key
 or imports the exact passphrase entered in the form. Use **Show recovery key**
 or **Download recovery key**, save it outside this server, then confirm **I saved
@@ -216,7 +215,7 @@ and public descriptor. Retrieval and remote cleanup proofs decrypt and fully
 verify them. Local archives, ordinary recovery kits and admin downloads remain
 plaintext. Plaintext uploads require an explicit acknowledgement, freshly
 submitted when turning encryption off; encryption never falls back to plaintext.
-Legacy acknowledged plaintext uploads continue until v2 adoption, and old
+Old
 copies always retain their recorded format. Archives
 contain `.env`, APP_KEY, database data and Passport keys, but never S3 credentials.
 Give dedicated credentials only the bucket/prefix list, get, put, delete and

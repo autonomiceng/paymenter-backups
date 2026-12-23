@@ -48,7 +48,7 @@ def write_backup(state, directory, run_id, payload=None, created_at=1):
     manifest_path = directory / (run_id + ".manifest.json")
     atomic_json(manifest_path, manifest)
     state.run_path(run_id).mkdir(mode=0o700)
-    state.save({"run_id": run_id, "installation_uuid": state.uuid,
+    state.save({"run_id": run_id, "installation_uuid": state.uuid, "mode": "database-online",
                 "created_at": created_at, "phase": "complete", "local_complete": True,
                 "service_recovered": True, "remote_delivered": False,
                 "archive_path": str(archive), "manifest_path": str(manifest_path)})
@@ -72,6 +72,7 @@ class AdminArtifactContracts(unittest.TestCase):
         self.directory = self.state.root / "artifacts"
         self.directory.mkdir(mode=0o700)
         self.envelope = {"settings": dict(DEFAULTS)}
+        normalize(self.envelope["settings"])
 
     def backup(self, run_id, payload=None, created_at=1):
         return write_backup(self.state, self.directory, run_id, payload, created_at)
@@ -245,7 +246,7 @@ class AdminArtifactContracts(unittest.TestCase):
     def test_native_retention_keeps_working_after_manual_delete_refactor(self):
         first, _ = self.backup("first", created_at=1)
         latest, _ = self.backup("latest", created_at=2)
-        self.envelope["settings"]["retention_keep"] = 1
+        self.envelope["settings"]["retention_keep_database"] = 1
         result = retention(self.state, self.envelope, execute=True)
         self.assertEqual(result["delete"], ["first"])
         self.assertFalse(first.exists())
@@ -521,14 +522,14 @@ class AdminArtifactContracts(unittest.TestCase):
 
 class AdminConfigContracts(unittest.TestCase):
     def envelope(self):
-        settings = dict(DEFAULTS, schedule_weekdays=[0], job_lock_paths=[], extra_docroots=[])
+        settings = dict(DEFAULTS, full_weekdays=[0], job_lock_paths=[], extra_docroots=[])
         return {"settings": settings, "tools": {name: sys.executable for name in ("python", "php", "dump", "mysql", "tar", "gzip")}}
 
-    def test_schedule_weekdays_requires_a_list_in_all_modes(self):
+    def test_weekdays_require_a_list(self):
         for days in ({}, {"monday": 0}, None, "0", 0, True):
             with self.subTest(days=days):
                 envelope = self.envelope()
-                envelope["settings"]["schedule_weekdays"] = days
+                envelope["settings"]["full_weekdays"] = days
                 with self.assertRaisesRegex(BackupError, "config-invalid"):
                     normalize(envelope["settings"])
                     validate(envelope)

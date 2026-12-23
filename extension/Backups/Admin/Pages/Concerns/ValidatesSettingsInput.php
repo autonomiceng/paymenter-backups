@@ -22,7 +22,6 @@ trait ValidatesSettingsInput
         }
         ksort($this->storedRows);
         $this->malformedKeys = [];
-        $this->storedVersion = Settings::parse('settings_version', $rows['settings_version'] ?? null) ?? 1;
         $invalid = function (string $key) use ($rows): bool {
             if (!array_key_exists($key, $rows)) { return false; }
             $value = $rows[$key];
@@ -33,20 +32,10 @@ trait ValidatesSettingsInput
         // A malformed public-directory guard is never defaulted.
         try { Settings::normalize(array_intersect_key($rows, ['extra_docroots' => true])); }
         catch (\Throwable $error) { $this->malformedKeys[] = 'extra_docroots'; }
-        if ($this->storedVersion === 2) {
-            $values = [];
-            foreach (Settings::v2Keys() as $key) {
-                if ($invalid($key)) { $this->malformedKeys[] = $key; }
-                $values[$key] = in_array($key, $this->malformedKeys, true) ? Settings::DEFAULTS[$key] : (Settings::parse($key, $rows[$key] ?? null) ?? Settings::DEFAULTS[$key]);
-            }
-        } else {
-            foreach (array_keys(Settings::DEFAULTS) as $key) {
-                if ($key !== 'extra_docroots' && $invalid($key)) { $this->malformedKeys[] = $key; }
-            }
-            $values = Settings::fromLegacy(array_diff_key($rows, array_flip($this->malformedKeys)));
-            // The page proposes encryption. Uploads keep their 0.3 behaviour until this form is saved.
-            $values['s3_encryption'] = true;
-            $values['plaintext_offsite_acknowledged'] = false;
+        $values = [];
+        foreach (array_keys(Settings::DEFAULTS) as $key) {
+            if ($invalid($key)) { $this->malformedKeys[] = $key; }
+            $values[$key] = in_array($key, $this->malformedKeys, true) ? Settings::DEFAULTS[$key] : (Settings::parse($key, $rows[$key] ?? null) ?? Settings::DEFAULTS[$key]);
         }
         $form = [];
         foreach ($values as $key => $value) { $form[$key] = $this->formValue($key, $value); }

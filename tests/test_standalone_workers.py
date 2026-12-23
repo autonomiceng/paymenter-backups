@@ -27,7 +27,7 @@ class StandaloneWorkerTests(unittest.TestCase):
         self.service = dict(timer=False, active='active', state='enabled', restart='always', plain=False)
         cron = f'* * * * * /usr/bin/flock -n {self.lock} /usr/bin/php {self.app}/artisan schedule:run'
         self.envelope = {
-            'settings': {'settings_version': 1, 'job_lock_paths': [str(self.lock)], 'lock_timeout': 0},
+            'settings': {'job_lock_paths': [str(self.lock)], 'lock_timeout': 0},
             'tools': {
                 'crontab': self.script('crontab', 'print(' + repr(cron) + ')'),
                 'systemctl': self.script('systemctl', f'''
@@ -76,51 +76,46 @@ else:
         self.service.update(changes)
         self.fixture.write_text(json.dumps(self.service))
 
-    def test_legacy_refuses_restarting_worker_without_timer_between_runs(self):
+    def test_refuses_restarting_worker_without_timer_between_runs(self):
         self.configure()
-        with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
+        with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
             with coordination(self.state, self.envelope):
                 pass
 
-    def test_templates_do_not_block_admission_in_both_settings_versions(self):
+    def test_templates_do_not_block_admission(self):
         templates = [{'unit_file': 'getty@.service', 'state': 'enabled'},
                      {'unit_file': 'user@.service', 'state': 'static'}]
-        for version in (1, 2):
-            self.envelope['settings']['settings_version'] = version
-            for plain in (False, True):
-                with self.subTest(version=version, plain=plain):
-                    self.configure(templates=templates, restart='no', plain=plain)
-                    for template in templates:
-                        name = template['unit_file']
-                        result = subprocess.run([self.envelope['tools']['systemctl'], 'show', '--', name],
-                                                capture_output=True, text=True, check=False)
-                        self.assertEqual(result.returncode, 1)
-                        self.assertEqual(result.stderr, 'Failed to get properties: Unit name ' + name
-                                         + ' is neither a valid invocation ID nor unit name.\n')
-                    self.calls.write_text('')
-                    with coordination(self.state, self.envelope):
-                        pass
-                    calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
-                    shown = [call[call.index('--') + 1:] for call in calls if 'show' in call]
-                    self.assertEqual(shown, [[self.unit]])
+        for plain in (False, True):
+            with self.subTest(plain=plain):
+                self.configure(templates=templates, restart='no', plain=plain)
+                for template in templates:
+                    name = template['unit_file']
+                    result = subprocess.run([self.envelope['tools']['systemctl'], 'show', '--', name],
+                                            capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, 'Failed to get properties: Unit name ' + name
+                                     + ' is neither a valid invocation ID nor unit name.\n')
+                self.calls.write_text('')
+                with coordination(self.state, self.envelope):
+                    pass
+                calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+                shown = [call[call.index('--') + 1:] for call in calls if 'show' in call]
+                self.assertEqual(shown, [[self.unit]])
 
     def test_running_template_instance_is_still_checked(self):
-        for version in (1, 2):
-            self.envelope['settings']['settings_version'] = version
-            for plain in (False, True):
-                with self.subTest(version=version, plain=plain):
-                    # Disabled unit files leave list-units as the only source.
-                    self.configure(unit='x@1.service', state='disabled', plain=plain)
-                    self.calls.write_text('')
-                    code = 'job-locks-unverified' if version == 1 else 'continuous-worker-present'
-                    with self.assertRaisesRegex(BackupError, code):
-                        with coordination(self.state, self.envelope):
-                            pass
-                    calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
-                    shown = [call[call.index('--') + 1:] for call in calls if 'show' in call]
-                    self.assertEqual(shown, [['x@1.service']])
+        for plain in (False, True):
+            with self.subTest(plain=plain):
+                # Disabled unit files leave list-units as the only source.
+                self.configure(unit='x@1.service', state='disabled', plain=plain)
+                self.calls.write_text('')
+                with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
+                    with coordination(self.state, self.envelope):
+                        pass
+                calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+                shown = [call[call.index('--') + 1:] for call in calls if 'show' in call]
+                self.assertEqual(shown, [['x@1.service']])
 
-    def test_timer_and_standalone_service_states_in_both_settings_versions(self):
+    def test_timer_and_standalone_service_states(self):
         cases = (
             ({'timer': True, 'active': 'inactive', 'state': 'disabled'}, True),
             ({'active': 'active', 'state': 'disabled'}, True),
@@ -132,20 +127,17 @@ else:
             ({'restart': 'no'}, False),
             ({'plain': True, 'active': 'inactive'}, True),
         )
-        for version in (1, 2):
-            self.envelope['settings']['settings_version'] = version
-            for changes, refuses in cases:
-                with self.subTest(version=version, changes=changes):
-                    self.configure(timer=False, active='active', state='enabled', restart='always', plain=False)
-                    self.configure(**changes)
-                    if refuses:
-                        code = 'job-locks-unverified' if version == 1 else 'continuous-worker-present'
-                        with self.assertRaisesRegex(BackupError, code):
-                            with coordination(self.state, self.envelope):
-                                pass
-                    else:
+        for changes, refuses in cases:
+            with self.subTest(changes=changes):
+                self.configure(timer=False, active='active', state='enabled', restart='always', plain=False)
+                self.configure(**changes)
+                if refuses:
+                    with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
                         with coordination(self.state, self.envelope):
                             pass
+                else:
+                    with coordination(self.state, self.envelope):
+                        pass
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         self.assertTrue(any('show' in call for call in calls))
         self.assertTrue(all(any(verb in call for verb in ('list-timers', 'list-units', 'list-unit-files', 'show')) for call in calls))
@@ -158,19 +150,16 @@ else:
                     with coordination(self.state, self.envelope):
                         pass
                 else:
-                    with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
+                    with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
                         with coordination(self.state, self.envelope):
                             pass
 
-    def test_malformed_standalone_inventory_refuses_in_both_settings_versions(self):
-        for version in (1, 2):
-            self.envelope['settings']['settings_version'] = version
-            for broken in ([None], [{'active': 'active', 'unit': []}],
-                           [{'state': 'enabled', 'unit_file': '--option.service'}],
-                           [{'unit': self.unit, 'active': 'active'}] * 1001):
-                with self.subTest(version=version, size=len(broken)):
-                    self.configure(broken=broken)
-                    code = 'job-locks-unverified' if version == 1 else 'job-discovery-incomplete'
-                    with self.assertRaisesRegex(BackupError, code):
-                        with coordination(self.state, self.envelope):
-                            pass
+    def test_malformed_standalone_inventory_refuses(self):
+        for broken in ([None], [{'active': 'active', 'unit': []}],
+                       [{'state': 'enabled', 'unit_file': '--option.service'}],
+                       [{'unit': self.unit, 'active': 'active'}] * 1001):
+            with self.subTest(size=len(broken)):
+                self.configure(broken=broken)
+                with self.assertRaisesRegex(BackupError, 'job-discovery-incomplete'):
+                    with coordination(self.state, self.envelope):
+                        pass

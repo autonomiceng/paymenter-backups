@@ -30,7 +30,7 @@ namespace {
     }
 
     $details = \Paymenter\Extensions\Others\Backups\Runtime::errorDetails(
-        '{"error":"config-invalid","field":"schedule_time","detail":{"writer_cause":"actor-login-failed"}}'
+        '{"error":"config-invalid","field":"full_time","detail":{"writer_cause":"actor-login-failed"}}'
     );
     $probe = new SaveRefusalProbe();
     $probe->refuse($details['code'], $details['field'], $details['cause'] ?? null);

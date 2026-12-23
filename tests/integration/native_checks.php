@@ -20,16 +20,6 @@ if ($mode === 'upload') {
     (new Paymenter\Extensions\Others\Backups\Backups)->installed();
     $record->update(['enabled' => true]);
     echo json_encode(['uploaded' => true]) . "\n";
-} elseif ($mode === 'legacy-install') {
-    // Only the disposable legacy fixture uses this pre-initialization seed.
-    check(!App\Models\Extension::where('extension', 'Backups')->where('type', 'other')->exists(), 'legacy identity already installed');
-    check(str_starts_with($argv[3], '/') && !file_exists($argv[3]) && basename($base) === 'legacy-app', 'legacy fixture boundary invalid');
-    $record = App\Models\Extension::create(['extension' => 'Backups', 'type' => 'other', 'name' => 'Backups legacy fixture', 'enabled' => true]);
-    foreach (['settings_version' => '1', 'private_root' => $argv[3], 'python' => $argv[4], 'enabled' => '0'] as $key => $value) {
-        $record->settings()->create(['key' => $key, 'value' => $value, 'type' => 'string', 'encrypted' => false]);
-    }
-    (new Paymenter\Extensions\Others\Backups\Backups)->installed();
-    echo json_encode(['legacy_installed' => true]) . "\n";
 } elseif ($mode === 'seed') {
     foreach (['cronjob_time' => '23:59', 'timezone' => 'UTC', 'app_url' => $argv[3]] as $key => $value) {
         App\Models\Setting::whereNull('settingable_type')->updateOrCreate(['key' => $key], ['value' => $value, 'type' => 'string', 'encrypted' => false]);
@@ -53,7 +43,7 @@ if ($mode === 'upload') {
     check($runtime::command(['config', 'check'], ['settings' => new stdClass], 30)['valid'] === true,
         'environment-only config check failed');
     $schedule = $runtime::command(['schedule', 'show']);
-    check(array_key_exists('settings_version', $schedule) || array_key_exists('enabled', $schedule),
+    check(array_key_exists('schedules', $schedule),
         'environment-only schedule read did not receive the active database context');
     $options = config('database.connections.mariadb.options', []);
     config(['database.connections.mariadb.options' => [PDO::MYSQL_ATTR_SSL_CA => '/fixture/unused-ca.pem']]);
@@ -319,7 +309,7 @@ if ($mode === 'upload') {
     check($livewire->instance()->getErrorBag()->isEmpty(), 'valid page settings refused: ' . json_encode($livewire->instance()->getErrorBag()->toArray()));
     $after = $nativeRows();
     check($after['full_schedule'] === 'off' && $after['retention_keep_database'] === '4' && json_decode($after['full_weekdays'], true) === [0, 6]
-        && json_decode($after['job_lock_paths'], true) === ['/fixture/a.lock', '/fixture/b.lock'] && $after['settings_version'] === '2', 'page settings not persisted in engine form: ' . json_encode(array_intersect_key($after, array_flip($changedKeys))));
+        && json_decode($after['job_lock_paths'], true) === ['/fixture/a.lock', '/fixture/b.lock'], 'page settings not persisted in engine form: ' . json_encode(array_intersect_key($after, array_flip($changedKeys))));
     check(array_diff_key($after, array_flip($changedKeys)) === array_diff_key($before, array_flip($changedKeys)), 'page save changed unrelated rows');
     // The Checks rail renders each installation check as a step: its name, then its state's tone, or none while pending.
     $installation = new DOMDocument;
@@ -488,7 +478,7 @@ if ($mode === 'upload') {
     check($native->instance()->getErrorBag()->isEmpty(), 'native edit save has errors: ' . json_encode($native->instance()->getErrorBag()->toArray()));
     check($digest() === $credentialDigest, 'native editor changed credentials');
     check(Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record) === $lifecycleRows && !$record->settings()->where('key', 'backup_settings')->exists(), 'Native Save stored the settings card');
-    foreach (['data.settings.settings_version' => '1', 'data.settings.retention_keep_full' => '0', 'data.settings.full_weekdays' => '[7]', 'data.settings.database_every_hours' => '5', 'data.settings.extra_docroots' => '["relative"]', 'data.settings.private_root' => $base . '/public', 'data.settings.s3_secret_key' => 'FORGED-SECRET', 'data.settings.backup_settings' => 'FORGED-POINTER'] as $field => $value) {
+    foreach (['data.settings.retention_keep_full' => '0', 'data.settings.full_weekdays' => '[7]', 'data.settings.database_every_hours' => '5', 'data.settings.extra_docroots' => '["relative"]', 'data.settings.private_root' => $base . '/public', 'data.settings.s3_secret_key' => 'FORGED-SECRET', 'data.settings.backup_settings' => 'FORGED-POINTER'] as $field => $value) {
         $invalid = Livewire\Livewire::test(App\Admin\Resources\ExtensionResource\Pages\EditExtension::class, ['record' => $record->getRouteKey()]);
         $invalid->update(calls: [['method' => 'save', 'params' => []]], updates: [$field => $value]);
         check(Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record) === $lifecycleRows

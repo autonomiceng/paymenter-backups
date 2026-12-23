@@ -22,11 +22,11 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 import test_admin_contracts as archive_fixture
 import test_engine as capture_fixture
+from test_engine import both, engine_settings
 from paymenter_backups import artifacts, discovery, requests, retention, retrieval, storage
 from paymenter_backups import engine
 from paymenter_backups import cli
-from paymenter_backups.common import BackupError, State, atomic_json, read_json
-from paymenter_backups.config import DEFAULTS, normalize
+from paymenter_backups.common import BackupError, atomic_json, read_json
 from paymenter_backups.engine import destination
 from paymenter_backups.presentation import overview
 
@@ -85,10 +85,9 @@ class RetentionLifecycle(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.state = self.fixture.state
-        self.envelope = {"settings": dict(DEFAULTS, destination="s3", s3_encryption=False, s3_bucket="fixture",
+        self.envelope = {"settings": engine_settings(upload_s3=True, destination="s3", s3_encryption=False, s3_bucket="fixture",
             s3_endpoint="https://first.invalid", plaintext_offsite_acknowledged=True,
-            minimum_free_bytes=0, local_byte_budget=1024**3, retention_keep=1,
-            s3_retention_policy="keep-all")}
+            minimum_free_bytes=0, local_byte_budget=1024**3, **both(retention_keep=1, s3_retention_policy="keep-all"))}
         # Slots and copies are the subject here, never the jobs of the host that runs the test.
         patched = patch.object(discovery, "refresh_cache")
         patched.start()
@@ -110,22 +109,10 @@ class RetentionLifecycle(unittest.TestCase):
     def object(self, run_id, suffix=".tar.gz"):
         return ("fixture", storage.prefix(self.state, self.envelope) + run_id + suffix)
 
-    def test_new_directory_and_legacy_binding_identity_remain_distinct(self):
-        self.assertEqual(self.state.default_destination(), self.state.root / "backups")
-        binding = read_json(self.state.binding)
-        binding.pop("default_local_directory")
-        atomic_json(self.state.binding, binding)
-        before = self.state.binding.read_bytes()
-        legacy = State(self.state.app, self.state.root)
-        self.assertEqual(destination(legacy, self.envelope), self.state.root / "artifacts")
-        self.assertEqual(legacy.uuid, self.state.uuid)
-        self.assertEqual(self.state.binding.read_bytes(), before)
-
-    def test_legacy_policy_does_not_silently_activate_age_expiry(self):
-        settings = dict(DEFAULTS, retention_keep="11")
-        normalize(settings)
-        self.assertEqual(settings["s3_retention_policy"], "local-count")
-        self.assertEqual(settings["retention_keep"], 11)
+    def test_new_backups_use_the_default_folder_when_an_older_version_used_another(self):
+        old = self.state.root / "artifacts"
+        self.assertEqual(destination(self.state, self.envelope), self.state.root / "backups")
+        self.assertTrue(old.is_dir())
 
     def test_unbound_legacy_multipart_refuses_before_remote_work_or_journal_write(self):
         archive, _ = self.backup("legacy-multipart", 10, deliver=False)
@@ -173,7 +160,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertNotEqual(entry["remote"], "none")
 
     def test_s3_age_expiry_preserves_local_download_bytes(self):
-        self.envelope["settings"].update(retention_keep=3, s3_retention_policy="age", s3_retention_days=30)
+        self.envelope["settings"].update(both(retention_keep=3, s3_retention_policy="age", s3_retention_days=30))
         older, _ = self.backup("older", time.time() - 60 * 86400)
         self.backup("newer", time.time())
         expected = older.read_bytes()
@@ -303,7 +290,7 @@ class RetentionLifecycle(unittest.TestCase):
 
     def test_lifecycle_missing_copy_does_not_block_other_s3_expiry(self):
         now = time.time()
-        self.envelope["settings"].update(retention_keep=3, s3_retention_policy="age", s3_retention_days=30)
+        self.envelope["settings"].update(both(retention_keep=3, s3_retention_policy="age", s3_retention_days=30))
         self.backup("old", now - 90 * 86400)
         self.backup("good", now - 10 * 86400)
         missing, _ = self.backup("missing", now - 86400)
@@ -340,7 +327,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertIsNone(saved()["error"], "busy work tries again next minute")
 
     def test_cleanup_that_cannot_write_to_the_bucket_says_so(self):
-        self.envelope["settings"].update(retention_keep=1, s3_retention_policy="count", s3_retention_keep=1)
+        self.envelope["settings"].update(both(retention_keep=1, s3_retention_policy="count", s3_retention_keep=1))
         for run_id, at in (("older", 10), ("newer", 20)):
             self.backup(run_id, at)
         def saved():
@@ -370,7 +357,7 @@ class RetentionLifecycle(unittest.TestCase):
         for run_id, at in (("oldest", 10), ("middle", 20), ("newest", 30)):
             self.backup(run_id, at)
         retention.retention(self.state, self.envelope, execute=True)
-        self.envelope["settings"]["s3_retention_policy"] = "local-count"
+        self.envelope["settings"].update(both(s3_retention_policy="local-count"))
         # Sizes and small files still read, but no archive does. The oldest is checked as a survivor, then is itself due.
         def outage(Bucket, Key, get=self.store.get_object):
             if Key.endswith(".tar.gz"):
@@ -486,7 +473,7 @@ class RetentionLifecycle(unittest.TestCase):
 
     def test_enabling_schedule_does_not_backfill_earlier_slots(self):
         instant = datetime.datetime(2026, 10, 14, 10, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="02:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="02:00")
         with patch.object(requests.time, "time", return_value=instant), patch.object(requests, "detach", return_value=99999999) as launcher:
             requests.tick(self.state, self.envelope, ["unused-fixture-command"])
         self.assertEqual(requests.list_requests(self.state), [])
@@ -495,7 +482,7 @@ class RetentionLifecycle(unittest.TestCase):
     def test_cancel_after_scheduled_creation_is_never_overwritten_by_tick(self):
         enabled_at = datetime.datetime(2026, 10, 1, 1, 0, tzinfo=datetime.timezone.utc).timestamp()
         tick_at = enabled_at + 2 * 3600
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="02:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="02:00")
         requests.sync_schedule(self.state, self.envelope["settings"], enabled_at)
         original_create = requests.create
 
@@ -515,8 +502,8 @@ class RetentionLifecycle(unittest.TestCase):
         saved_at = datetime.datetime(2026, 10, 14, 1, 55, tzinfo=datetime.timezone.utc).timestamp()
         stale = copy.deepcopy(self.envelope)
         current = copy.deepcopy(self.envelope)
-        stale["settings"].update(enabled=False, mode="database-online", schedule_time="03:00")
-        current["settings"].update(enabled=True, mode="database-online", schedule_time="02:00")
+        stale["settings"].update(database_time="03:00")
+        current["settings"].update(database_schedule="daily", database_time="02:00")
         epoch = requests.sync_schedule(self.state, current["settings"], saved_at)
         with patch.object(requests.time, "time", return_value=saved_at + 5 * 60), \
                 patch.object(requests, "detach", return_value=99999999):
@@ -556,7 +543,7 @@ class RetentionLifecycle(unittest.TestCase):
     def test_scheduler_outage_still_catches_up_unchanged_schedule(self):
         before = datetime.datetime(2026, 10, 14, 1, 55, tzinfo=datetime.timezone.utc).timestamp()
         after = before + 65 * 60
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="02:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="02:00")
         with patch.object(requests, "detach", return_value=99999999):
             with patch.object(requests.time, "time", return_value=before):
                 requests.tick(self.state, self.envelope, ["unused-fixture-command"])
@@ -569,16 +556,16 @@ class RetentionLifecycle(unittest.TestCase):
 
     def test_changing_schedule_time_does_not_backfill(self):
         instant = datetime.datetime(2026, 10, 14, 10, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="11:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="11:00")
         with patch.object(requests.time, "time", return_value=instant), patch.object(requests, "detach", return_value=99999999):
             requests.tick(self.state, self.envelope, ["unused-fixture-command"])
-            self.envelope["settings"]["schedule_time"] = "02:00"
+            self.envelope["settings"]["database_time"] = "02:00"
             requests.tick(self.state, self.envelope, ["unused-fixture-command"])
         self.assertEqual(requests.list_requests(self.state), [])
 
     def test_enabling_at_exact_scheduled_minute_waits_for_next_future_slot(self):
         boundary = datetime.datetime(2026, 10, 14, 2, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="02:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="02:00")
         requests.sync_schedule(self.state, self.envelope["settings"], boundary)
         with patch.object(requests, "detach", return_value=99999999) as detach:
             for instant in (boundary, boundary + 60):
@@ -593,9 +580,9 @@ class RetentionLifecycle(unittest.TestCase):
 
     def test_editing_at_exact_scheduled_minute_waits_for_next_future_slot(self):
         boundary = datetime.datetime(2026, 10, 14, 2, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="03:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="03:00")
         requests.sync_schedule(self.state, self.envelope["settings"], boundary - 60)
-        self.envelope["settings"]["schedule_time"] = "02:00"
+        self.envelope["settings"]["database_time"] = "02:00"
         requests.sync_schedule(self.state, self.envelope["settings"], boundary)
         with patch.object(requests, "detach", return_value=99999999) as detach:
             for instant in (boundary, boundary + 60):
@@ -610,13 +597,13 @@ class RetentionLifecycle(unittest.TestCase):
 
     def test_schedule_epoch_does_not_extend_task_expiry(self):
         instant = datetime.datetime(2026, 10, 14, 10, 0, tzinfo=datetime.timezone.utc).timestamp()
-        settings = dict(DEFAULTS, enabled=True, mode="database-online", schedule_time="02:00", request_max_age=3600)
-        self.assertEqual(list(requests.due_slots(settings, now=instant, since=instant - 7 * 86400)), [])
+        settings = engine_settings(database_schedule="daily", database_time="02:00", request_max_age=3600)
+        self.assertEqual(list(requests.due_slots(settings, now=instant, since=instant - 7 * 86400, kind="database")), [])
 
     def test_outage_coalesces_multiple_missed_slots_into_one_fresh_task(self):
         before = datetime.datetime(2026, 10, 1, 1, 55, tzinfo=datetime.timezone.utc).timestamp()
         after = datetime.datetime(2026, 10, 8, 10, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="02:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="02:00")
         with patch.object(requests, "detach", return_value=99999999) as launcher:
             with patch.object(requests.time, "time", return_value=before):
                 requests.tick(self.state, self.envelope, ["unused-fixture-command"])
@@ -631,8 +618,7 @@ class RetentionLifecycle(unittest.TestCase):
     def test_weekly_outage_recovery_is_fresh_despite_older_source_slot(self):
         before = datetime.datetime(2026, 10, 1, 1, 55, tzinfo=datetime.timezone.utc).timestamp()
         after = datetime.datetime(2026, 10, 16, 10, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_frequency="weekly",
-            schedule_weekdays=[0], schedule_time="02:00", request_max_age=3600)
+        self.envelope["settings"].update(database_schedule="weekly", database_weekdays=[0], database_time="02:00", request_max_age=3600)
         with patch.object(requests, "detach", return_value=99999999):
             with patch.object(requests.time, "time", return_value=before):
                 requests.tick(self.state, self.envelope, ["unused-fixture-command"])
@@ -646,7 +632,7 @@ class RetentionLifecycle(unittest.TestCase):
     def test_disabled_schedule_cancels_waiting_scheduled_task(self):
         before = datetime.datetime(2026, 10, 14, 1, 55, tzinfo=datetime.timezone.utc).timestamp()
         due = before + 5 * 60
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_time="02:00")
+        self.envelope["settings"].update(database_schedule="daily", database_time="02:00")
         with patch.object(requests, "detach", return_value=99999999):
             with patch.object(requests.time, "time", return_value=before):
                 requests.tick(self.state, self.envelope, ["unused-fixture-command"])
@@ -655,7 +641,7 @@ class RetentionLifecycle(unittest.TestCase):
         item = requests.list_requests(self.state)[0]
         item.update(status="pending", worker=None)
         atomic_json(requests.path(self.state, item["request_id"]), item)
-        self.envelope["settings"]["enabled"] = False
+        self.envelope["settings"]["database_schedule"] = "off"
         with patch.object(requests.time, "time", return_value=due + 60), patch.object(requests, "detach") as launcher:
             requests.tick(self.state, self.envelope, ["unused-fixture-command"])
         self.assertEqual(requests.list_requests(self.state)[0]["status"], "cancelled")
@@ -664,8 +650,7 @@ class RetentionLifecycle(unittest.TestCase):
     def test_queued_outage_task_expires_from_creation_time(self):
         before = datetime.datetime(2026, 10, 1, 1, 55, tzinfo=datetime.timezone.utc).timestamp()
         after = datetime.datetime(2026, 10, 16, 10, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.envelope["settings"].update(enabled=True, mode="database-online", schedule_frequency="weekly",
-            schedule_weekdays=[0], schedule_time="02:00", request_max_age=3600)
+        self.envelope["settings"].update(database_schedule="weekly", database_weekdays=[0], database_time="02:00", request_max_age=3600)
         with patch.object(requests, "detach", return_value=99999999):
             with patch.object(requests.time, "time", return_value=before):
                 requests.tick(self.state, self.envelope, ["unused-fixture-command"])
@@ -680,7 +665,7 @@ class RetentionLifecycle(unittest.TestCase):
         launcher.assert_not_called()
 
     def test_keep_all_retention_does_not_read_archives_when_local_policy_keeps_them(self):
-        self.envelope["settings"]["retention_keep"] = 3
+        self.envelope["settings"].update(both(retention_keep=3))
         self.backup("older", 10)
         self.backup("newer", 20)
         self.store.bytes_read.clear()
@@ -689,7 +674,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertEqual(archive_bytes, 0)
 
     def test_retention_checks_each_s3_archive_at_most_once_per_attempt(self):
-        self.envelope["settings"].update(retention_keep=4, s3_retention_policy="count", s3_retention_keep=1)
+        self.envelope["settings"].update(both(retention_keep=4, s3_retention_policy="count", s3_retention_keep=1))
         for index, run_id in enumerate(("first", "second", "third", "latest"), 1):
             self.backup(run_id, index * 10)
         sizes = {key: len(data) for (bucket, key), data in self.store.objects.items() if key.endswith(".tar.gz")}
@@ -742,7 +727,7 @@ class AdmissionChecks(unittest.TestCase):
                 patch.object(cli, "bridge", side_effect=lambda *_args: copy.deepcopy(self.fixture.envelope)), \
                 patch.object(cli, "run_native_writer") as native_writer:
             with self.assertRaisesRegex(BackupError, "busy"):
-                cli.set_config(args, self.fixture.state, {"settings": {"enabled": True, "mode": "database-online"}})
+                cli.set_config(args, self.fixture.state, {"settings": {"database_schedule": "daily"}})
             native_writer.assert_not_called()
         self.assertGreaterEqual(now - started, 9.9)
         self.assertLess(now - started, 12)
@@ -779,7 +764,7 @@ class AdmissionChecks(unittest.TestCase):
         first = engine.capture(self.fixture.state, envelope)
         second = engine.capture(self.fixture.state, envelope)
         envelope["tools"]["dump"] = original_dump
-        envelope["settings"].update(retention_keep=1, automatic_retention=True,
+        envelope["settings"].update(**both(retention_keep=1), automatic_retention=True,
             local_byte_budget=engine.usage(self.fixture.state.root) - 1)
         third = engine.capture(self.fixture.state, envelope)
         self.assertTrue(third["local_complete"])

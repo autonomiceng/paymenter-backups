@@ -208,7 +208,7 @@ class DatabaseContextTests(unittest.TestCase):
                 "_database_connection": MARIADB_CONTEXT,
                 "frequency": "daily", "time": "02:00", "weekdays": [0], "timezone": "UTC",
             }
-            settings = dict(cli.DEFAULTS, settings_version=2)
+            settings = dict(cli.DEFAULTS)
             envelope = {"settings": settings}
             state = SimpleNamespace()
             result = {"updated": True}

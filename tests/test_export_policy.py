@@ -38,7 +38,6 @@ class ExportPolicyDispatchTests(unittest.TestCase):
                          'private_root': str(self.state.root), 'installation_uuid': self.state.uuid,
                          'settings': dict(DEFAULTS, extra_docroots=[str(self.webroot)]),
                          'tools': dict.fromkeys(('python', 'php', 'dump', 'mysql', 'tar', 'gzip'), sys.executable)}
-        self.envelope['tools']['dump'] = str(self.base / 'missing-dump')
         self.record = {'secret': SECRET, 'fingerprint': PARAMETERS['value'], 'parameters': PARAMETERS,
                        'installation_uuid': self.state.uuid}
         self.calls = []
@@ -56,7 +55,7 @@ class ExportPolicyDispatchTests(unittest.TestCase):
 
     def test_failed_init_cannot_leave_recovery_key_export_using_cached_roots(self):
         with patch('paymenter_backups.cli.bridge', side_effect=self.bridge):
-            with self.assertRaisesRegex(BackupError, 'tool-unavailable'):
+            with self.assertRaisesRegex(BackupError, 'tool-capability-unsupported'):
                 dispatch(self.arguments('init'))
             self.assertEqual(read_json(self.state.root / 'policy.json')['extra_docroots'], [])
             self.calls.clear()
@@ -67,7 +66,7 @@ class ExportPolicyDispatchTests(unittest.TestCase):
         self.assertEqual(self.calls, ['document-roots'])
 
     def test_recovery_key_export_does_not_require_capture_readiness(self):
-        self.envelope['settings']['schedule_weekdays'] = 'invalid unrelated native row'
+        self.envelope['settings']['full_weekdays'] = 'invalid unrelated native row'
         output = self.output / 'key.json'
         with patch('paymenter_backups.cli.bridge', side_effect=self.bridge):
             result = dispatch(self.arguments('recovery-key', 'export', '--output', str(output)))
@@ -173,7 +172,7 @@ class ExportPolicyDispatchTests(unittest.TestCase):
         self.assertEqual(list(self.output.iterdir()), [])
 
     def test_recovery_kit_privacy_read_ignores_capture_readiness(self):
-        self.envelope['settings']['schedule_weekdays'] = 'invalid unrelated native row'
+        self.envelope['settings']['full_weekdays'] = 'invalid unrelated native row'
         def checked_export(state, run_id, output):
             self.assertIn(self.webroot, state.document_roots)
             self.assertEqual(run_id, 'unit-run')
