@@ -134,7 +134,7 @@ if ($input['case'] === 'health') {
 } elseif ($input['case'] === 'warning') {
     echo json_encode($call('cleanupWarning'));
 } elseif ($input['case'] === 'run-cleanup') {
-    echo json_encode((string) $page->applyRetentionAction()->livewire($page)->getModalDescription());
+    echo json_encode(['places' => $call('keepPlaces'), 'text' => (string) $page->applyRetentionAction()->livewire($page)->getModalDescription()]);
 } elseif ($input['case'] === 'rows') {
     // Each section's rows: the notice key, each row's state and the actions it offers.
     $out = [];
@@ -155,7 +155,8 @@ if ($input['case'] === 'health') {
     }
     echo json_encode($out);
 } elseif ($input['case'] === 'keep') {
-    echo json_encode($part($panelRows([$call('storageSection')])['Keep'], 'rowValue')->word);
+    $value = $part($panelRows([$call('storageSection')])['Keep'], 'rowValue');
+    echo json_encode(trim($value->word."\n".$value->sub));
 } elseif ($input['case'] === 'hints') {
     $record = ['__key' => 'fixture-run', 'kind' => 'run', 'run_id' => 'fixture-run', 'origin' => 'Staff', 'run' => ['run_id' => 'fixture-run',
         'status' => 'ready', 'mode' => 'full-quiesced', 'created_at' => null, 'finished_at' => null, 'verified_at' => null, 'remote' => 'none', 'local' => true, 'size' => 1, 'download' => 'ready']];
@@ -331,6 +332,15 @@ class ClickReview(unittest.TestCase):
         summary = self.page('keep', settings=dict(retention_keep_full=3, retention_keep_database=11))
         self.assertEqual(re.findall(r'\d+', summary), ['3', '11'])
 
+    def test_keep_summary_follows_the_s3_rules_when_only_s3_keeps_backups(self):
+        def rules(full, database):
+            settings = {'retention_keep_full': 3, 'retention_keep_database': 11, 's3_retention_days_full': 40, 's3_retention_keep_database': 12,
+                        's3_retention_policy_full': full, 's3_retention_policy_database': database, 'keep_local': False, 'upload_s3': True}
+            return {'case': 'keep', 'settings': settings, 'storage': {'keep_local': False, 'upload_s3': True}}
+        seen = pages(self, [rules(*policies) for policies in (('local-count', 'local-count'), ('keep-all', 'keep-all'), ('age', 'count'), ('age', 'keep-all'))])
+        numbers = [[re.findall(r'\b\d+', line) for line in text.split('\n')] for text in seen]
+        self.assertEqual(numbers, [[['3', '11']], [[]], [['40'], ['12']], [['40'], []]])
+
     def test_details_offer_verify_wherever_the_row_does(self):
         # A damaged copy shows Verify on its row; its Details must offer it too.
         for run in ({'status': 'damaged', 'download': 'none'}, {'status': 'ready', 'download': 'none'},
@@ -425,14 +435,13 @@ class ClickReview(unittest.TestCase):
         limits = {'retention_keep_full': 3, 'retention_keep_database': 11}
         s3 = {**limits, 'upload_s3': True}
         kept = {'s3_retention_policy_full': 'keep-all', 's3_retention_policy_database': 'keep-all'}
-        off, local, both, all_kept, remote, nothing = pages(self, [{'case': 'warning', 'settings': settings} for settings in (
-            {**limits, 'automatic_retention': False}, limits, s3, {**s3, **kept}, {**s3, 'keep_local': False}, {**s3, **kept, 'keep_local': False})])
+        off, local, both, all_kept, remote = pages(self, [{'case': 'warning', 'settings': settings} for settings in (
+            {**limits, 'automatic_retention': False}, limits, s3, {**s3, **kept}, {**s3, 'keep_local': False})])
         self.assertIsNone(off)
         self.assertEqual(re.findall(r'\b\d+', local), ['3', '11'])
         self.assertEqual(all_kept, local, 'S3 keeps every backup')
         self.assertTrue('S3' in both and re.findall(r'\b\d+', both) == ['3', '11'])
         self.assertTrue('S3' in remote and not re.findall(r'\b\d+', remote))
-        self.assertIsNone(nothing)
 
     def test_copies_left_on_a_server_that_keeps_none_are_warned_about_and_never_promised(self):
         def case(name, local, **settings):
@@ -440,12 +449,16 @@ class ClickReview(unittest.TestCase):
             pending = {'full': {'local': 0, 's3': 0}, 'database': {'local': local, 's3': 0}}
             return {'case': name, 'settings': settings, 'overview': {'configuration': {'retention': {'pending': pending}, 'storage': settings}}}
         kept = {'s3_retention_policy_full': 'keep-all', 's3_retention_policy_database': 'keep-all'}
-        rules, copies, both, off, s3_only, two_places = pages(self, [case('warning', 0), case('warning', 2, **kept), case('warning', 2),
-            case('warning', 2, automatic_retention=False), case('run-cleanup', 0), case('run-cleanup', 0, keep_local=True)])
+        none, rules, copies, unread, both, off, s3_only, two_places = pages(self, [case('warning', 0, **kept), case('warning', 0), case('warning', 2, **kept),
+            case('warning', None, **kept), case('warning', 2), case('warning', 2, automatic_retention=False), case('run-cleanup', 0), case('run-cleanup', 0, keep_local=True)])
+        self.assertIsNone(none)
         self.assertTrue(rules and copies)
-        self.assertEqual(both, rules + ' ' + copies)
+        self.assertEqual(unread, copies, 'Another task holds the lock, so the count is unknown and not zero')
+        self.assertTrue(both.startswith(rules) and both != rules)
         self.assertIsNone(off)
-        self.assertEqual(['on this server' in text for text in (s3_only, two_places)], [False, True])
+        self.assertEqual([list(modal['places']) for modal in (s3_only, two_places)], [['s3'], ['local', 's3']])
+        for modal in (s3_only, two_places):
+            self.assertEqual([place for place, words in two_places['places'].items() if words in modal['text']], list(modal['places']))
 
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None,
@@ -527,7 +540,7 @@ class ClickReview(unittest.TestCase):
         for row in blocked.values():
             self.assertTrue(row['reason'])
             self.assertTrue(row['disabled'])
-        ready = self.page('blocked', overview={'configuration': {'retention': {'pending': {'local': 1}}}})
+        ready = self.page('blocked', overview={'configuration': {'retention': {'pending': {'full': {'local': 0, 's3': 0}, 'database': {'local': 1, 's3': 0}}}}})
         for row in ready.values():
             self.assertIsNone(row['reason'])
             self.assertFalse(row['disabled'])

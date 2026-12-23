@@ -451,7 +451,8 @@ mode. The page adds:
   `backups::page` view. Filament 5 returns only the `action-modals` partial when
   an action mounts; without this view a confirmation opened from Settings would
   stay hidden inside the Backups tab.
-* Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
+* Keep shows this server's limits, or the rules in S3 when only S3 keeps
+  backups. Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
   the value, so the row does not jump. After a failed cleanup the row says what
   to do instead, and Run cleanup stays on: only a run that works ends the failure.
   Making room for a backup cleans this server only and leaves that result alone.

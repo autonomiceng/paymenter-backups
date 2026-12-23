@@ -332,10 +332,38 @@ trait BuildsPageContent
             default => Value::fact(Fact::names([$bucket]), $this->s3Sentence()),
         };
         $values = $this->formValues();
-        $keep = Fact::names(['Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' full and ' . (int) ($values['retention_keep_database'] ?? 0) . ' database backups']);
+        [$keep, $more] = $this->keepRules($values, !$local && $this->uploadsToS3());
+        $more = implode('. ', array_filter([$more, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'])) ?: null;
         $error = $this->cleanupError();
-        return ['server' => $server, 's3' => $s3, 'keep' => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
+        return ['server' => $server, 's3' => $s3, 'keep' => Value::fact(Fact::names([$keep]), $more),
             'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Messages::error($error), 'cleanup-failed')];
+    }
+
+    /** What cleanup keeps: this server's limits, or the rules in S3 when only S3 keeps backups. One line where a single
+     * sentence covers both types, else one for each.
+     * @return array{string, ?string} */
+    private function keepRules(array $values, bool $s3Only): array
+    {
+        $rules = [];
+        foreach (self::KINDS as $kind) {
+            $policy = $s3Only ? $values['s3_retention_policy_' . $kind] : 'local-count';
+            $rules[$kind] = [in_array($policy, ['count', 'local-count'], true) ? 'newest' : $policy, (int) match ($policy) {
+                'keep-all' => 0,
+                'age' => $values['s3_retention_days_' . $kind],
+                'count' => $values['s3_retention_keep_' . $kind],
+                default => $values['retention_keep_' . $kind],
+            }];
+        }
+        $place = $s3Only ? ' in S3' : '';
+        $both = array_unique(array_column($rules, 0));
+        if ($both === ['newest']) { return ['Newest ' . $rules['full'][1] . ' full and ' . $rules['database'][1] . ' database backups' . $place, null]; }
+        if ($both === ['keep-all']) { return ['All backups' . $place, null]; }
+        $line = static fn (string $kind) => match ($rules[$kind][0]) {
+            'newest' => 'Newest ' . $rules[$kind][1] . ' ' . $kind . ($rules[$kind][1] === 1 ? ' backup' : ' backups') . $place,
+            'age' => ucfirst($kind) . ' backups' . $place . ' for ' . $rules[$kind][1] . ($rules[$kind][1] === 1 ? ' day' : ' days'),
+            default => 'All ' . $kind . ' backups' . $place,
+        };
+        return [$line('full'), $line('database')];
     }
 
     private function storageSection(): PanelSection
@@ -361,17 +389,17 @@ trait BuildsPageContent
     /** What cleanup never deletes, named only for the places that keep copies. */
     private function keepHint(): string
     {
-        $places = $this->keepPlaces();
+        $places = implode(' and ', $this->keepPlaces());
         if ($places === '') { return ''; }
         // With S3 on, every upload is required, and cleanup keeps a backup until its S3 copy is made.
         return 'Cleanup keeps the newest verified backup of each type ' . $places . '. It also skips backups that failed a check'
             . ($this->uploadsToS3() ? ' and those waiting for upload to S3.' : '.');
     }
 
-    /** The places set to keep backups. */
-    private function keepPlaces(): string
+    /** The places set to keep backups, as a sentence names them. */
+    private function keepPlaces(): array
     {
-        return implode(' and ', array_filter([($this->storage()['keep_local'] ?? true) ? 'on this server' : null, $this->uploadsToS3() ? 'in S3' : null]));
+        return array_filter(['local' => ($this->storage()['keep_local'] ?? true) ? 'on this server' : null, 's3' => $this->uploadsToS3() ? 'in S3' : null]);
     }
 
     /** What the S3 copy needs, or when it was last made. */

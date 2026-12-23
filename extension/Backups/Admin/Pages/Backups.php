@@ -273,8 +273,8 @@ class Backups extends Page implements HasTable
             ])),
             Sheet::section('Cleanup')->id('cleanup')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'Automatic cleanup removes old backups from this server and S3.',
-                    'The newest verified backup of each type is always kept in each place set to keep backups. So are backups not yet uploaded to S3, backups that failed verification, backups in an old S3 folder, and copies downloaded from S3 in the last 24 hours.',
+                    'Automatic cleanup can delete old backups from this server and S3.',
+                    'Cleanup keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also skips backups awaiting upload, backups that failed verification, backups in an old S3 folder and copies downloaded from S3 in the last 24 hours.',
                 ]),
             ])),
             Sheet::section('Restoring')->id('restoring')->collapsible()->collapsed()->schema(Sheet::contentRows([
