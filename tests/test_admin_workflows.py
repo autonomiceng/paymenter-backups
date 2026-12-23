@@ -20,6 +20,7 @@ from paymenter_backups.engine import capture, verify
 from paymenter_backups.presentation import overview
 from paymenter_backups.requests import create, next_slot, worker
 from paymenter_backups.retention import delete_plan, delete_run, retention
+from test_admin_contracts import write_backup
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -40,6 +41,12 @@ class AdminWorkflowTests(unittest.TestCase):
         journal = capture(self.state, self.envelope)
         time.sleep(0.01)
         return journal
+
+    def prepared(self, created_at):
+        """A verified backup for tests where how it was captured doesn't matter."""
+        run_id = "prepared-" + str(created_at)
+        write_backup(self.state, engine.destination(self.state, self.envelope), run_id, created_at=created_at)
+        return self.journal(run_id)
 
     def journal(self, run_id):
         return read_json(self.state.run_path(run_id) / "journal.json")
@@ -333,12 +340,12 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertIn("database-online", configured["configuration"]["admission"])
 
     def test_delete_preview_refuses_last_backup_and_conflicts(self):
-        only = self.backup()
+        only = self.prepared(1)
         self.assertEqual(delete_plan(self.state, self.envelope, only["run_id"])["refusal"], "delete-last-backup")
         with self.assertRaisesRegex(BackupError, "delete-last-backup"):
             delete_run(self.state, self.envelope, only["run_id"])
         self.assertTrue(pathlib.Path(only["archive_path"]).exists())
-        newer = self.backup()
+        newer = self.prepared(2)
         with self.assertRaisesRegex(BackupError, "delete-confirmation-required"):
             create(self.state, "delete", {"run_id": only["run_id"]})
         create(self.state, "deliver", {"run_id": only["run_id"]})
@@ -364,7 +371,7 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertEqual([entry["status"] for entry in overview(self.state)["runs"]], ["ready", "deleted"])
 
     def test_delete_refuses_when_no_survivor_passes_full_verification(self):
-        older, newer = self.backup(), self.backup()
+        older, newer = self.prepared(1), self.prepared(2)
         survivor = pathlib.Path(newer["archive_path"])
         data = bytearray(survivor.read_bytes())
         data[len(data) // 2] ^= 0xFF
@@ -376,7 +383,7 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertEqual(self.journal(newer["run_id"])["verification_error"]["code"], "archive-checksum-mismatch")
 
     def test_interrupted_delete_persists_intent_and_resumes(self):
-        older, newer = self.backup(), self.backup()
+        older, newer = self.prepared(1), self.prepared(2)
         unlink = os.unlink
         def fault(path, *args, dir_fd=None, **kwargs):
             # Removal is relative to the verified directory descriptor.
@@ -398,7 +405,7 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertTrue(self.journal(older["run_id"])["retained_deleted"])
 
     def test_delete_keeps_a_file_replaced_after_its_check(self):
-        older, _newer = self.backup(), self.backup()
+        older, _newer = self.prepared(1), self.prepared(2)
         archive = pathlib.Path(older["archive_path"])
         replacement = archive.read_bytes()
         original_stat = artifacts.stat_owned
@@ -416,7 +423,7 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertIn("delete_intent", self.journal(older["run_id"]))
 
     def test_busy_run_lock_defers_delete_and_verify(self):
-        older, _ = self.backup(), self.backup()
+        older, _ = self.prepared(1), self.prepared(2)
         request = create(self.state, "delete", {"run_id": older["run_id"], "execute": True})
         with self.state.lock():
             descriptor = os.open(self.state.root / "run.lock", os.O_RDWR)

@@ -132,16 +132,36 @@ class S3ProtocolTests(unittest.TestCase):
                     request_checksum_calculation="when_required", response_checksum_validation="when_required", s3={"addressing_style": "path"}))
         self.addCleanup(self.s3.close)
 
-    def capture_fixture(self):
+    def fixture(self):
         import test_engine
-        from paymenter_backups.engine import capture
         fixture = test_engine.Fixture("test_online_excludes_app_and_maintenance")
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.settings["mode"] = "database-online"
-        journal = capture(fixture.state, fixture.envelope)
+        return fixture
+
+    def offsite(self, fixture):
         fixture.settings.update(destination="s3", s3_bucket="fixture", s3_prefix="owned", s3_encryption=False, plaintext_offsite_acknowledged=True)
+
+    def capture_fixture(self):
+        from paymenter_backups.engine import capture
+        fixture = self.fixture()
+        journal = capture(fixture.state, fixture.envelope)
+        self.offsite(fixture)
         return fixture, journal
+
+    def prepared_fixture(self, *run_ids):
+        """Verified backups, oldest first, for tests about what happens after a capture."""
+        from paymenter_backups.engine import destination
+        from test_admin_contracts import write_backup
+        fixture = self.fixture()
+        journals = []
+        for created_at, run_id in enumerate(run_ids, 1):
+            _, manifest_path = write_backup(fixture.state, destination(fixture.state, fixture.envelope), run_id, created_at=created_at)
+            journals.append(dict(read_json(fixture.state.run_path(run_id) / "journal.json"), manifest=read_json(manifest_path)))
+            fixture.state.save(journals[-1])
+        self.offsite(fixture)
+        return fixture, *journals
 
     def test_delivery_manifest_last_and_idempotency_repairs_missing_manifest(self):
         fixture, journal = self.capture_fixture()
@@ -159,7 +179,7 @@ class S3ProtocolTests(unittest.TestCase):
             self.assertIn(manifest_key, self.objects)
 
     def test_completed_multipart_stale_journal_retry_and_failure_keeps_local(self):
-        fixture, journal = self.capture_fixture()
+        fixture, journal = self.prepared_fixture("only")
         from paymenter_backups.storage import remote_scope
         journal["multipart"] = {"bucket": "fixture", "key": prefix(fixture.state, fixture.envelope) + journal["run_id"] + ".tar.gz", "upload_id": "already-completed", "scope": remote_scope(fixture.state, fixture.envelope)}
         fixture.state.save(journal)
@@ -175,7 +195,7 @@ class S3ProtocolTests(unittest.TestCase):
 
     def test_legacy_multipart_retry_refuses_without_provider_calls_or_scope_promotion(self):
         from paymenter_backups import artifacts
-        fixture, journal = self.capture_fixture()
+        fixture, journal = self.prepared_fixture("only")
         journal["multipart"] = {"bucket": "fixture", "key": prefix(fixture.state, fixture.envelope) + journal["run_id"] + ".tar.gz", "upload_id": "unbound-legacy-upload"}
         fixture.state.save(journal)
         before = artifacts.journal(fixture.state, journal["run_id"])
@@ -187,11 +207,7 @@ class S3ProtocolTests(unittest.TestCase):
         self.assertEqual(artifacts.journal(fixture.state, journal["run_id"]), before)
 
     def test_retention_owned_scope_last_good_and_lastmanifest_do_not_rewind(self):
-        from paymenter_backups.engine import capture
-        fixture, first = self.capture_fixture()
-        fixture.settings["destination"] = "local"
-        second = capture(fixture.state, fixture.envelope)
-        fixture.settings["destination"] = "s3"
+        fixture, first, second = self.prepared_fixture("first", "second")
         fixture.settings["retention_keep"] = 1
         unrelated = "/fixture/unrelated/customer.tar.gz"
         self.objects[unrelated] = b"preserve"
@@ -209,11 +225,8 @@ class S3ProtocolTests(unittest.TestCase):
             self.assertEqual(json.loads(self.objects[lastkey])["run_id"], second["run_id"])
 
     def test_remote_retention_failure_after_marker_delete_resumes(self):
-        from paymenter_backups.engine import capture
-        fixture, first = self.capture_fixture()
-        fixture.settings["destination"] = "local"
-        second = capture(fixture.state, fixture.envelope)
-        fixture.settings.update(destination="s3", retention_keep=1)
+        fixture, first, second = self.prepared_fixture("first", "second")
+        fixture.settings["retention_keep"] = 1
         with patch("paymenter_backups.storage.client", return_value=self.s3):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])
@@ -229,10 +242,8 @@ class S3ProtocolTests(unittest.TestCase):
             self.assertTrue(pathlib.Path(second["archive_path"]).exists())
 
     def test_local_retention_failure_between_unlinks_resumes(self):
-        from paymenter_backups.engine import capture
-        fixture, first = self.capture_fixture()
+        fixture, first, second = self.prepared_fixture("first", "second")
         fixture.settings.update(destination="local", retention_keep=1)
-        second = capture(fixture.state, fixture.envelope)
         unlink = os.unlink
         def fault(path, *args, dir_fd=None, **kwargs):
             # Removal is relative to the verified directory descriptor.
@@ -302,11 +313,8 @@ class S3ProtocolTests(unittest.TestCase):
 
     def test_retrieval_resumes_after_publication_without_refetching_or_overwriting(self):
         from paymenter_backups import artifacts, retrieval
-        from paymenter_backups.engine import capture
-        fixture, first = self.capture_fixture()
-        fixture.settings["destination"] = "local"
-        second = capture(fixture.state, fixture.envelope)
-        fixture.settings.update(destination="s3", retention_keep=1, s3_retention_policy="keep-all")
+        fixture, first, second = self.prepared_fixture("first", "second")
+        fixture.settings.update(retention_keep=1, s3_retention_policy="keep-all")
         with patch("paymenter_backups.storage.client", return_value=self.s3):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])
@@ -325,11 +333,8 @@ class S3ProtocolTests(unittest.TestCase):
 
     def test_retrieval_retry_reclaims_only_its_recorded_abandoned_spool(self):
         from paymenter_backups import artifacts, retrieval
-        from paymenter_backups.engine import capture
-        fixture, first = self.capture_fixture()
-        fixture.settings["destination"] = "local"
-        second = capture(fixture.state, fixture.envelope)
-        fixture.settings.update(destination="s3", retention_keep=1, s3_retention_policy="keep-all")
+        fixture, first, second = self.prepared_fixture("first", "second")
+        fixture.settings.update(retention_keep=1, s3_retention_policy="keep-all")
         with patch("paymenter_backups.storage.client", return_value=self.s3):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])

@@ -368,7 +368,7 @@ class CoordinatedSaveTests(PrivateFixture):
                              self.args.framework_context)
 
     def test_replaced_s3_credentials_require_new_proof_before_separate_schedule_save(self):
-        from paymenter_backups import commissioning, presentation, storage
+        from paymenter_backups import commissioning, storage
         self.envelope['framework']['app_key'] = 'fixture-private-app-key'
         self.settings.update(upload_s3=True, s3_encryption=False, plaintext_offsite_acknowledged=True)
         config.normalize(self.settings)
@@ -392,10 +392,10 @@ class CoordinatedSaveTests(PrivateFixture):
         atomic_json(requests.path(self.state, item['request_id']), item)
         legacy = dict(result)
         legacy.pop('credentials_marker')
-        self.assertFalse(presentation.destination_test_current(self.state, self.bridge(self.args), item, legacy))
+        self.assertFalse(storage.destination_test_current(self.state, self.bridge(self.args), item, legacy))
         changed = self.bridge(self.args)
         changed['credentials']['session_token'] = 'replacement-token'
-        self.assertFalse(presentation.destination_test_current(self.state, changed, item, result))
+        self.assertFalse(storage.destination_test_current(self.state, changed, item, result))
         self.assertTrue(cli.set_config(self.args, self.state, {'settings': {'database_schedule': 'hourly'}})['updated'])
 
     def test_first_save_after_new_install_keeps_current_rows_only(self):

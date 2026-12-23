@@ -19,7 +19,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Illuminate\Support\HtmlString;
-use Paymenter\Extensions\Others\Backups\Admin\Support\{HistorySearch, StatusTone};
+use Paymenter\Extensions\Others\Backups\Admin\Support\HistorySearch;
 use Paymenter\Extensions\Others\Backups\Panel\Head;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\Reader;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
@@ -55,7 +55,7 @@ trait BuildsHistoryTable
             if ($request['action'] !== 'run' || isset($started[$request['request_id']]) || $request['result_run_id']) { continue; }
             if (in_array($request['status'], ['complete', 'cancelled', 'satisfied'], true)) { continue; }
             $active = in_array($request['status'], self::ACTIVE, true);
-            [$label, $color] = $active || in_array($request['status'], ['expired', 'skipped'], true) ? Messages::taskStatus($request['status']) : ['Didn\'t start', 'danger'];
+            [$label, $color, $tone] = $active || in_array($request['status'], ['expired', 'skipped'], true) ? Messages::taskStatus($request['status']) : ['Didn\'t start', 'danger', 'err'];
             $schedulerFresh = $this->schedulerFresh();
             $detail = match ($request['status']) {
                 'pending' => $schedulerFresh ? ($running ? 'Starts after the running backup.' : 'Starts within a minute.') : $this->schedulerWaitLine(),
@@ -66,13 +66,13 @@ trait BuildsHistoryTable
             };
             $rows[] = ['__key' => 'request-' . $request['request_id'], 'kind' => 'request', 'request_id' => $request['request_id'],
                 'created_at' => $request['created_at'], 'type' => Messages::type($request['mode'] ?: ($this->configuration()['mode'] ?? null)), 'origin' => $request['scheduled'] ? 'Schedule' : 'Staff',
-                'size' => null, 'size_label' => '—', 'status_label' => $label, 'status_color' => $color, 'detail' => $this->linkedNote($detail), 'location' => '—',
+                'size' => null, 'size_label' => '—', 'status_label' => $label, 'status_color' => $color, 'status_tone' => $tone, 'detail' => $this->linkedNote($detail), 'location' => '—',
                 'cancel_request' => in_array($request['status'], ['pending', 'deferred'], true) ? $request['request_id'] : null,
                 'run_id' => null, 'run' => null];
         }
         foreach ($runs as $run) {
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
-            [$label, $color] = Messages::runStatus($run);
+            [$label, $color, $tone] = Messages::runStatus($run);
             $detail = Messages::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads]);
             $cancel = $failed = null;
             $tasks = $this->tasksFor($run['run_id']);
@@ -93,7 +93,7 @@ trait BuildsHistoryTable
             }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
-                'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color,
+                'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color, 'status_tone' => $tone,
                 'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel, 'failed_task' => $failed,
                 'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
@@ -174,7 +174,7 @@ trait BuildsHistoryTable
     {
         return ['__key' => $id, 'kind' => 'history-error', 'run_id' => null, 'run' => null,
             'request_id' => null, 'created_at' => $createdAt, 'type' => 'Unknown', 'origin' => null,
-            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Messages::error($code)) . '<br>') . $name . ': ' . e($id)),
+            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_tone' => null, 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Messages::error($code)) . '<br>') . $name . ': ' . e($id)),
             'size' => null, 'size_label' => '—', 'location' => '—', 'cancel_request' => null];
     }
 
@@ -211,11 +211,11 @@ trait BuildsHistoryTable
                 TextColumn::make('phone')->label('Started')->hiddenFrom('sm')->sortable()
                     // A cell with no state shows no status or note either.
                     ->state(fn (array $record) => $record['created_at'] ?? '—')->formatStateUsing(fn (array $record) => $this->moment($record['created_at']))
-                    ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record, 'tone' => StatusTone::forLabel($record['status_label'])]))
+                    ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record]))
                     ->extraAttributes(['style' => 'width: calc(100vw - 4rem); white-space: normal']),
                 TextColumn::make('type')->label('Type')->toggleable(),
                 TextColumn::make('status_label')->label('Status')->badge()->color(fn (array $record) => $record['status_color'])->url(fn (array $record) => $record['status_url'] ?? null)
-                    ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => StatusTone::forLabel($record['status_label'])])->visibleFrom('sm')->toggleable(),
+                    ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => $record['status_tone']])->visibleFrom('sm')->toggleable(),
                 TextColumn::make('detail')->label('Note')->wrap()->visibleFrom('sm')->toggleable(),
                 TextColumn::make('size_label')->label('Size')->alignEnd()->extraCellAttributes(['class' => 'tabular-nums'])->toggleable(),
                 TextColumn::make('location')->label('Location')->toggleable(),
@@ -458,7 +458,7 @@ trait BuildsHistoryTable
             in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][2] ?? 'S3', Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
+            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][3] ?? 'S3', Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };

@@ -82,10 +82,11 @@ def local_storage(state, envelope, prepare=False):
 
 
 def check(state, envelope, prepare=False, inventory=None, now=None, mode_readiness=None,
-          destination_binding=None, encryption_key_status=None):
+          destination_binding=None, encryption_key_status=None, report_local_test=True):
     from . import discovery, tools
     from .engine import plan
-    from .presentation import destination_test_binding, storage_test
+    from .presentation import storage_test
+    from .storage import destination_test_binding
     now = time.time() if now is None else now
     settings = envelope['settings']
     state.apply_policy(settings)
@@ -123,10 +124,12 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
         item('local_storage')
     except (OSError, BackupError) as failure:
         item('local_storage', failure.code if isinstance(failure, BackupError) else 'local-storage-not-ready')
-    binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
-    test = storage_test(state, envelope, binding)
-    offsite_code = None
-    if settings.get('upload_s3', settings['destination'] == 's3'):
+    uploads = settings.get('upload_s3', settings['destination'] == 's3')
+    test = None
+    if uploads or report_local_test:
+        binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
+        test = storage_test(state, envelope, binding)
+    if uploads:
         from . import encryption
         offsite_code = encryption.readiness(envelope, key_status=encryption_key_status)
         if not offsite_code and not ((envelope.get('credentials') or {}).get('access_key') and (envelope.get('credentials') or {}).get('secret_key')):
@@ -161,7 +164,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
 def require_ready(state, envelope, kinds):
     from .requests import list_requests
     list_requests(state, history=False)  # The page lists an unreadable task. Here it still refuses, with its reason.
-    result = check(state, envelope, prepare=True)
+    result = check(state, envelope, prepare=True, report_local_test=False)
     for kind in kinds:
         blockers = result['schedules'][kind]['blockers']
         if blockers:

@@ -29,6 +29,34 @@ from paymenter_backups.retention import delete_plan, delete_run, retention
 from paymenter_backups.storage import prefix
 
 
+def write_backup(state, directory, run_id, payload=None, created_at=1):
+    """A real archive with its manifest and journal, fully verified, without running a capture."""
+    payload = payload or b"CREATE TABLE fixture(id INT);\n"
+    manifest = {
+        "schema_version": 1, "installation_uuid": state.uuid,
+        "run_id": run_id, "mode": "database-online", "created_at": created_at,
+        "payloads": {"database.sql": {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}},
+    }
+    archive = directory / (run_id + ".tar.gz")
+    with tarfile.open(archive, "w:gz") as output:
+        for name, data in (("database.sql", payload), ("manifest.json", json.dumps(manifest).encode())):
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            output.addfile(member, io.BytesIO(data))
+    archive.chmod(0o600)
+    manifest["archive"] = {"sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "size": archive.stat().st_size}
+    manifest_path = directory / (run_id + ".manifest.json")
+    atomic_json(manifest_path, manifest)
+    state.run_path(run_id).mkdir(mode=0o700)
+    state.save({"run_id": run_id, "installation_uuid": state.uuid,
+                "created_at": created_at, "phase": "complete", "local_complete": True,
+                "service_recovered": True, "remote_delivered": False,
+                "archive_path": str(archive), "manifest_path": str(manifest_path)})
+    with state.lock():
+        verify(state, run_id, record=True)
+    return archive, manifest_path
+
+
 class AdminArtifactContracts(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="backup-admin-test-")
@@ -46,30 +74,7 @@ class AdminArtifactContracts(unittest.TestCase):
         self.envelope = {"settings": dict(DEFAULTS)}
 
     def backup(self, run_id, payload=None, created_at=1):
-        payload = payload or b"CREATE TABLE fixture(id INT);\n"
-        manifest = {
-            "schema_version": 1, "installation_uuid": self.state.uuid,
-            "run_id": run_id, "mode": "database-online", "created_at": created_at,
-            "payloads": {"database.sql": {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}},
-        }
-        archive = self.directory / (run_id + ".tar.gz")
-        with tarfile.open(archive, "w:gz") as output:
-            for name, data in (("database.sql", payload), ("manifest.json", json.dumps(manifest).encode())):
-                member = tarfile.TarInfo(name)
-                member.size = len(data)
-                output.addfile(member, io.BytesIO(data))
-        archive.chmod(0o600)
-        manifest["archive"] = {"sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "size": archive.stat().st_size}
-        manifest_path = self.directory / (run_id + ".manifest.json")
-        atomic_json(manifest_path, manifest)
-        self.state.run_path(run_id).mkdir(mode=0o700)
-        self.state.save({"run_id": run_id, "installation_uuid": self.state.uuid,
-                         "created_at": created_at, "phase": "complete", "local_complete": True,
-                         "service_recovered": True, "remote_delivered": False,
-                         "archive_path": str(archive), "manifest_path": str(manifest_path)})
-        with self.state.lock():
-            verify(self.state, run_id, record=True)
-        return archive, manifest_path
+        return write_backup(self.state, self.directory, run_id, payload, created_at)
 
     def test_stream_returns_exact_archive_and_safe_header(self):
         archive, _ = self.backup("owned")

@@ -25,6 +25,10 @@ Set up a Python virtual environment and install `requirements-s3.txt` with
 then `python -m compileall -q src tools`. Lint PHP on 8.3 and 8.4. Build the native
 ZIP twice with `python tools/build_release.py --output PATH` and compare the bytes.
 
+Test behavior: data and who sees it, status, actions, links, refusal reasons, escaping,
+legal and consent words, accessible names. Do not pin other copy; words are reviewed,
+and a reword must not break a test.
+
 Recovery or consistency changes require updated authoritative documentation and
 meaningful isolated tests. Release validation requires passing checks,
 reproducible native ZIPs and exact-ZIP

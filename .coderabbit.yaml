@@ -35,5 +35,6 @@ reviews:
     - path: "tests/**"
       instructions: |
         Check that tests assert real behavior and cover failure paths, not only the happy path.
+        Do not ask for exact customer or staff sentences. AGENTS.md says which words a test may check.
 chat:
   auto_reply: true

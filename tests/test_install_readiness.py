@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from paymenter_backups import cli, commissioning, config, discovery
 from paymenter_backups.common import BackupError, atomic_json
+from test_engine import fixed_reply
 from test_engine_schedules import PHP, ROOT, PrivateFixture
 
 
@@ -21,7 +22,7 @@ class InstallReadinessTests(PrivateFixture):
             name: {'ok': True, 'resolved': path, 'configured': '', 'code': None}
             for name, path in self.envelope['tools'].items() if name in ('python', 'php', 'dump', 'mysql', 'tar', 'gzip')}
         scheduler = '* * * * * ' + self.envelope['tools']['php'] + ' ' + str(self.app / 'artisan') + ' schedule:run'
-        self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(scheduler) + ')')
+        self.envelope['tools']['crontab'] = fixed_reply(self.base / 'crontab', scheduler)
         atomic_json(self.state.root / 'discovery.json', discovery.discover(self.state, self.envelope, now=self.now))
         atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': self.now, 'scheduled_tick_at': self.now})
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1,
@@ -127,12 +128,12 @@ class InstallReadinessTests(PrivateFixture):
         atomic_json(requests.path(self.state, item['request_id']), item)
         self.assertEqual(self.check()['checks']['offsite']['state'], 'ready')
         # A later test of the same bucket fails, so the earlier pass no longer counts, until one passes again.
-        def test_storage(request=None, **failure):
+        def test_storage(request=None, loader=None, **failure):
             request = request or requests.create(self.state, 'destination-test')
             saved = requests.path(self.state, request['request_id'])
             atomic_json(saved, dict(request, status='launching'))
             with patch.object(storage, '_destination_test', side_effect=failure.get('error'), wraps=storage._destination_test):
-                requests.worker(self.state, self.envelope, request['request_id'])
+                requests.worker(self.state, self.envelope, request['request_id'], envelope_loader=loader)
         test_storage(error=BackupError('destination-test-failed'))
         result = self.check()
         self.assertEqual((result['storage_test']['state'], result['storage_test']['error']), ('failed', 'destination-test-failed'))
@@ -146,6 +147,21 @@ class InstallReadinessTests(PrivateFixture):
         test_storage(error=BackupError('destination-test-failed'))
         self.settings['s3_bucket'] = 'fixture'
         self.assertEqual(self.check()['checks']['offsite']['state'], 'ready', 'another bucket failed, not this one')
+        # A test starts with one bucket and loads another, saved since. The failure belongs to the one it tested.
+        changed = copy.deepcopy(self.envelope)
+        changed['settings']['s3_bucket'] = 'changed'
+        test_storage(loader=lambda: changed)
+        self.assertEqual(commissioning.check(self.state, changed, now=self.now)['storage_test']['state'], 'passed')
+        test_storage(loader=lambda: changed, error=BackupError('destination-test-failed'))
+        self.assertEqual(self.check()['storage_test']['state'], 'passed')
+        self.assertEqual(commissioning.check(self.state, changed, now=self.now)['storage_test']['state'], 'failed')
+        # Settings that can't be loaded start no test, so no bucket is blamed. With no test to show, the reason is.
+        test_storage(loader=unittest.mock.Mock(side_effect=BackupError('bridge-failed')))
+        self.assertEqual(self.check()['storage_test']['state'], 'passed')
+        with patch.dict(self.settings, s3_bucket='untested'):
+            result = self.check()
+        self.assertEqual((result['storage_test']['state'], result['storage_test']['error']), ('failed', 'bridge-failed'))
+        self.assertEqual(result['checks']['offsite']['code'], 'storage-untested')
         older = requests.create(self.state, 'destination-test')
         result = self.check()
         self.assertEqual((result['storage_test']['state'], result['storage_test']['waiting']), ('passed', True))
@@ -163,6 +179,11 @@ class InstallReadinessTests(PrivateFixture):
         requests.path(self.state, older['request_id']).chmod(0o640)
         self.assertEqual(self.check()['storage_test']['state'], 'passed')
         with self.assertRaisesRegex(BackupError, 'private-state-permissions'):
+            commissioning.require_ready(self.state, self.envelope, ['database'])
+
+    def test_local_schedule_reads_no_storage_test_but_the_page_still_shows_it(self):
+        self.assertEqual(self.check()['storage_test']['state'], 'none')
+        with patch('paymenter_backups.presentation.storage_test', side_effect=AssertionError('read storage tests')):
             commissioning.require_ready(self.state, self.envelope, ['database'])
 
     def test_schedule_gate_runs_before_native_publication_and_off_remains_savable(self):

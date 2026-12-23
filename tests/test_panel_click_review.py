@@ -37,12 +37,21 @@ spl_autoload_register(function ($class) use ($argv) {
         require $argv[2].'/extension/Backups/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
     }
 });
+function flatten($components) {
+    $result = [];
+    foreach ($components as $component) {
+        $result[] = $component;
+        if (method_exists($component, 'getChildComponents')) $result = [...$result, ...flatten($component->getChildComponents())];
+    }
+    return $result;
+}
 $class = Paymenter\Extensions\Others\Backups\Admin\Pages\Backups::class;
+// Inputs share this process, never a page, overview, form, schema or table.
+foreach (json_decode(file_get_contents('php://stdin'), true) as $input):
 $page = new class extends Paymenter\Extensions\Others\Backups\Admin\Pages\Backups {
     public static function getUrl(array $parameters = [], bool $isAbsolute = true, ?string $panel = null, ?Illuminate\Database\Eloquent\Model $tenant = null, bool $shouldGuessMissingParameters = false, ?string $configuration = null): string { return '/admin/backups'.($parameters ? '?'.http_build_query($parameters) : ''); }
     public static function downloadUrl(string $runId): string { return '/admin/backups/download/'.$runId; }
 };
-$input = json_decode(file_get_contents('php://stdin'), true);
 $overview = ['initialized' => true, 'scheduler' => ['last_tick_at' => time(), 'scheduled_tick_at' => time()], 'runs' => $input['runs'] ?? [],
     'requests' => $input['requests'] ?? [],
     'configuration' => ['available' => true, 'valid' => true, 'settings_version' => $input['settings_version'] ?? 2, 'checks' => $input['checks'] ?? [], 'installation' => ['storage_test' => ['state' => 'passed', 'waiting' => false, 'at' => 1, 'error' => null]], 'storage' => $input['storage'] ?? [],
@@ -56,14 +65,6 @@ $values = ($input['settings_version'] ?? 2) < 2
     : array_replace(Paymenter\Extensions\Others\Backups\Settings::DEFAULTS, $input['settings'] ?? []);
 (new ReflectionProperty($class, 'storedForm'))->setValue($page, $values);
 $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($page, ...$args);
-function flatten($components) {
-    $result = [];
-    foreach ($components as $component) {
-        $result[] = $component;
-        if (method_exists($component, 'getChildComponents')) $result = [...$result, ...flatten($component->getChildComponents())];
-    }
-    return $result;
-}
 // Panel rows and traces keep their parts private; read them as the Blade view does.
 $part = fn ($object, $name) => (new ReflectionProperty($object, $name))->getValue($object);
 $panelRows = function (array $sections) use ($page, $part) {
@@ -209,16 +210,25 @@ if ($input['case'] === 'health') {
     }
     echo json_encode(['command' => $command, 'columns' => $columns]);
 }
+echo "\n";
+endforeach;
 '''
+
+
+def pages(test, inputs):
+    """One result per input, from one PHP process."""
+    result = subprocess.run([os.environ['PHP_BINARY'], '-r', PHP, os.environ['PAYMENTER_TEST_APP'], str(ROOT)], input=json.dumps(inputs), capture_output=True, text=True)
+    test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    results = [json.loads(line) for line in result.stdout.splitlines()]
+    test.assertEqual(len(results), len(inputs))
+    return results
 
 
 @unittest.skipUnless(os.environ.get('PHP_BINARY') and os.environ.get('PAYMENTER_TEST_APP'),
                      'PHP_BINARY and PAYMENTER_TEST_APP required')
 class ClickReview(unittest.TestCase):
     def page(self, case, **input):
-        result = subprocess.run([os.environ['PHP_BINARY'], '-r', PHP, os.environ['PAYMENTER_TEST_APP'], str(ROOT)], input=json.dumps({'case': case, **input}), capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return json.loads(result.stdout)
+        return pages(self, [{'case': case, **input}])[0]
 
     def test_cron_lock_wait_does_not_open_setup_but_remains_waiting(self):
         result = self.page('health')
@@ -334,18 +344,19 @@ class ClickReview(unittest.TestCase):
                 self.assertEqual(rows.get('d_s3', []), expected_s3_actions)
 
     def test_verify_menu_complements_the_row_and_suppresses_active_requests(self):
-        for status in ('ready', 'damaged', 'failed'):
-            for download in ('none', 'ready', 'retrieve'):
-                run = {'run_id': 'fixture-run', 'status': status, 'download': download,
-                       'local': download != 'retrieve', 'remote': 'delivered' if download == 'retrieve' else 'none'}
-                for request_status in (None, 'pending', 'deferred', 'launching', 'running', 'failed'):
-                    with self.subTest(run=run, request_status=request_status):
-                        requests = [{'action': 'verify', 'status': request_status, 'run_id': run['run_id']}] if request_status else []
-                        result = self.page('detail-rows', run=run, requests=requests)
-                        eligible = status in ('ready', 'damaged') and request_status not in ('pending', 'deferred', 'launching', 'running')
-                        self.assertEqual(result['verify'], {'verifyFirst': eligible and download == 'none',
-                                                           'verify': eligible and download != 'none'})
-                        self.assertEqual(bool((result['rows'] or {}).get('d_verified')), eligible)
+        # A row without a request follows one with active work, so nothing carries over.
+        cases = [({'run_id': 'fixture-run', 'status': status, 'download': download,
+                   'local': download != 'retrieve', 'remote': 'delivered' if download == 'retrieve' else 'none'}, request_status)
+                 for status in ('ready', 'damaged', 'failed') for download in ('none', 'ready', 'retrieve')
+                 for request_status in ('pending', 'deferred', 'launching', 'running', None, 'failed')]
+        results = pages(self, [{'case': 'detail-rows', 'run': run, 'requests': [
+            {'action': 'verify', 'status': request_status, 'run_id': run['run_id']}] if request_status else []} for run, request_status in cases])
+        for (run, request_status), result in zip(cases, results):
+            with self.subTest(run=run, request_status=request_status):
+                eligible = run['status'] in ('ready', 'damaged') and request_status not in ('pending', 'deferred', 'launching', 'running')
+                self.assertEqual(result['verify'], {'verifyFirst': eligible and run['download'] == 'none',
+                                                   'verify': eligible and run['download'] != 'none'})
+                self.assertEqual(bool((result['rows'] or {}).get('d_verified')), eligible)
 
     def test_question_hints_explain_types_and_keep_without_a_request(self):
         hints = self.page('hints', settings_version=2)
