@@ -75,6 +75,10 @@ class Backups extends Page implements HasTable
             return 'Runs at ' + (slots.length <= 4 ? slots.slice(0, -1).join(', ') + ' and ' + slots[slots.length - 1] : slots.slice(0, 3).join(', ') + ' and so on') + zone + '.';
         })()
         JS;
+    /** What automatic cleanup deletes with the storage switches as they stand in the form. */
+    private const CLEANUP_SENTENCE_JS = <<<'JS'
+        'Each run can delete older backups ' + (! $get('upload_s3') ? 'beyond the limits here' : $get('keep_local') ? 'beyond the limits here and in S3' : 'under your S3 rules') + ', starting with the first run.'
+        JS;
     /** Codes about Paymenter's cron job itself, shown as one item. */
     private const CRON_CODES = ['scheduler-missing', 'billing-guard-stale'];
     /** Checks that only a running cron job refreshes. */
@@ -275,7 +279,7 @@ class Backups extends Page implements HasTable
             ])),
             Sheet::section('Cleanup')->id('cleanup')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'Automatic cleanup removes old backups from this server and S3 after each backup.',
+                    'Automatic cleanup removes old backups from this server and S3.',
                     'The newest verified backup in each place is always kept. So are backups not yet uploaded to S3, backups that failed verification, backups in an old S3 folder, and copies downloaded from S3 in the last 24 hours.',
                 ]),
             ])),

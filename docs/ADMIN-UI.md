@@ -46,9 +46,9 @@ one-line box) and Keep, which says what cleanup does on this server and in S3,
 each under its own policy. Create backup picks the type with a select.
 
 Settings is one form in one sheet, with one Save button (mod+s): Schedule,
-This server, S3, Cleanup, Full backups need and Advanced, with Full backup
-checks beside it. Schedule groups sit side by side on wide screens and stack
-below 768 px.
+This server, S3, Before backups run and Advanced, with Full backup diagnostics
+beside it. Delete old backups stands above the counts it applies. Schedule groups
+sit side by side on wide screens and stack below 768 px.
 Fields, conditional visibility, validation and secret-handling flows stay native.
 Help joins its collapsible sections into a sheet with padded prose and commands.
 
@@ -66,9 +66,8 @@ fallback when JavaScript is unavailable. Relative-time and S3 check notes remain
 Help is a set of collapsible sections with ids for deep links:
 `backup-contents`, `how-backups-run`, `full-backups`, `encryption`,
 `schedules`, `cleanup`, `restoring`, `command-line`. Settings sections use
-`first-time-setup`, `schedule`, `storage`, `s3`, `full-backup-requirements`,
-`before-backups-run` and `advanced`. Setup items link to
-`?tab=settings#SECTION` or `?tab=help#SECTION`.
+`first-time-setup`, `schedule`, `storage`, `s3`, `before-backups-run` and
+`advanced`. Setup items link to `?tab=settings#SECTION` or `?tab=help#SECTION`.
 
 On phones each history row shows its date, status and note together. Type, Size,
 Location and the actions follow when the table scrolls sideways inside its card;
@@ -395,8 +394,9 @@ repaired, without secret publication; an initialized root still uses the bounded
 configuration/tick locks. The Backups page is the sole web settings editor;
 the native Extensions page retains enable/disable and uninstall, exposes no
 Backups setting fields (only a read-only link to the Backups page, which is never
-stored), and its Save hook performs no configuration or private state work. CLI native writes validate against the internal `Settings::fields`
-schema independently of `getConfig()`.
+stored), and its Save hook performs no configuration or private state work.
+CLI native writes validate against `Settings::rules()` independently of `getConfig()`.
+Every setting's label comes from `Settings::LABELS`, on the page and in messages.
 
 The private root is owned by the site user with mode 0700. Before the first
 installation identity is written, only Backups' `identity.lock` and

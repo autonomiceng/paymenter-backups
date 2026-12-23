@@ -368,34 +368,34 @@ final class Messages
         if ($path === '') { return self::error(is_string($code) ? $code : null); }
         if ($repairRequired && ($params['identified'] ?? null) !== true
             && in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)) {
-            return 'Backups can\'t confirm that saved data directory ' . $path . ' holds Backups data. '
+            return 'Backups can\'t confirm that saved data folder ' . $path . ' holds Backups data. '
                 . 'If it does, restore the web user\'s ownership and access with mode 0700 before changing it; '
                 . 'otherwise choose a new, dedicated, empty folder.';
         }
         if ($code === 'private-root-invalid') {
             if (!$repairRequired && ($params['identified'] ?? null) !== true) {
-                return 'Data directory ' . $path . ' isn\'t identified as a readable Backups data directory. Choose a new, dedicated, empty folder for Backups data.';
+                return 'Data folder ' . $path . ' isn\'t identified as a readable Backups data folder. Choose a new, dedicated, empty folder for Backups data.';
             }
             return match ($params['reason'] ?? null) {
-                'owner' => 'Backups data directory ' . $path . ' isn\'t owned by the web user. Change its owner to the web user and set mode 0700.',
-                'mode' => 'Backups data directory ' . $path . ' must have mode 0700. Set its mode to 0700.',
+                'owner' => 'Backups data folder ' . $path . ' isn\'t owned by the web user. Change its owner to the web user and set mode 0700.',
+                'mode' => 'Backups data folder ' . $path . ' must have mode 0700. Set its mode to 0700.',
                 default => self::error($code),
             };
         }
         if ($code === 'private-root-unavailable') {
             if (!$repairRequired && ($params['path_exists'] ?? null) === true && ($params['identified'] ?? null) !== true) {
-                return 'Data directory ' . $path . ' isn\'t identified as a readable Backups data directory. Choose a new, dedicated, empty folder for Backups data.';
+                return 'Data folder ' . $path . ' isn\'t identified as a readable Backups data folder. Choose a new, dedicated, empty folder for Backups data.';
             }
             if ($repairRequired) {
-                return 'Saved data directory ' . $path . ' needs repair. Restore the web user\'s access before changing or replacing it.';
+                return 'Saved data folder ' . $path . ' needs repair. Restore the web user\'s access before changing or replacing it.';
             }
             $parent = self::displayPath($params['parent'] ?? null);
             if ($parent === '') { return self::error($code); }
             if (($params['parent_is_folder'] ?? null) === false) {
-                return 'Data directory ' . $path . ' can\'t be created: ' . $parent . ' isn\'t a folder. Choose a writable, dedicated, empty folder outside Paymenter.';
+                return 'Data folder ' . $path . ' can\'t be created: ' . $parent . ' isn\'t a folder. Choose a writable, dedicated, empty folder outside Paymenter.';
             }
             if (($params['parent_is_folder'] ?? null) === true) {
-                return 'Data directory ' . $path . ' can\'t be created: the web user can\'t write to ' . $parent . '. Create it for the web user with mode 0700, or choose another folder outside Paymenter.';
+                return 'Data folder ' . $path . ' can\'t be created: the web user can\'t write to ' . $parent . '. Create it for the web user with mode 0700, or choose another folder outside Paymenter.';
             }
         }
         return self::error(is_string($code) ? $code : null);
@@ -650,12 +650,6 @@ final class Messages
 
     public const WEEKDAYS = [0 => 'Monday', 1 => 'Tuesday', 2 => 'Wednesday', 3 => 'Thursday', 4 => 'Friday', 5 => 'Saturday', 6 => 'Sunday'];
 
-    /** Names for binaries in Advanced, Binary paths. */
-    public const TOOLS = [
-        'python' => 'Python 3', 'php' => 'PHP', 'dump' => 'mysqldump or mariadb-dump', 'mysql' => 'mysql or mariadb client',
-        'tar' => 'tar', 'gzip' => 'gzip', 'gpg' => 'GnuPG (gpg)',
-    ];
-
     /** Names for the storage drivers that full backups check. */
     public const STORES = [
         'maintenance' => 'Maintenance mode', 'cache' => 'Cache', 'session' => 'Sessions', 'queue' => 'Queue', 'filesystem' => 'File storage',
@@ -682,7 +676,7 @@ final class Messages
             'job-discovery-incomplete' => 'discovery-failed', 'job-discovery-stale' => 'discovery-stale'][$code] ?? $code;
         if (in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)
             && is_string($context['private_root_problem'] ?? null)) {
-            return $item('Fix the Data directory', $context['private_root_problem'], [], $settings('Go to Data directory', 'first-time-setup'));
+            return $item('Fix the Data folder', $context['private_root_problem'], [], $settings('Go to Data folder', 'first-time-setup'));
         }
         $job = is_string($detail['job'] ?? null) ? ($context['jobs'][$detail['job']] ?? null) : null;
         if ($job === null && $code === 'worker-continuous') {
@@ -759,9 +753,9 @@ final class Messages
             case 'cooperative-writers-acknowledged':
             case 'external-state-acknowledged':
             case 'full-host-assumptions-acknowledgement-required':
-                return $item('Confirm nothing else writes to Paymenter', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'full-backup-requirements'));
+                return $item('Confirm nothing else writes to Paymenter', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 'no-concurrent-ddl-acknowledgement-required':
-                return $item('Confirm updates don\'t run during backups', 'A Paymenter update or migration during a backup can leave the copy unusable.', [], $settings('Confirm in Settings', 'full-backup-requirements'));
+                return $item('Confirm updates don\'t run during backups', 'A Paymenter update or migration during a backup can leave the copy unusable.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 's3-credentials-required':
                 return $item('Add your S3 access keys', 'Backups can\'t upload to S3 without keys.', [], $settings('Go to S3 settings', 's3'));
             case 'remote-configuration-required':
@@ -778,7 +772,7 @@ final class Messages
                 return $item('Install GnuPG', 'Backups use gpg with gpg-agent and gpgconf to encrypt uploads to S3' . (is_string($path) && $path !== '' ? '. It wasn\'t usable at ' . $path : ', and it wasn\'t found') . '. Install the complete gnupg package, or set its path under Binary paths.', [], $settings('Go to Binary paths', 'advanced'));
             case 'tool-unavailable':
                 $tool = is_string($detail['tool'] ?? null) ? $detail['tool'] : null;
-                $name = self::TOOLS[$tool] ?? 'A required binary';
+                $name = Settings::LABELS[$tool][0] ?? 'A required binary';
                 $path = is_string($detail['path'] ?? null) && $detail['path'] !== '' ? $detail['path'] : null;
                 return $item($name . ' not found', ($path ? 'Nothing usable at ' . $path . '. ' : '') . 'Fix the path under Binary paths, or leave it empty to detect it.', [], $settings('Go to Binary paths', 'advanced'));
             case 'gzip-busybox':

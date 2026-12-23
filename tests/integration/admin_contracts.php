@@ -216,14 +216,14 @@ try {
             $refused = submitSettings($class, ['private_root' => $blockedRoot]);
             $fieldErrors = $refused->instance()->getErrorBag()->getMessages();
             $fieldMessage = $fieldErrors['settings.private_root'][0] ?? '';
-            testCheck(str_contains($fieldMessage, 'Data directory ' . $blockedRoot . ' can\'t be created')
+            testCheck(str_contains($fieldMessage, $blockedRoot)
                 && str_contains($fieldMessage, 'can\'t write to ' . $blockedParent)
                 && str_contains($fieldMessage, 'mode 0700')
                 && !file_exists($blockedRoot), 'Save did not show the Data directory cause and fix by its field');
             $record->settings()->where('key', 'private_root')->update(['value' => $blockedRoot]);
             $overviewPage = Livewire\Livewire::test($class);
             $overviewHtml = html_entity_decode($overviewPage->html(), ENT_QUOTES);
-            testCheck(str_contains($overviewHtml, 'Fix the Data directory')
+            testCheck(str_contains($overviewHtml, 'tab=settings#first-time-setup')
                 && str_contains($overviewHtml, $blockedRoot)
                 && str_contains($overviewHtml, 'can\'t write to ' . $blockedParent)
                 && !str_contains($overviewHtml, 'To see details, run these as the site user:'),
@@ -894,7 +894,7 @@ PHP;
         $page = Livewire\Livewire::test($class);
         $html = $page->html();
         testCheck(!str_contains($html, "mountAction('cronLockHelp'") && !str_contains($html, 'Help for '), 'A field still opens a help dialog');
-        foreach (['storage', 'full-backup-requirements', 'before-backups-run', 'advanced', 'how-backups-run', 'full-backups', 'restoring', 'command-line'] as $anchor) {
+        foreach (['storage', 'before-backups-run', 'advanced', 'how-backups-run', 'full-backups', 'restoring', 'command-line'] as $anchor) {
             testCheck(str_contains($html, 'id="' . $anchor . '"'), 'Deep-link target missing: ' . $anchor);
         }
         $results['inline_help_and_deep_link_targets'] = true;

@@ -220,7 +220,7 @@ trait SavesSettings
         $body = [];
         if (!$initialized) { $body[] = 'Backups can start once the items on the Backups tab are done.'; }
         if ($repaired) {
-            $body[] = 'Some saved values were invalid and were reset: ' . implode(', ', array_map(static fn ($key) => Settings::LABELS[$key][0], $repaired)) . '. Check them.';
+            $body[] = 'Some saved values were invalid and were reset: ' . implode(', ', array_map(Settings::name(...), $repaired)) . '. Check them.';
         }
         if ($created) { $body[] = 'Save the recovery key outside this server now. Uploads to S3 start after you confirm it.'; }
         // Keys typed earlier were cleared before this Save; say plainly that the saved ones stay.

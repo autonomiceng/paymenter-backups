@@ -77,7 +77,7 @@ storage or encryption choice would hang a valid client-only interaction.
   saves a file, "I saved it" needs the checkbox; afterwards Setup no longer
   lists the key. Replace a pending key while its confirmation is open: the
   original confirmation must refuse and never activate the replacement.
-* Full backup checks and Full backups need: detected jobs with their current and
+* Full backup diagnostics and Before backups run: detected jobs with their current and
   replacement lines, detected drivers with the `.env` change, and confirmations.
   Settings has no Site password section.
 * Create backup: one callout naming what's missing, one info line, disabled
