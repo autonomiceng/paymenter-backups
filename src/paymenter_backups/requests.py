@@ -120,7 +120,7 @@ def list_requests(state, history=True, unreadable=None):
 
 
 def iter_evidence(state, *, actions, statuses, terminal_after=None, unreadable=None):
-    """Read work first, then one matching terminal payload at a time, newest first.
+    """Read work first, then one matching terminal payload at a time: active work, then the last finished first.
 
     Receipt metadata selects evidence without decoding unrelated history.
     Damaged terminal entries are local to that evidence; work still fails closed.
@@ -133,7 +133,8 @@ def iter_evidence(state, *, actions, statuses, terminal_after=None, unreadable=N
     work = list_requests(state, history=False, unreadable=unreadable)
     seen = {None, *(item['request_id'] for item in work)}
     rows = [item for item in work if matches(item)] + [entry for entry in recent_index(state, 'requests') if entry['id'] not in seen]
-    for entry in sorted(rows, key=lambda row: row['created_at'], reverse=True):
+    for entry in sorted(rows, reverse=True, key=lambda row: (row.get('status') in ACTIVE,
+                        row.get('terminal_at') or row.get('finished_at') or row['created_at'])):
         if 'request_id' in entry:
             yield entry
             continue
