@@ -50,7 +50,7 @@ final class Messages
         // Scheduling and admission
         'busy' => 'Another backup task was running. This one will try again next minute.',
         'config-changed' => 'Settings changed while you were saving. Open Settings again and re-enter your changes.',
-        'config-save-outcome-unknown' => 'The save couldn\'t be confirmed, so backups are paused. Refresh this page, check the saved settings, then re-enter or remove the S3 keys or site password you tried to change and save.',
+        'config-save-outcome-unknown' => 'The save couldn\'t be confirmed, so backups are paused. Refresh this page, check the saved settings, then re-enter or remove the S3 keys you tried to change and save.',
         'config-save-failed' => 'Setup didn\'t finish. Open Settings again and check what was saved.',
         'config-coordination-required' => 'Save couldn\'t lock the settings. Run the normal Save command again.',
         'config-save-incomplete' => 'Save didn\'t finish. Open Settings again and check your settings and keys.',
@@ -148,11 +148,6 @@ final class Messages
         'credentials-unreadable' => 'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep credentials.json. Replacing it can lose keys for earlier S3 backups.',
         'credentials-invalid' => 'Enter both access key ID and secret access key.',
         'credentials-save-failed' => 'The encrypted keys file couldn\'t be written. Check that the site user can write the data directory.',
-        'maintenance-probe-credentials-invalid' => 'Enter both username and password. The username can\'t contain ":".',
-        'maintenance-probe-origin-mismatch' => 'The saved site password is for a different App URL. Enter it again or remove it.',
-        'maintenance-probe-https-required' => 'A site password needs an https:// App URL.',
-        'maintenance-probe-http-saved' => 'App URL now uses http://, so the saved site password can\'t be sent. Full backups can\'t start. Remove the password or change App URL to https://.',
-        'maintenance-probe-origin-invalid' => 'App URL isn\'t a valid web address. Fix it in Paymenter\'s settings.',
         's3-credentials-required' => 'Add S3 keys in Settings, S3, to upload backups.',
 
         // Encryption
@@ -186,7 +181,6 @@ final class Messages
         'legacy-plaintext-delivery-blocked' => 'This unfinished upload isn\'t encrypted, and your settings require encryption. Trying again can\'t change that. Ask your server administrator to resolve the upload, or allow unencrypted uploads in Settings, S3.',
 
         // Capture
-        'maintenance-probe-failed' => 'The site didn\'t show Paymenter\'s maintenance page (HTTP 503) at App URL, so the full backup stopped. If your web server asks for a username and password, add them as the site password. Otherwise check App URL and any redirect, proxy or CDN in front of the site.',
         'maintenance-unsafe' => 'Full backups need Paymenter\'s standard maintenance mode, with no secret bypass URL or redirect. Run php artisan up, then try again.',
         'maintenance-driver-unsupported' => 'Full backups need file-based maintenance mode. Set APP_MAINTENANCE_DRIVER=file in .env.',
         'extension-files-changed' => 'Extension files changed during the copy. Keep extension files unchanged during backup. Scheduled backups try again at the next full backup time.',
@@ -368,34 +362,34 @@ final class Messages
         if ($path === '') { return self::error(is_string($code) ? $code : null); }
         if ($repairRequired && ($params['identified'] ?? null) !== true
             && in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)) {
-            return 'Backups can\'t confirm that saved data directory ' . $path . ' holds Backups data. '
+            return 'Backups can\'t confirm that saved data folder ' . $path . ' holds Backups data. '
                 . 'If it does, restore the web user\'s ownership and access with mode 0700 before changing it; '
                 . 'otherwise choose a new, dedicated, empty folder.';
         }
         if ($code === 'private-root-invalid') {
             if (!$repairRequired && ($params['identified'] ?? null) !== true) {
-                return 'Data directory ' . $path . ' isn\'t identified as a readable Backups data directory. Choose a new, dedicated, empty folder for Backups data.';
+                return 'Data folder ' . $path . ' isn\'t identified as a readable Backups data folder. Choose a new, dedicated, empty folder for Backups data.';
             }
             return match ($params['reason'] ?? null) {
-                'owner' => 'Backups data directory ' . $path . ' isn\'t owned by the web user. Change its owner to the web user and set mode 0700.',
-                'mode' => 'Backups data directory ' . $path . ' must have mode 0700. Set its mode to 0700.',
+                'owner' => 'Backups data folder ' . $path . ' isn\'t owned by the web user. Change its owner to the web user and set mode 0700.',
+                'mode' => 'Backups data folder ' . $path . ' must have mode 0700. Set its mode to 0700.',
                 default => self::error($code),
             };
         }
         if ($code === 'private-root-unavailable') {
             if (!$repairRequired && ($params['path_exists'] ?? null) === true && ($params['identified'] ?? null) !== true) {
-                return 'Data directory ' . $path . ' isn\'t identified as a readable Backups data directory. Choose a new, dedicated, empty folder for Backups data.';
+                return 'Data folder ' . $path . ' isn\'t identified as a readable Backups data folder. Choose a new, dedicated, empty folder for Backups data.';
             }
             if ($repairRequired) {
-                return 'Saved data directory ' . $path . ' needs repair. Restore the web user\'s access before changing or replacing it.';
+                return 'Saved data folder ' . $path . ' needs repair. Restore the web user\'s access before changing or replacing it.';
             }
             $parent = self::displayPath($params['parent'] ?? null);
             if ($parent === '') { return self::error($code); }
             if (($params['parent_is_folder'] ?? null) === false) {
-                return 'Data directory ' . $path . ' can\'t be created: ' . $parent . ' isn\'t a folder. Choose a writable, dedicated, empty folder outside Paymenter.';
+                return 'Data folder ' . $path . ' can\'t be created: ' . $parent . ' isn\'t a folder. Choose a writable, dedicated, empty folder outside Paymenter.';
             }
             if (($params['parent_is_folder'] ?? null) === true) {
-                return 'Data directory ' . $path . ' can\'t be created: the web user can\'t write to ' . $parent . '. Create it for the web user with mode 0700, or choose another folder outside Paymenter.';
+                return 'Data folder ' . $path . ' can\'t be created: the web user can\'t write to ' . $parent . '. Create it for the web user with mode 0700, or choose another folder outside Paymenter.';
             }
         }
         return self::error(is_string($code) ? $code : null);
@@ -650,12 +644,6 @@ final class Messages
 
     public const WEEKDAYS = [0 => 'Monday', 1 => 'Tuesday', 2 => 'Wednesday', 3 => 'Thursday', 4 => 'Friday', 5 => 'Saturday', 6 => 'Sunday'];
 
-    /** Names for binaries in Advanced, Binary paths. */
-    public const TOOLS = [
-        'python' => 'Python 3', 'php' => 'PHP', 'dump' => 'mysqldump or mariadb-dump', 'mysql' => 'mysql or mariadb client',
-        'tar' => 'tar', 'gzip' => 'gzip', 'gpg' => 'GnuPG (gpg)',
-    ];
-
     /** Names for the storage drivers that full backups check. */
     public const STORES = [
         'maintenance' => 'Maintenance mode', 'cache' => 'Cache', 'session' => 'Sessions', 'queue' => 'Queue', 'filesystem' => 'File storage',
@@ -682,7 +670,7 @@ final class Messages
             'job-discovery-incomplete' => 'discovery-failed', 'job-discovery-stale' => 'discovery-stale'][$code] ?? $code;
         if (in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)
             && is_string($context['private_root_problem'] ?? null)) {
-            return $item('Fix the Data directory', $context['private_root_problem'], [], $settings('Go to Data directory', 'first-time-setup'));
+            return $item('Fix the Data folder', $context['private_root_problem'], [], $settings('Go to Data folder', 'first-time-setup'));
         }
         $job = is_string($detail['job'] ?? null) ? ($context['jobs'][$detail['job']] ?? null) : null;
         if ($job === null && $code === 'worker-continuous') {
@@ -759,9 +747,9 @@ final class Messages
             case 'cooperative-writers-acknowledged':
             case 'external-state-acknowledged':
             case 'full-host-assumptions-acknowledgement-required':
-                return $item('Confirm nothing else writes to Paymenter', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'full-backup-requirements'));
+                return $item('Confirm nothing else writes to Paymenter', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 'no-concurrent-ddl-acknowledgement-required':
-                return $item('Confirm updates don\'t run during backups', 'A Paymenter update or migration during a backup can leave the copy unusable.', [], $settings('Confirm in Settings', 'full-backup-requirements'));
+                return $item('Confirm updates don\'t run during backups', 'A Paymenter update or migration during a backup can leave the copy unusable.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 's3-credentials-required':
                 return $item('Add your S3 access keys', 'Backups can\'t upload to S3 without keys.', [], $settings('Go to S3 settings', 's3'));
             case 'remote-configuration-required':
@@ -778,7 +766,7 @@ final class Messages
                 return $item('Install GnuPG', 'Backups use gpg with gpg-agent and gpgconf to encrypt uploads to S3' . (is_string($path) && $path !== '' ? '. It wasn\'t usable at ' . $path : ', and it wasn\'t found') . '. Install the complete gnupg package, or set its path under Binary paths.', [], $settings('Go to Binary paths', 'advanced'));
             case 'tool-unavailable':
                 $tool = is_string($detail['tool'] ?? null) ? $detail['tool'] : null;
-                $name = self::TOOLS[$tool] ?? 'A required binary';
+                $name = Settings::LABELS[$tool][0] ?? 'A required binary';
                 $path = is_string($detail['path'] ?? null) && $detail['path'] !== '' ? $detail['path'] : null;
                 return $item($name . ' not found', ($path ? 'Nothing usable at ' . $path . '. ' : '') . 'Fix the path under Binary paths, or leave it empty to detect it.', [], $settings('Go to Binary paths', 'advanced'));
             case 'gzip-busybox':
@@ -792,13 +780,6 @@ final class Messages
             case 'process-state-uncertain':
                 return $item('A full backup didn\'t finish cleanly', 'The site may still be in maintenance mode. As the site user, see what needs fixing (this changes nothing):',
                     [['lead' => null, 'code' => 'paymenter_backups recover']], ['kind' => 'help', 'label' => 'Recovery steps', 'target' => 'command-line'], 'danger');
-            case 'maintenance-probe-failed':
-                return $item('Add your site password', 'The last full backup couldn\'t see the maintenance page. If your web server asks for a username and password, full backups need them.', [], $settings('Go to Settings', 'site-password'));
-            case 'maintenance-probe-http-saved':
-            case 'maintenance-probe-origin-mismatch':
-            case 'maintenance-probe-origin-invalid':
-            case 'maintenance-probe-https-required':
-                return $item('Check the site password', self::error($code), [], $settings('Go to Settings', 'site-password'));
             case 'billing-window-protected':
                 return $item('Waiting for the billing run', self::error($code), [], null, 'info');
             case 'job-lock-busy':

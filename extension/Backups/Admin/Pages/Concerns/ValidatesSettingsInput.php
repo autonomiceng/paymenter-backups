@@ -88,7 +88,7 @@ trait ValidatesSettingsInput
 
     /**
      * Validate settings and every secret group together, so one response shows
-     * every problem. Returns [settings, s3 keys|null, site password|null, key setup|null].
+     * every problem. Returns [settings, s3 keys|null, key setup|null].
      */
     private function validatedInput(): array
     {
@@ -96,13 +96,9 @@ trait ValidatesSettingsInput
         $states = [];
         $this->collectingErrors = true;
         try {
-            foreach (['settingsForm', 's3KeysForm', 'siteAccessForm', 'encryptionForm'] as $form) {
+            foreach (['settingsForm', 's3KeysForm', 'encryptionForm'] as $form) {
                 try { $states[$form] = $this->{$form}->getState(); }
                 catch (ValidationException $exception) { $errors += $exception->errors(); }
-            }
-            $siteEntered = filled($this->siteAccess['username'] ?? null) || filled($this->siteAccess['password'] ?? null);
-            if ($siteEntered && $this->httpsOrigin() === null) {
-                $errors['siteAccess.username'] = [Messages::error('maintenance-probe-https-required')];
             }
         } finally {
             $this->collectingErrors = false;
@@ -118,9 +114,6 @@ trait ValidatesSettingsInput
         $s3Keys = $uploads && (filled($s3['access_key'] ?? null) || filled($s3['secret_key'] ?? null))
             ? array_filter(['access_key' => (string) $s3['access_key'], 'secret_key' => (string) $s3['secret_key'], 'session_token' => filled($s3['session_token'] ?? null) ? (string) $s3['session_token'] : null], static fn ($value) => $value !== null)
             : null;
-        $site = $states['siteAccessForm'] ?? [];
-        // The address is Paymenter's own; a browser cannot point the check elsewhere.
-        $siteAccess = filled($site['username'] ?? null) ? ['origin' => $this->httpsOrigin(), 'username' => (string) $site['username'], 'password' => (string) $site['password']] : null;
         $keySetup = null;
         if ($this->keySetupApplies()) {
             $source = ($this->encryptionInput['source'] ?? 'generate') === 'passphrase' ? 'passphrase' : 'generate';
@@ -129,25 +122,11 @@ trait ValidatesSettingsInput
         // Laravel's character limits do not enforce the bridge's UTF-8 byte
         // limits. Validate every group before config check or native writes.
         if ($s3Keys !== null) {
-            try { CredentialInput::merge([], ['s3' => $s3Keys], ''); }
-            catch (\RuntimeException $error) {
-                foreach (array_keys($s3Keys) as $field) { $errors['s3Keys.' . $field] = [Messages::error($error->getMessage())]; }
-            }
-        }
-        if ($siteAccess !== null) {
-            try { CredentialInput::merge([], ['site' => $siteAccess], $this->httpsOrigin() ?? ''); }
-            catch (\RuntimeException $error) {
-                foreach (['username', 'password'] as $field) { $errors['siteAccess.' . $field] = [Messages::error($error->getMessage())]; }
-            }
-        }
-        if ($s3Keys !== null || $siteAccess !== null) {
             try {
-                if (strlen(json_encode(['s3' => $s3Keys, 'site' => $siteAccess], JSON_THROW_ON_ERROR)) > 65536) {
-                    throw new \RuntimeException('credentials-invalid');
-                }
+                CredentialInput::merge([], $s3Keys);
+                if (strlen(json_encode($s3Keys, JSON_THROW_ON_ERROR)) > 65536) { throw new \RuntimeException('credentials-invalid'); }
             } catch (\JsonException|\RuntimeException $error) {
-                foreach ($s3Keys !== null ? array_keys($s3Keys) : [] as $field) { $errors['s3Keys.' . $field] = [Messages::error('credentials-invalid')]; }
-                foreach ($siteAccess !== null ? ['username', 'password'] : [] as $field) { $errors['siteAccess.' . $field] = [Messages::error('credentials-invalid')]; }
+                foreach (array_keys($s3Keys) as $field) { $errors['s3Keys.' . $field] = [Messages::error('credentials-invalid')]; }
             }
         }
         if (($keySetup['source'] ?? null) === 'passphrase') {
@@ -159,7 +138,7 @@ trait ValidatesSettingsInput
             $this->dispatch('form-validation-error', livewireId: $this->getId());
             throw ValidationException::withMessages($errors);
         }
-        return [$state, $s3Keys, $siteAccess, $keySetup];
+        return [$state, $s3Keys, $keySetup];
     }
 
     /** A recovery key is created on save when encrypted uploads are on and no key exists. */
@@ -175,10 +154,5 @@ trait ValidatesSettingsInput
         // Turning S3 on needs keys. An S3 setup whose keys were removed still saves other
         // changes; Setup then asks for the keys.
         return !$this->savedS3Keys() && !($this->formValues()['upload_s3'] ?? false);
-    }
-
-    private function siteRequired(): bool
-    {
-        return filled($this->siteAccess['username'] ?? null) || filled($this->siteAccess['password'] ?? null);
     }
 }

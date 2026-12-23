@@ -9,7 +9,6 @@ import datetime
 import pathlib
 import re
 import time
-import urllib.parse
 
 from . import artifacts
 from .common import BackupError, private_file, read_json, safe_writer_cause
@@ -158,15 +157,6 @@ def storage_test(state, envelope, binding):
     return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}
 
 
-def origin(url):
-    try:
-        from .maintenance import web_origin
-        return web_origin(url or "", allow_http=True)
-    except BackupError:
-        pass
-    return None
-
-
 def configuration(state, envelope, error=None, encryption_key_status=None, writer_cause=None, destination_binding=None):
     writer_cause = safe_writer_cause(writer_cause, fields=DEFAULTS)
     if envelope is None:
@@ -176,6 +166,7 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         return result
     settings = envelope["settings"]
     v2 = settings.get("settings_version", 1) == 2
+    from .maintenance import web_origin
     from .tools import checks
     tool_reports = envelope.get("tool_checks")
     # Validation can stop before emitting tool reports. Resolve capabilities for
@@ -189,7 +180,7 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
               "mode": code(settings["mode"]),
               "destination": {"type": code(settings["destination"]), "local_path": local_path,
                               "s3_bucket": settings["s3_bucket"], "s3_region": settings["s3_region"],
-                              "s3_endpoint": origin(settings["s3_endpoint"]) or "", "s3_prefix": settings["s3_prefix"],
+                              "s3_endpoint": web_origin(settings["s3_endpoint"]) or "", "s3_prefix": settings["s3_prefix"],
                               "s3_path_style": bool(settings["s3_path_style"])},
               "schedule": {"enabled": bool(settings["enabled"]), "frequency": code(settings["schedule_frequency"]),
                            "time": settings["schedule_time"], "weekdays": list(settings["schedule_weekdays"]),
@@ -200,10 +191,7 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
                             "automatic": bool(settings["automatic_retention"])},
               "space": {"budget": settings["local_byte_budget"], "minimum_free": settings["minimum_free_bytes"], "used": None},
               # Booleans only. The key avoids names that public output redaction replaces.
-              "saved_keys": {"s3": bool((envelope.get("credentials") or {}).get("access_key") and (envelope.get("credentials") or {}).get("secret_key")),
-                             "site": bool(envelope.get("maintenance_probe_credentials")),
-                             "site_origin": origin((envelope.get("maintenance_probe_credentials") or {}).get("origin"))},
-              "app_origin": origin((envelope.get("framework") or {}).get("app_url")),
+              "saved_keys": {"s3": bool((envelope.get("credentials") or {}).get("access_key") and (envelope.get("credentials") or {}).get("secret_key"))},
               "billing": {"time": (envelope.get("billing") or {}).get("daily_time"), "timezone": (envelope.get("billing") or {}).get("timezone")},
               "admission": {}}
     if writer_cause is not None:
@@ -235,13 +223,6 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
                 # Nonsecret PBKDF2 identity (also in remote descriptors); the page acknowledges it.
                 "pending_fingerprint": pending_fp if isinstance(pending_fp, str) and re.fullmatch("[0-9a-f]{64}", pending_fp) else None},
         "readiness_code": encryption.readiness(envelope, key_status=encryption_key_status)}
-    app_url = (envelope.get("framework") or {}).get("app_url", "")
-    current_origin = origin(app_url)
-    probe_credentials = envelope.get("maintenance_probe_credentials") or {}
-    saved_origin = origin(probe_credentials.get("origin"))
-    state_code = "unavailable" if current_origin is None else "http" if current_origin.startswith("http://") else "not-saved" if not probe_credentials else "saved" if saved_origin == current_origin else "origin-changed"
-    result["site_password"] = {"state": state_code, "origin": current_origin, "saved_origin": saved_origin,
-                               "probe_base": current_origin + urllib.parse.urlsplit(app_url).path if current_origin else None}
     from .discovery import cached, suggestions
     from .readiness import state_for, stores
     result['settings_version'] = settings.get('settings_version', 1)

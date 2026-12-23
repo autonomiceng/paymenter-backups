@@ -52,7 +52,7 @@ field/detail diagnostics to stderr and exit 1.
 | `export ID --output /private/new-kit` | Copy verified archive and recovery instructions |
 | `encryption-key generate\|import\|acknowledge\|discard-pending\|status` | Prepare, activate or inspect the independent S3 recovery key |
 | `recovery-key export --output /private/new-key.json [--fingerprint FULL]` | Export one recovery secret and its identity to a new private file |
-| `credentials-rewrap` | Re-encrypt every saved credential namespace under the current APP_KEY |
+| `credentials-rewrap` | Re-encrypt the S3 credentials and archive keys under the current APP_KEY |
 
 `status`, `list`, `overview --offline`, `verify`, `recover` and requests work without PHP,
 Laravel, database or provider startup. Recovery-kit export and recovery-key
@@ -141,12 +141,11 @@ Configuration and credentials are coordinated across separate atomic writes.
 A definite credential refusal restores unchanged native settings and preserves
 the existing store; concurrent editor updates survive. An ambiguous commit
 keeps the durable save intent and pauses credential-bearing backup work until a
-complete Save resubmits the uncertain groups. Inspect redacted config before
+complete Save resubmits the S3 keys. Inspect redacted config before
 retrying. The native Extensions lifecycle form exposes no Backups settings and
 preserves the external credential store.
-S3 writes preserve the separate maintenance probe and archive-key namespaces;
-probe and archive-key writes preserve S3. All credential paths share an
-owner-private file lock.
+S3 writes preserve the archive-key namespace and archive-key writes preserve S3.
+All credential paths share an owner-private file lock.
 
 If the saved data-directory path is relative, contains `..` or names a symlink,
 correct that native pin from the terminal. Use the existing canonical directory
@@ -170,15 +169,11 @@ no private files. If status cannot identify the known UUID, stop; do not run
 `config set`. That command can initialize a fresh directory, so a guessed path
 does not establish the identity of the existing installation.
 
-Full backups never contact the web server, so they need no site password
-(HTTP Basic) and new installations should not save one. Site credentials saved
-by an earlier version can stay in the private credential file. The file must
-still be readable. If it is unreadable, capture stops with
-`credentials-unreadable` even if it contains only old site credentials.
-`config show` redacts the complete namespace, including the username.
-Clear them by privately piping `{"maintenance_probe_credentials":{"clear":true}}`
-into `config set`; an unreadable store refuses clearing.
-`{"credentials":{"clear":true}}` removes only the S3 keys.
+Full backups never contact the web server, so they need no site password. One
+saved by an earlier version is ignored, and the next credential write drops it.
+Capture stops with `credentials-unreadable` when the credential file cannot be
+read. Piping `{"credentials":{"clear":true}}` into `config set` removes only the
+S3 keys.
 
 Defaults and prerequisites:
 
@@ -210,8 +205,8 @@ Defaults and prerequisites:
   accounting runs at output boundaries. Reserve and budget include retained failed payloads. A
   filesystem's available space does not establish a hosting subscription quota.
   Size these limits against the actual quota and expected app/database size.
-* Capture timeout 300 seconds, drain 30 seconds, lock wait 15 seconds, billing
-  margin 120 seconds, billing guard age 180 seconds. Full capture has a shared
+* Capture timeout 300 seconds, lock wait 15 seconds, billing margin 120 seconds.
+  A billing guard older than 180 seconds always refuses. Full capture has a shared
   deadline across inventory, dump, app capture and stability dump. Coordinated
   database-only capture shares one deadline across inventory and dump, with no drain.
   Its lock wait is max(lock_timeout, 60 seconds), reserving 390 seconds at defaults
@@ -313,14 +308,6 @@ exists, or the recorded S3 copy when it does not. Old remote records without
 provider binding require an explicit verified delivery retry before destructive
 operations. Fully deleted historical records remain deleted.
 
-The legacy S3-only credential bridge reads the expanded encrypted file. Its S3
-credential save replaces the complete payload and erases the maintenance probe
-and archive-key namespaces.
-If rolling back, preserve the encrypted file privately first and avoid credential
-edits with that bridge. Restore a version supporting every saved namespace before
-editing credentials. Rollback does not provide authenticated maintenance probes
-or encrypted S3 delivery; full mode can refuse with 401.
-
 
 ## Settings v2 and independent schedules
 
@@ -416,7 +403,7 @@ parameters. `discard-pending` removes only the unactivated replacement.
 Destination tests use the current remote format and, for encryption, the active
 acknowledged key in an upload/readback/decrypt/compare/cleanup round trip. Repeat
 the test after changing the destination, enabling encryption or activating a new
-key. `credentials-rewrap` preserves all keys and S3/site credentials while
+key. `credentials-rewrap` preserves all keys and S3 credentials while
 rewrapping under the current APP_KEY; do it before removing a previous APP_KEY.
 See [RECOVERY.md](RECOVERY.md) for the separately saved key and fresh-machine
 restore procedure.

@@ -90,15 +90,14 @@ final class SettingsWriter
     /** @param array<string, scalar> $values already validated string-form values */
     public static function write(\App\Models\Extension $record, array $values): array
     {
-        $fields = array_column(Settings::fields(), null, 'name');
-        if (array_diff(array_keys($values), array_keys($fields))) { throw new \RuntimeException('config-invalid'); }
-        return DB::transaction(function () use ($record, $values, $fields) {
+        if (array_diff_key($values, Settings::DEFAULTS)) { throw new \RuntimeException('config-invalid'); }
+        return DB::transaction(function () use ($record, $values) {
             $receipt = [];
             foreach ($values as $key => $value) {
                 $row = $record->settings()->where('key', $key)->lockForUpdate()->first();
                 $before = $row?->getAttributes();
                 $attributes = ['value' => is_bool($value) ? ($value ? '1' : '0') : (string) $value,
-                    'type' => $fields[$key]['database_type'] ?? 'string', 'encrypted' => false];
+                    'type' => 'string', 'encrypted' => false];
                 if ($row && (string) $row->value === $attributes['value'] && $row->type === $attributes['type'] && !(bool) $row->encrypted) { continue; }
                 $row = $record->settings()->updateOrCreate(['key' => $key], $attributes);
                 // SQL hydration normalizes attribute scalars (notably encrypted).

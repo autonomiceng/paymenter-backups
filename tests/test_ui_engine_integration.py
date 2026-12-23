@@ -85,7 +85,6 @@ function abort_unless($condition, $status) { if (!$condition) { throw new \Runti
 require $argv[1] . '/extension/Backups/Settings.php';
 require $argv[1] . '/extension/Backups/Messages.php';
 require $argv[1] . '/extension/Backups/ArchiveEncryption.php';
-require $argv[1] . '/extension/Backups/ProbeCredentials.php';
 require $argv[1] . '/extension/Backups/CredentialInput.php';
 foreach (glob($argv[1] . '/extension/Backups/Admin/Pages/Concerns/*.php') as $concern) { require $concern; }
 require $argv[1] . '/extension/Backups/Admin/Pages/Backups.php';
@@ -303,17 +302,16 @@ class PageEngineContracts(PrivateFixture):
         self.assertTrue(result['halted'])
         self.assertEqual(result['calls'], [])
 
-    def submitted_secrets(self, passphrase=' correct horse battery staple ', s3=None, site=None):
+    def submitted_secrets(self, passphrase=' correct horse battery staple ', s3=None):
         settings = {'upload_s3': True, 's3_encryption': True}
         s3 = {} if s3 is None else s3
-        site = {} if site is None else site
-        return {'properties': {'settings': settings, 's3Keys': s3, 'siteAccess': site,
+        return {'properties': {'settings': settings, 's3Keys': s3,
                                'encryptionInput': {'source': 'passphrase', 'passphrase': passphrase}},
                 'forms': {'settingsForm': settings, 's3KeysForm': s3,
-                          'siteAccessForm': site, 'encryptionForm': {'passphrase': passphrase}}}
+                          'encryptionForm': {'passphrase': passphrase}}}
 
     def test_byte_and_unicode_control_passphrase_errors_precede_settings_writes(self):
-        configuration = self.configuration(app_origin='https://synthetic.invalid')
+        configuration = self.configuration()
         for passphrase in ('é' * 600, 'word ' * 8 + '\u0085'):
             with self.subTest(passphrase_bytes=len(passphrase.encode())):
                 result = self.page(configuration, 'saveSettings', **self.submitted_secrets(passphrase))
@@ -322,30 +320,24 @@ class PageEngineContracts(PrivateFixture):
                 self.assertNotIn(passphrase, json.dumps(result, ensure_ascii=False))
 
     def test_all_credential_byte_errors_are_reported_before_settings_writes(self):
-        configuration = self.configuration(app_origin='https://synthetic.invalid')
+        configuration = self.configuration()
         result = self.page(configuration, 'saveSettings', **self.submitted_secrets(
-            s3={'access_key': 'é' * 5000, 'secret_key': 'synthetic-secret'},
-            site={'username': 'synthetic-user', 'password': 'é' * 5000}))
+            s3={'access_key': 'é' * 5000, 'secret_key': 'synthetic-secret'}))
         self.assertIn('s3Keys.access_key', result['validation_errors'])
-        self.assertIn('siteAccess.password', result['validation_errors'])
         self.assertEqual(result['calls'], [])
 
     def test_aggregate_bridge_json_limit_is_checked_before_settings_writes(self):
-        configuration = self.configuration(app_origin='https://synthetic.invalid')
-        secret = 'é' * 3000  # 6000 bytes per field; JSON escaping triples it.
+        configuration = self.configuration()
+        secret = 'é' * 4000  # 8000 bytes per field; JSON escaping triples it.
         result = self.page(configuration, 'saveSettings', **self.submitted_secrets(
-            s3={'access_key': secret, 'secret_key': secret, 'session_token': secret},
-            site={'username': secret, 'password': secret}))
+            s3={'access_key': secret, 'secret_key': secret, 'session_token': secret}))
         self.assertIn('s3Keys.session_token', result['validation_errors'])
-        self.assertIn('siteAccess.password', result['validation_errors'])
         self.assertEqual(result['calls'], [])
 
     def test_valid_secret_bytes_are_preserved_by_page_validation(self):
-        configuration = self.configuration(app_origin='https://synthetic.invalid')
+        configuration = self.configuration()
         passphrase = '  correct horse battery staple  '
         s3 = {'access_key': 'é' * 50, 'secret_key': ' secret bytes '}
-        site = {'username': 'synthetic-user', 'password': ' password bytes '}
-        result = self.page(configuration, 'validatedInput', **self.submitted_secrets(passphrase, s3, site))
+        result = self.page(configuration, 'validatedInput', **self.submitted_secrets(passphrase, s3))
         self.assertEqual(result[1], s3)
-        self.assertEqual(result[2], dict(site, origin='https://synthetic.invalid'))
-        self.assertEqual(result[3]['passphrase'], passphrase)
+        self.assertEqual(result[2]['passphrase'], passphrase)

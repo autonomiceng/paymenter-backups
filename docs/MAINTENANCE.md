@@ -51,7 +51,7 @@ The fixture refreshes the native billing guard immediately before configuration
 and schedule writes and full capture. To check independence from earlier slow steps,
 repeat the full command with `--slow-step-delay 181`: it pauses before the schedule
 drill, reports the earlier guard's age, then refreshes before each write. The
-production guard's default 180-second maximum age is unchanged.
+production guard's 180-second maximum age is unchanged.
 
 For browser testing, start a disposable fixture:
 
@@ -178,8 +178,8 @@ malformed saved rows; public-directory validation remains strict.
 Page Save uses `Runtime::saveConfiguration` to coordinate settings and credential
 changes under the configuration/tick locks. It validates and initializes state
 before merging submitted credentials while native settings rows are locked.
-Blank secret groups keep saved keys and site password. Test PHP adapter parity,
-native Save rollback, and partial outcomes. `CredentialInput` validates combined groups
+Blank S3 fields keep the saved keys. Test PHP adapter parity,
+native Save rollback, and partial outcomes. `CredentialInput` validates the S3 keys
 before merging and preserves the archive-encryption namespace under the shared
 credential flock and atomic writer.
 

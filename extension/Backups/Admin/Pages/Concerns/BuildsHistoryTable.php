@@ -408,7 +408,7 @@ trait BuildsHistoryTable
         if (!($values['automatic_retention'] ?? true)) {
             $rows[] = Sheet::row(TextEntry::make('d_keep')->label('Cleanup')->state('Automatic cleanup is off')
                 ->belowContent($below('The rules below apply only when you run cleanup.')),
-                [$this->link('detailsKeep', 'Change', $this->settingsUrl('cleanup'))]);
+                [$this->link('detailsKeep', 'Change', $this->settingsUrl('storage'))]);
         }
         $local = (int) ($values['retention_keep_' . $kind] ?? 0);
         if ($run['local']) {

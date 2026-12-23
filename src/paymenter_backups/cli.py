@@ -28,8 +28,7 @@ WRITER_REFUSAL_CODES = frozenset({
     "framework-store-context-invalid", "database-connection-failed", "database-connection-invalid", "database-driver-unsupported",
     "database-pdo-driver-unavailable", "database-prefix-unsupported", "database-tls-unsupported",
     "document-roots-invalid", "extension-uninstalled", "installation-mismatch", "installation-missing",
-    "maintenance-probe-credentials-invalid", "maintenance-probe-origin-invalid",
-    "maintenance-probe-origin-mismatch", "native-secret-row-refused", "private-file-invalid",
+    "native-secret-row-refused", "private-file-invalid",
     "private-pipe-required", "private-root-invalid", "private-root-unavailable", "unsupported-database",
 })
 
@@ -230,7 +229,7 @@ def retain_writer_cause(path, cause):
         private_file(path)
         pending = read_json(path)
         if (not isinstance(pending, dict) or pending.get("schema_version") != 1
-                or type(pending.get("s3_requested")) is not bool or type(pending.get("site_requested")) is not bool):
+                or type(pending.get("s3_requested")) is not bool):
             return
         pending["writer_cause"] = cause
         atomic_json(path, pending)
@@ -284,7 +283,6 @@ def restore_configuration_file(path, snapshot):
 
 def set_config(args, state, changes):
     credentials = changes.pop("credentials", None)
-    probe_credentials = changes.pop("maintenance_probe_credentials", None)
     actor = changes.pop("_actor", None)
     if actor is not None and (type(actor) is not int or actor <= 0):
         raise BackupError("config-invalid")
@@ -329,23 +327,17 @@ def set_config(args, state, changes):
             require_ready(state, envelope, kinds)
         # Setup can be saved while schedules are Off. Actual capture still
         # rechecks billing windows and job locks when queued work runs.
-        secrets = credentials is not None or probe_credentials is not None
-        merge = {"s3": credentials, "site": probe_credentials}
-        if secrets:
-            if probe_credentials is not None and probe_credentials != {"clear": True}:
-                from .maintenance import probe_authorization
-                probe_authorization(probe_credentials, envelope["framework"].get("app_url", ""))
-            bridge(args, "credentials-check", merge)
+        if credentials is not None:
+            bridge(args, "credentials-check", credentials)
         pending_path = state.root / "config-save.json"
         previous_intent = configuration_file_snapshot(pending_path)
         if previous_intent is not None:
             pending = read_config_save_intent(pending_path)
-            if pending.get("s3_requested") and credentials is None or pending.get("site_requested") and probe_credentials is None:
+            if pending.get("s3_requested") and credentials is None:
                 raise BackupError("config-save-outcome-unknown")
         derived_before = {state.root / name: configuration_file_snapshot(state.root / name)
                           for name in ("schedule.json", "policy.json", "configuration-advisory.json")}
-        atomic_json(pending_path, {"schema_version": 1, "s3_requested": credentials is not None,
-                                  "site_requested": probe_credentials is not None})
+        atomic_json(pending_path, {"schema_version": 1, "s3_requested": credentials is not None})
         current_intent = pending_path.read_bytes()
         receipt = {}
         committed_credentials = False
@@ -377,9 +369,9 @@ def set_config(args, state, changes):
                 # A storage problem must not prevent turning schedules Off or
                 # saving the repair. Report it after committing those settings.
                 local_storage_error = failure.code if isinstance(failure, BackupError) else "local-storage-not-ready"
-            if secrets:
+            if credentials is not None:
                 credentials_attempted = True
-                native_settings(args, state, {"snapshot": snapshot, "credentials": merge}, descriptors, actor, finalize=True)
+                native_settings(args, state, {"snapshot": snapshot, "credentials": credentials}, descriptors, actor, finalize=True)
                 committed_credentials = True
             _sync_schedule(state, persisted["settings"], time.time())
             atomic_json(state.root / "configuration-advisory.json", {"schema_version": 1, "checked_at": time.time(), "valid": True})
@@ -400,7 +392,7 @@ def set_config(args, state, changes):
                 # A child may have committed before timing out or losing stdout.
                 # Keep the guard durable: workers refuse either possibly mixed
                 # pair until a later complete Save supplies the uncertain groups.
-                return partial({"updated": False, "credentials_updated": False, "maintenance_probe_credentials_updated": False,
+                return partial({"updated": False, "credentials_updated": False,
                                 "partial": True, "error": "config-save-outcome-unknown", "settings_restored": False, "outcome_unknown": True})
             if committed_credentials:
                 # Credentials are durably committed. Restoring destination rows
@@ -409,10 +401,8 @@ def set_config(args, state, changes):
                     finish_config_save(state)
                 except OSError:
                     return partial({"updated": True, "credentials_updated": credentials is not None,
-                                    "maintenance_probe_credentials_updated": probe_credentials is not None,
                                     "partial": True, "error": "config-save-outcome-unknown", "outcome_unknown": True})
                 return partial({"updated": True, "credentials_updated": credentials is not None,
-                                "maintenance_probe_credentials_updated": probe_credentials is not None,
                                 "partial": True, "error": failure.code, "settings_restored": False})
             try:
                 # Cleanup may unlink the intent before directory fsync fails.
@@ -444,16 +434,15 @@ def set_config(args, state, changes):
                     if not pending_path.exists():
                         restore_configuration_file(pending_path, previous_intent or current_intent)
                 except OSError:
-                    return partial({"updated": False, "credentials_updated": False, "maintenance_probe_credentials_updated": False,
+                    return partial({"updated": False, "credentials_updated": False,
                                     "partial": True, "error": "config-save-outcome-unknown", "settings_restored": False, "outcome_unknown": True})
-                return partial({"updated": False, "credentials_updated": False, "maintenance_probe_credentials_updated": False,
+                return partial({"updated": False, "credentials_updated": False,
                                 "partial": True, "error": failure.code, "settings_restored": False})
             if skipped:
-                return partial({"updated": False, "credentials_updated": False, "maintenance_probe_credentials_updated": False,
+                return partial({"updated": False, "credentials_updated": False,
                                 "partial": True, "error": failure.code, "settings_restored": False, "concurrent_settings_preserved": True})
             raise failure
     return {"updated": True, "credentials_updated": credentials is not None,
-            "maintenance_probe_credentials_updated": probe_credentials is not None,
             **({"local_storage_error": local_storage_error} if local_storage_error else {})}
 
 

@@ -75,6 +75,10 @@ class Backups extends Page implements HasTable
             return 'Runs at ' + (slots.length <= 4 ? slots.slice(0, -1).join(', ') + ' and ' + slots[slots.length - 1] : slots.slice(0, 3).join(', ') + ' and so on') + zone + '.';
         })()
         JS;
+    /** What automatic cleanup deletes with the storage switches as they stand in the form. */
+    private const CLEANUP_SENTENCE_JS = <<<'JS'
+        'Each run can delete older backups ' + (! $get('upload_s3') ? 'beyond the limits here' : $get('keep_local') ? 'beyond the limits here and in S3' : 'under your S3 rules') + ', starting with the first run.'
+        JS;
     /** Codes about Paymenter's cron job itself, shown as one item. */
     private const CRON_CODES = ['scheduler-missing', 'billing-guard-stale'];
     /** Checks that only a running cron job refreshes. */
@@ -88,8 +92,6 @@ class Backups extends Page implements HasTable
     public ?array $settings = [];
     /** Write-only. Reset on every response. */
     public ?array $s3Keys = [];
-    /** Write-only. Reset on every response. The site address comes from Paymenter, never the browser. */
-    public ?array $siteAccess = [];
     /** The key choice persists; the passphrase is write-only and reset on every response. */
     public ?array $encryptionInput = ['source' => 'generate', 'passphrase' => null];
     public bool $showDeleted = false;
@@ -168,7 +170,6 @@ class Backups extends Page implements HasTable
         $this->publicDirectoriesRepairPin = in_array('extra_docroots', $this->malformedKeys, true)
             ? hash('sha256', serialize($this->storedRows)) : null;
         $this->s3KeysForm->fill();
-        $this->siteAccessForm->fill();
         $this->encryptionForm->fill(['source' => 'generate']);
     }
 
@@ -183,7 +184,6 @@ class Backups extends Page implements HasTable
     {
         $this->noteClearedSecrets();
         $this->s3Keys = ['access_key' => null, 'secret_key' => null, 'session_token' => null];
-        $this->siteAccess = ['username' => null, 'password' => null];
         $this->encryptionInput = ['source' => in_array($this->encryptionInput['source'] ?? null, ['generate', 'passphrase'], true) ? $this->encryptionInput['source'] : 'generate', 'passphrase' => null];
         $this->revealedKey = null;
     }
@@ -196,7 +196,6 @@ class Backups extends Page implements HasTable
     {
         $typed = [
             's3' => array_filter($this->s3Keys ?? [], 'filled') !== [],
-            'site' => array_filter($this->siteAccess ?? [], 'filled') !== [],
             'passphrase' => filled($this->encryptionInput['passphrase'] ?? null),
         ];
         foreach ($typed as $group => $present) {
@@ -209,7 +208,7 @@ class Backups extends Page implements HasTable
     {
         parent::onValidationError($exception);
         // Dialog fields show their own errors; only the settings form needs a notice.
-        $settings = (bool) array_filter(array_keys($exception->errors()), static fn ($key) => (bool) preg_match('/^(settings|s3Keys|siteAccess|encryptionInput)\./', $key));
+        $settings = (bool) array_filter(array_keys($exception->errors()), static fn ($key) => (bool) preg_match('/^(settings|s3Keys|encryptionInput)\./', $key));
         if ($settings && !$this->collectingErrors) {
             Notification::make()->title('Settings not saved')->body('Fix the highlighted fields.')->danger()->send();
         }
@@ -234,7 +233,7 @@ class Backups extends Page implements HasTable
                 $bullets([
                     'Full backup: the database and Paymenter\'s folder, including .env, APP_KEY, uploads and extensions, without logs, caches, sessions, compiled views or debugbar data. The site stays online. Cron jobs are paused for the database and file copy; page requests can still change live data.',
                     'Database backup: the database only. The site stays online. To restore, you also need Paymenter\'s files, from a full backup or your own copy.',
-                    'Backups contain customer data and secrets (.env, APP_KEY). Keep downloads private. Saved S3 keys, site passwords and recovery keys are never included.',
+                    'Backups contain customer data and secrets (.env, APP_KEY). Keep downloads private. Saved S3 keys and recovery keys are never included.',
                 ]),
             ])),
             Sheet::section('How backups run')->id('how-backups-run')->collapsible()->schema(Sheet::contentRows([
@@ -275,7 +274,7 @@ class Backups extends Page implements HasTable
             ])),
             Sheet::section('Cleanup')->id('cleanup')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'Automatic cleanup removes old backups from this server and S3 after each backup.',
+                    'Automatic cleanup removes old backups from this server and S3.',
                     'The newest verified backup in each place is always kept. So are backups not yet uploaded to S3, backups that failed verification, backups in an old S3 folder, and copies downloaded from S3 in the last 24 hours.',
                 ]),
             ])),

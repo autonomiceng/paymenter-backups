@@ -13,40 +13,37 @@ PHP = os.environ.get("PAYMENTER_BACKUPS_TEST_PHP") or shutil.which("php")
 
 @unittest.skipUnless(PHP, "PHP required")
 class PrivateStoreUiTests(unittest.TestCase):
-    def conditional_saved_guidance(self, path):
-        return (f"Backups can't confirm that saved data directory {path} holds Backups data. "
-                "If it does, restore the web user's ownership and access with mode 0700 before changing it; "
-                "otherwise choose a new, dedicated, empty folder.")
+    # The advice each problem gets, by the details that choose it. Tests compare the choice, never its words.
+    ADVICE = {
+        "check-saved": ("private-root-invalid", {"repair_required": True, "identified": False}),
+        "new-folder": ("private-root-invalid", {"reason": "mode", "identified": False}),
+        "owner": ("private-root-invalid", {"reason": "owner", "identified": True}),
+        "mode": ("private-root-invalid", {"reason": "mode", "identified": True}),
+        "restore-access": ("private-root-unavailable", {"repair_required": True, "identified": True}),
+    }
+
+    def format(self, code, **params):
+        return self.php(
+            'require $argv[1]; echo Paymenter\\Extensions\\Others\\Backups\\Messages::privateRootProblem('
+            'json_decode($argv[2], true, 16, JSON_THROW_ON_ERROR));',
+            ROOT / "extension/Backups/Messages.php", json.dumps({"code": code, "params": params}),
+        )
+
+    def advice(self, kind, path):
+        code, params = self.ADVICE[kind]
+        return self.format(code, path=str(path), **params)
 
     def test_private_root_guidance_matches_saved_and_identified_state(self):
         path = "/private/backups"
-        new_folder = (f"Data directory {path} isn't identified as a readable Backups data directory. "
-                      "Choose a new, dedicated, empty folder for Backups data.")
-        cases = [
-            ("private-root-invalid", "owner",
-             f"Backups data directory {path} isn't owned by the web user. Change its owner to the web user and set mode 0700."),
-            ("private-root-invalid", "mode",
-             f"Backups data directory {path} must have mode 0700. Set its mode to 0700."),
-            ("private-root-unavailable", None,
-             f"Saved data directory {path} needs repair. Restore the web user's access before changing or replacing it."),
-        ]
-        for code, reason, direct_repair in cases:
-            for saved, identified, expected in (
-                (True, False, self.conditional_saved_guidance(path)),
-                (True, True, direct_repair),
-                (False, False, new_folder),
-            ):
+        advice = {kind: self.advice(kind, path) for kind in self.ADVICE}
+        self.assertEqual(len(set(advice.values())), len(advice))
+        self.assertTrue(all(path in message for message in advice.values()))
+        for code, reason, repair in (("private-root-invalid", "owner", "owner"), ("private-root-invalid", "mode", "mode"),
+                                     ("private-root-unavailable", None, "restore-access")):
+            for saved, identified, expected in ((True, False, "check-saved"), (True, True, repair), (False, False, "new-folder")):
                 with self.subTest(code=code, reason=reason, saved=saved, identified=identified):
-                    problem = {"code": code, "params": {
-                        "path": path, "reason": reason, "repair_required": saved,
-                        "identified": identified, "path_exists": True,
-                    }}
-                    message = self.php(
-                        'require $argv[1]; echo Paymenter\\Extensions\\Others\\Backups\\Messages::privateRootProblem('
-                        'json_decode($argv[2], true, 16, JSON_THROW_ON_ERROR));',
-                        ROOT / "extension/Backups/Messages.php", json.dumps(problem),
-                    )
-                    self.assertEqual(message, expected)
+                    message = self.format(code, path=path, reason=reason, repair_required=saved, identified=identified, path_exists=True)
+                    self.assertEqual(message, advice[expected])
 
     def test_pinned_unmarked_root_has_conditional_repair_guidance(self):
         with tempfile.TemporaryDirectory(prefix="backups-pinned-unmarked-") as temporary:
@@ -61,7 +58,7 @@ class PrivateStoreUiTests(unittest.TestCase):
                     result = self.page_guidance(app, str(private), action, local_byte_budget=123)
                     self.assertTrue(result["problem"]["params"]["repair_required"])
                     self.assertFalse(result["problem"]["params"]["identified"])
-                    self.assertEqual(result["message"], self.conditional_saved_guidance(private))
+                    self.assertEqual(result["message"], self.advice("check-saved", private))
                     if action == "save":
                         self.assertEqual(result["errors"]["settings.private_root"], result["message"])
             self.assertEqual(list(private.iterdir()), [])
@@ -95,7 +92,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             self.assertEqual(result["overview"]["configuration"]["error"], "private-root-invalid")
             self.assertTrue(result["problem"]["params"].get("repair_required"))
             self.assertFalse(result["problem"]["params"]["identified"])
-            self.assertEqual(result["message"], self.conditional_saved_guidance(private))
+            self.assertEqual(result["message"], self.advice("check-saved", private))
             self.assertEqual(marker.read_text(), '{"installation_uuid":"fixture"}')
 
     @unittest.skipIf(os.geteuid() == 0, "Search permissions require a non-root account")
@@ -114,7 +111,7 @@ class PrivateStoreUiTests(unittest.TestCase):
                     with self.subTest(configured=configured):
                         result = self.page_guidance(app, configured, "save", local_byte_budget=123)
                         message = result["errors"]["settings.private_root"]
-                        self.assertEqual(message, self.conditional_saved_guidance(private))
+                        self.assertEqual(message, self.advice("check-saved", private))
                 replacement = base / "replacement"
                 result = self.page_guidance(app, action="save", private_root=str(replacement))
                 self.assertIn("can't be changed after setup", result["errors"]["settings.private_root"])
@@ -138,7 +135,7 @@ class PrivateStoreUiTests(unittest.TestCase):
                     try:
                         result = self.page_guidance(app, action="save", failure=failure, local_byte_budget=123)
                         self.assertEqual(private.stat().st_mode & 0o777, 0)
-                        self.assertEqual(result["errors"]["settings.private_root"], self.conditional_saved_guidance(private))
+                        self.assertEqual(result["errors"]["settings.private_root"], self.advice("check-saved", private))
                     finally:
                         private.chmod(0o700)
             self.assertEqual(marker.read_text(), '{"installation_uuid":"fixture"}')
@@ -157,7 +154,7 @@ class PrivateStoreUiTests(unittest.TestCase):
                 with self.subTest(action=action):
                     result = self.page_guidance(app, action=action, local_byte_budget=123)
                     self.assertNotIn("repair_required", result["problem"]["params"])
-                    self.assertIn("Choose a new, dedicated, empty folder", result["message"])
+                    self.assertEqual(result["message"], self.advice("new-folder", private))
                     if action == "save":
                         self.assertEqual(result["errors"]["settings.private_root"], result["message"])
             self.assertEqual(list(private.iterdir()), [])
@@ -174,8 +171,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             try:
                 result = self.page_guidance(app, action="save", private_root=str(private))
                 message = result["errors"]["settings.private_root"]
-                self.assertIn("Choose a new, dedicated, empty folder", message)
-                self.assertNotIn("Set its mode", message)
+                self.assertEqual(message, self.advice("new-folder", private))
             finally:
                 private.chmod(0o700)
             self.assertEqual(list(private.iterdir()), [])
@@ -192,7 +188,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             try:
                 result = self.page_guidance(app)
                 self.assertTrue(result["problem"]["params"].get("repair_required"))
-                self.assertEqual(result["message"], self.conditional_saved_guidance(private))
+                self.assertEqual(result["message"], self.advice("check-saved", private))
             finally:
                 private.chmod(0o700)
             self.assertEqual(list(private.iterdir()), [])
@@ -228,7 +224,7 @@ class PrivateStoreUiTests(unittest.TestCase):
         )
         self.assertEqual(path, "/paymenter-backups-private")
 
-    def test_owner_problem_copy_is_formatted_with_a_bounded_sanitized_path(self):
+    def test_owner_problem_is_formatted_with_a_bounded_sanitized_path(self):
         source = ROOT / "extension/Backups/Messages.php"
         message = self.php(
             'require $argv[1]; echo '
@@ -236,7 +232,6 @@ class PrivateStoreUiTests(unittest.TestCase):
             '["code" => "private-root-invalid", "params" => ["path" => "/private/" . str_repeat("x", 500) . "\\n", "reason" => "owner", "identified" => true]]);',
             source,
         )
-        self.assertIn("isn't owned by the web user", message)
         self.assertNotIn("\n", message)
         self.assertLess(len(message), 700)
 
@@ -283,9 +278,8 @@ class PrivateStoreUiTests(unittest.TestCase):
                 ))
             finally:
                 parent.chmod(0o700)
-            expected = f"Data directory {path} can't be created: the web user can't write to {parent}. " \
-                "Create it for the web user with mode 0700, or choose another folder outside Paymenter."
-            self.assertEqual(result["formatted"], expected)
+            self.assertIn(str(path), result["formatted"])
+            self.assertIn(str(parent), result["formatted"])
             if result["parent_writable"]:
                 self.assertIsNone(result["problem"], "PHP can write to the parent, so the path is not unavailable")
             else:
@@ -295,9 +289,6 @@ class PrivateStoreUiTests(unittest.TestCase):
                     "path_exists": False, "identified": False,
                 })
                 self.assertNotIn("message", result["problem"])
-                self.assertEqual(result["formatted"],
-                f"Data directory {path} can't be created: the web user can't write to {parent}. "
-                "Create it for the web user with mode 0700, or choose another folder outside Paymenter.")
 
     def test_read_only_parent_check_handles_root_write_semantics(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-root-") as temporary:
@@ -341,9 +332,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             self.assertEqual(result["problem"]["code"], "private-root-invalid")
             self.assertEqual(result["problem"]["params"], {"path": str(private), "reason": "mode", "identified": True})
             self.assertNotIn("message", result["problem"])
-            self.assertEqual(result["message"],
-              f"Backups data directory {private} must have mode 0700. Set its mode to 0700.")
-            self.assertNotIn("choose another folder", result["message"])
+            self.assertEqual(result["message"], self.advice("mode", private))
             code = self.php(
                 'require $argv[1]; try { Paymenter\\Extensions\\Others\\Backups\\PrivateStore::root($argv[2], $argv[3]); } '
                 'catch (RuntimeException $error) { echo $error->getMessage(); }',
@@ -365,9 +354,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             self.assertEqual(result["problem"]["code"], "private-root-invalid")
             self.assertEqual(result["problem"]["params"]["path"], "/")
             self.assertEqual(result["problem"]["params"]["reason"], "owner")
-            self.assertIn("Choose a new, dedicated, empty folder", result["message"])
-            self.assertNotIn("Change its owner", result["message"])
-            self.assertNotIn("Set its mode", result["message"])
+            self.assertEqual(result["message"], self.advice("new-folder", private))
 
     def test_unidentified_0755_directory_prompts_for_a_new_dedicated_folder(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-shared-") as temporary:
@@ -381,8 +368,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             self.assertEqual(result["problem"]["code"], "private-root-invalid")
             self.assertEqual(result["problem"]["params"]["reason"], "mode")
             self.assertNotIn("repair_required", result["problem"]["params"])
-            self.assertIn("Choose a new, dedicated, empty folder", result["message"])
-            self.assertNotIn("Set its mode", result["message"])
+            self.assertEqual(result["message"], self.advice("new-folder", private))
 
     def test_identified_directory_with_wrong_mode_keeps_repair_instructions(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-identified-") as temporary:
@@ -395,8 +381,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             private.chmod(0o750)
             result = self.private_root_problem(app, private)
             self.assertEqual(result["problem"]["params"]["reason"], "mode")
-            self.assertIn("Set its mode to 0700", result["message"])
-            self.assertNotIn("Choose a new, dedicated, empty folder", result["message"])
+            self.assertEqual(result["message"], self.advice("mode", private))
 
     def test_unreadable_installation_marker_does_not_identify_directory_for_repair(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-marker-") as temporary:
@@ -419,8 +404,7 @@ class PrivateStoreUiTests(unittest.TestCase):
                 marker.chmod(0o600)
             self.assertEqual(result["problem"]["params"]["reason"], "mode")
             self.assertNotIn("repair_required", result["problem"]["params"])
-            self.assertIn("Choose a new, dedicated, empty folder", result["message"])
-            self.assertNotIn("Set its mode", result["message"])
+            self.assertEqual(result["message"], self.advice("new-folder", private))
 
     def test_saved_root_with_unreadable_installation_marker_keeps_repair_guidance(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-saved-marker-") as temporary:
@@ -444,7 +428,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             self.assertEqual(result["problem"]["code"], "private-root-invalid")
             self.assertFalse(result["problem"]["params"]["identified"])
             self.assertTrue(result["problem"]["params"]["repair_required"])
-            self.assertEqual(result["message"], self.conditional_saved_guidance(private))
+            self.assertEqual(result["message"], self.advice("check-saved", private))
 
     def test_saved_unavailable_root_with_unreadable_marker_keeps_repair_guidance(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-saved-unavailable-") as temporary:
@@ -470,7 +454,7 @@ class PrivateStoreUiTests(unittest.TestCase):
             self.assertTrue(result["problem"]["params"]["path_exists"])
             self.assertFalse(result["problem"]["params"]["identified"])
             self.assertTrue(result["problem"]["params"]["repair_required"])
-            self.assertEqual(result["message"], self.conditional_saved_guidance(private))
+            self.assertEqual(result["message"], self.advice("check-saved", private))
 
     def test_unreadable_unidentified_directory_prompts_for_a_new_folder(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-unreadable-") as temporary:
@@ -484,8 +468,7 @@ class PrivateStoreUiTests(unittest.TestCase):
                 result = self.private_root_problem(app, private)
             finally:
                 private.chmod(0o700)
-            self.assertIn("Choose a new, dedicated, empty folder", result["message"])
-            self.assertNotIn("Create it for the web user", result["message"])
+            self.assertEqual(result["message"], self.advice("new-folder", private))
 
     def test_existing_unusable_data_directory_stays_in_repair_mode(self):
         with tempfile.TemporaryDirectory(prefix="backups-private-store-repair-") as temporary:

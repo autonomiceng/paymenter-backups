@@ -16,6 +16,7 @@ use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\JsContent;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
@@ -33,35 +34,36 @@ trait BuildsSettingsForm
         // current native rows before deciding which repair fields validate.
         $this->formValues();
         $positive = static fn (string $key) => in_array($key, Settings::POSITIVE, true) ? 1 : 0;
-        $integer = fn (string $key, string $label, ?string $suffix = null, string|\Closure|null $help = null) => TextInput::make($key)->label($label)
+        $label = static fn (string $key) => Settings::LABELS[$key][0];
+        $integer = fn (string $key, ?string $suffix = null, string|\Closure|null $help = null) => TextInput::make($key)->label($label($key))
             ->integer()->required()->minValue($positive($key))->suffix($suffix)->helperText($help);
-        $gib = fn (string $key, string $label, string $help, bool $positive) => TextInput::make($key)->label($label)->suffix('GiB')->helperText($help)
+        $gib = fn (string $key, string $help, bool $positive) => TextInput::make($key)->label($label($key))->suffix('GiB')->helperText($help)
             ->numeric()->required()->inputMode('decimal')->step(0.01)
             ->rules(['numeric', $positive ? 'gt:0' : 'min:0', 'max:1000000', 'decimal:0,2'])
             ->validationMessages(['gt' => 'Enter more than 0.', 'decimal' => 'Use at most two decimals.']);
-        $path = static fn (string $key, string $label, string|\Closure|null $help = null, string|\Closure|null $placeholder = null) => TextInput::make($key)->label($label)
+        $path = static fn (string $key, string|\Closure|null $help = null, string|\Closure|null $placeholder = null) => TextInput::make($key)->label($label($key))
             ->helperText($help)->placeholder($placeholder)->rules(['nullable', 'string', 'regex:/^\/[^\x00]*$/'])
             ->validationMessages(['regex' => 'Enter a full path starting with /.']);
         // Plain Laravel rules: Filament evaluates closures in rules() as its own utilities.
-        $lineList = static fn (string $key, string $label, string $help) => Textarea::make($key)->label($label)->helperText($help)->rows(3)
+        $lineList = static fn (string $key, string $help) => Textarea::make($key)->label($label($key))->helperText($help)->rows(3)
             ->rules(['nullable', 'string', 'regex:' . Settings::PATH_LINES])
             ->validationMessages(['regex' => 'Put one full path on each line, starting with /.']);
-        $time = static fn (string $key) => TextInput::make($key)->label('At')->type('time')->required()->rules(['regex:' . Settings::TIME])
+        $time = static fn (string $key) => TextInput::make($key)->label($label($key))->type('time')->required()->rules(['regex:' . Settings::TIME])
             ->validationMessages(['regex' => 'Enter a time as HH:MM.']);
-        $days = static fn (string $key, string $schedule) => CheckboxList::make($key)->label('On these days')->options(array_map('strval', Messages::WEEKDAYS))->columns(['default' => 2])
+        $days = static fn (string $key, string $schedule) => CheckboxList::make($key)->label($label($key))->options(array_map('strval', Messages::WEEKDAYS))->columns(['default' => 2])
             ->required(fn (Get $get) => $get($schedule) === 'weekly')
             ->rules(['array'])->nestedRecursiveRules(['in:0,1,2,3,4,5,6'])
             ->validationMessages(['required' => 'Choose at least one day.'])
             ->visibleJs("\$get('{$schedule}') === 'weekly'");
-        $s3Policy = fn (string $type, string $label) => [
-            Select::make('s3_retention_policy_' . $type)->label($label)->options(Settings::SELECTS['s3_retention_policy_' . $type])
+        $s3Policy = fn (string $type) => [
+            Select::make('s3_retention_policy_' . $type)->label($label('s3_retention_policy_' . $type))->options(Settings::SELECTS['s3_retention_policy_' . $type])
                 ->required()->selectablePlaceholder(false),
-            $integer('s3_retention_keep_' . $type, 'Backups to keep in S3', 'backups')
+            $integer('s3_retention_keep_' . $type, 'backups')
                 ->visibleJs("\$get('s3_retention_policy_{$type}') === 'count'"),
-            $integer('s3_retention_days_' . $type, 'Days to keep in S3', 'days', 'The newest backup in S3 is always kept.')
+            $integer('s3_retention_days_' . $type, 'days', 'The newest backup in S3 is always kept.')
                 ->visibleJs("\$get('s3_retention_policy_{$type}') === 'age'"),
         ];
-        $tool = fn (string $key, string $label) => $path($key, $label, null, fn () => $this->detectedTool($key));
+        $tool = fn (string $key) => $path($key, null, fn () => $this->detectedTool($key));
         $zones = array_combine(\DateTimeZone::listIdentifiers(), \DateTimeZone::listIdentifiers());
 
         return $schema->components([
@@ -69,7 +71,7 @@ trait BuildsSettingsForm
                 Sheet::section('Public web folders need correction')->visible(fn () => in_array('extra_docroots', $this->malformedKeys, true))
                     ->description('The saved list is damaged. Enter the complete list, confirm it, and save it by itself first.')
                     ->schema(Sheet::contentRows([
-                        $lineList('extra_docroots', 'Other public web folders', 'One full path per line. Leave empty only if this account has no other public web folders.'),
+                        $lineList('extra_docroots', 'One full path per line. Leave empty only if this account has no other public web folders.'),
                         Checkbox::make('confirm_public_directories')->label('I have listed all public web folders for this account.')
                             ->accepted()->validationMessages(['accepted' => 'Confirm the complete list before saving.']),
                     ])),
@@ -77,9 +79,9 @@ trait BuildsSettingsForm
                     ->description('Choose where Backups keeps its private data. You can\'t change this after the first save.')
                     ->visible(fn () => !$this->initialized())
                     ->schema(Sheet::contentRows([
-                        $path('private_root', 'Data folder', 'Holds backup history, the installation ID and encrypted keys. Must be outside Paymenter and any public web folder.', PrivateStore::defaultPath(realpath(base_path())))
+                        $path('private_root', 'Holds backup history, the installation ID and encrypted keys. Must be outside Paymenter and any public web folder.', PrivateStore::defaultPath(realpath(base_path())))
                             ->visible(fn () => !$this->initialized()),
-                        $lineList('extra_docroots', 'Other public web folders', 'Document roots of other sites on this account, one per line. Backups are never stored inside them.')
+                        $lineList('extra_docroots', 'Document roots of other sites on this account, one per line. Backups are never stored inside them.')
                             ->visible(fn () => !$this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                     ])),
 
@@ -87,8 +89,7 @@ trait BuildsSettingsForm
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Full backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            // One line under each Frequency, so both fields line up; the Help tab says what each type copies.
-                            Select::make('full_schedule')->label('Frequency')->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false)
+                            Select::make('full_schedule')->label($label('full_schedule'))->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false)
                                 ->helperText('The database and files, not logs or caches.'),
                             $days('full_weekdays', 'full_schedule'),
                             $time('full_time')->helperText(fn () => $this->billingSentence())->visibleJs("\$get('full_schedule') !== 'off'"),
@@ -99,12 +100,11 @@ trait BuildsSettingsForm
                         ]),
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Database backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Select::make('database_schedule')->label('Frequency')->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false)
-                                ->helperText('Database only.'),
+                            Select::make('database_schedule')->label($label('database_schedule'))->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false),
                             Grid::make(2)->schema([
-                                Select::make('database_every_hours')->label('Interval')->options(Settings::SELECTS['database_every_hours'])->required()->selectablePlaceholder(false)
+                                Select::make('database_every_hours')->label($label('database_every_hours'))->options(Settings::SELECTS['database_every_hours'])->required()->selectablePlaceholder(false)
                                     ->rules(['in:' . implode(',', Settings::EVERY_HOURS)]),
-                                TextInput::make('database_minute')->label('At minute')->integer()->required()->minValue(0)->maxValue(59),
+                                TextInput::make('database_minute')->label($label('database_minute'))->integer()->required()->minValue(0)->maxValue(59),
                             ])->visibleJs("\$get('database_schedule') === 'hourly'"),
                             // Computed in the browser, so changing these fields needs no round trip.
                             Text::make(self::HOURLY_SENTENCE_JS)->js()->visibleJs("\$get('database_schedule') === 'hourly'"),
@@ -112,44 +112,46 @@ trait BuildsSettingsForm
                             $time('database_time')->visibleJs("['daily', 'weekly'].includes(\$get('database_schedule'))"),
                         ]),
                     ]),
-                    Select::make('schedule_timezone')->label('Time zone')->options($zones)->searchable()->required()->rule('timezone')
+                    Select::make('schedule_timezone')->label($label('schedule_timezone'))->options($zones)->searchable()->required()->rule('timezone')
                         ->helperText('Schedules run in this zone. UTC has no daylight-saving gaps.'),
                 ])),
 
                 Sheet::section('This server')->id('storage')->schema(Sheet::contentRows([
-                    Toggle::make('keep_local')->label('Keep backups here')
+                    Toggle::make('keep_local')->label($label('keep_local'))
                         ->helperText('When off, each backup is deleted here once its S3 copy is verified.')
                         ->accepted(fn (Get $get) => !$get('upload_s3'))
                         ->validationMessages(['accepted' => 'Keep backups on this server, upload them to S3, or both.']),
-                    $path('local_path', 'Backup folder', 'In a private folder outside Paymenter. Leave empty to use the default. Changing it affects new backups only.',
+                    $path('local_path', 'In a private folder outside Paymenter. Leave empty to use the default. Changing it affects new backups only.',
                         fn () => $this->storage()['default_local_path'] ?? (($root = $this->safePrivateRoot()) ? $root . '/backups' : null)),
                     Text::make(fn () => $this->legacyDirectorySentence())->visible(fn () => $this->legacyDirectorySentence() !== null),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
-                        $gib('local_byte_budget', 'Space limit', 'New backups stop at this size.', true),
-                        $gib('minimum_free_bytes', 'Keep free', 'Backups stop if free disk space would drop below this.', false),
+                        $gib('local_byte_budget', 'New backups stop at this size.', true),
+                        $gib('minimum_free_bytes', 'Backups stop if free disk space would drop below this.', false),
                     ]),
+                    Toggle::make('automatic_retention')->label($label('automatic_retention'))
+                        ->helperText(JsContent::make(self::CLEANUP_SENTENCE_JS)),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
-                        $integer('retention_keep_full', 'Full backups to keep', 'backups'),
-                        $integer('retention_keep_database', 'Database backups to keep', 'backups'),
+                        $integer('retention_keep_full'),
+                        $integer('retention_keep_database'),
                     ]),
                 ])),
 
                 Sheet::section('S3')->id('s3')->schema(Sheet::contentRows([
-                    Toggle::make('upload_s3')->label('Upload to S3'),
+                    Toggle::make('upload_s3')->label($label('upload_s3')),
                     Group::make([
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Bucket')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            TextInput::make('s3_endpoint')->label('Endpoint')->placeholder('https://s3.example.com')
+                            TextInput::make('s3_endpoint')->label($label('s3_endpoint'))->placeholder('https://s3.example.com')
                                 ->helperText('Leave empty for AWS. For other providers, enter their S3 API URL, for example https://s3.example.com.')
                                 ->rules(['nullable', 'regex:/^https:\/\/[^\s\/?#@]+(?:\/[^\s?#]*)?$/D'])->validationMessages(['regex' => 'Enter the provider\'s https:// API URL, without a username or query.']),
-                            TextInput::make('s3_region')->label('Region')->placeholder('us-east-1'),
-                            TextInput::make('s3_bucket')->label('Bucket')->helperText('Must already exist.')
+                            TextInput::make('s3_region')->label($label('s3_region'))->placeholder('us-east-1'),
+                            TextInput::make('s3_bucket')->label($label('s3_bucket'))->helperText('Must already exist.')
                                 ->required(fn (Get $get) => (bool) $get('upload_s3'))->validationMessages(['required' => 'Enter the bucket name.']),
-                            TextInput::make('s3_prefix')->label('Folder in bucket')->required()
+                            TextInput::make('s3_prefix')->label($label('s3_prefix'))->required()
                                 ->helperText(fn () => 'Backups go to FOLDER/' . ($this->overview()['installation_uuid'] ?? 'INSTALLATION-ID') . '/. Changing it doesn\'t move existing backups.')
                                 ->rules(['string', 'regex:' . Settings::S3_PREFIX])
                                 ->validationMessages(['regex' => 'The folder can\'t contain "//", ".", ".." or "\\".']),
-                            Toggle::make('s3_path_style')->label('Path-style addressing')->helperText('Turn on for MinIO and some other S3-compatible providers.')->inline(false),
+                            Toggle::make('s3_path_style')->label($label('s3_path_style'))->helperText('Turn on for MinIO and some other S3-compatible providers.')->inline(false),
                         ]),
                         Group::make()->columns(1)->schema([
                             Text::make('Access keys')->weight(FontWeight::SemiBold)->columnSpanFull(),
@@ -158,7 +160,7 @@ trait BuildsSettingsForm
                         ]),
                         Group::make()->id('encryption')->columns(1)->schema([
                             Text::make('Encryption')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Toggle::make('s3_encryption')->label('Encrypt backups in S3')
+                            Toggle::make('s3_encryption')->label($label('s3_encryption'))
                                 ->helperText(fn () => $this->encryptionHelp()),
                             EmbeddedSchema::make('encryptionForm')
                                 ->visible(fn () => $this->keyState() === 'none')->visibleJs("\$get('s3_encryption')"),
@@ -166,7 +168,7 @@ trait BuildsSettingsForm
                                 Text::make(fn () => $this->recoveryKeySentence()),
                                 Actions::make(fn () => [...$this->recoveryKeyActions(), $this->rotateRecoveryKeyAction(), $this->discardRecoveryKeyAction()]),
                             ])->dense()->visible(fn () => $this->keyState() !== 'none')->visibleJs("\$get('s3_encryption')"),
-                            Checkbox::make('plaintext_offsite_acknowledged')->label('I understand backups in S3 won\'t be encrypted')
+                            Checkbox::make('plaintext_offsite_acknowledged')->label($label('plaintext_offsite_acknowledged'))
                                 ->helperText('They contain customer data, .env and APP_KEY. Give these keys access to this bucket only.')
                                 ->accepted(fn (Get $get) => (bool) $get('upload_s3') && !$get('s3_encryption'))
                                 ->validationMessages(['accepted' => 'Confirm this, or turn encryption on.'])
@@ -174,23 +176,17 @@ trait BuildsSettingsForm
                         ]),
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Keep in S3')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Grid::make(1)->schema($s3Policy('full', 'Full backups')),
-                            Grid::make(1)->schema($s3Policy('database', 'Database backups')),
+                            Grid::make(1)->schema($s3Policy('full')),
+                            Grid::make(1)->schema($s3Policy('database')),
                         ]),
                     ])->visibleJs("\$get('upload_s3')"),
                 ])),
 
-                Sheet::section('Cleanup')->id('cleanup')->schema(Sheet::contentRows([
-                    Toggle::make('automatic_retention')->label('Delete old backups')
-                        ->helperText('After each backup, deletes backups past Keep.'),
-                ])),
-
-                Sheet::section('Full backups need')->id('full-backup-requirements')->schema(Sheet::contentRows([
-                    Checkbox::make('full_host_assumptions_acknowledged')->label('Nothing but Paymenter writes to its database or files.')
-                        ->helperText('Only Paymenter\'s cron jobs pause during a full backup. Writes from other programs can leave a broken backup.'),
-                    Checkbox::make('no_concurrent_ddl_acknowledged')->label('No updates, extension installs or migrations while a backup runs.')
-                        ->helperText('A change to the database during a backup can make its copy unusable. This applies to both backup types.')
-                        ->extraFieldWrapperAttributes(['id' => 'before-backups-run']),
+                Sheet::section('Before backups run')->id('before-backups-run')->schema(Sheet::contentRows([
+                    Checkbox::make('full_host_assumptions_acknowledged')->label($label('full_host_assumptions_acknowledged'))
+                        ->helperText('Other programs can still write during a full backup and make it unusable.'),
+                    Checkbox::make('no_concurrent_ddl_acknowledged')->label($label('no_concurrent_ddl_acknowledged'))
+                        ->helperText('Changing the database structure can make the backup unusable.'),
                 ])),
 
                 Sheet::section('Advanced')->id('advanced')
@@ -198,27 +194,27 @@ trait BuildsSettingsForm
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Binary paths')->weight(FontWeight::SemiBold)->columnSpanFull(),
                             Text::make('An empty path uses the binary Backups detects.')->columnSpanFull(),
-                            $tool('python', 'Python 3'), $tool('php', 'PHP'), $tool('dump', 'mysqldump or mariadb-dump'),
-                            $tool('mysql', 'mysql or mariadb client'), $tool('tar', 'tar'), $tool('gzip', 'gzip'), $tool('gpg', 'GnuPG (gpg)'),
+                            $tool('python'), $tool('php'), $tool('dump'),
+                            $tool('mysql'), $tool('tar'), $tool('gzip'), $tool('gpg'),
                         ]),
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Time limits')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            $integer('capture_timeout', 'Backup time limit', 'seconds', 'Limits the database export, extension checks and file copy while cron jobs are paused.'),
-                            $integer('lock_timeout', 'Wait for running cron jobs', 'seconds', 'If a Paymenter cron job is running, wait this long before trying again next minute.'),
-                            $integer('billing_margin_seconds', 'Billing safety margin', 'seconds', 'Extra time kept clear before and after Paymenter\'s daily billing run.'),
-                            $integer('request_max_age', 'Queued task expiry', 'seconds', 'Tasks that haven\'t started after this long are dropped.'),
-                            $integer('s3_timeout', 'S3 timeout', 'seconds', 'Per request.'),
-                            $integer('s3_retries', 'S3 retries', 'attempts', 'Total attempts per request, including the first.'),
+                            $integer('capture_timeout', 'seconds', 'Limits the database export, extension checks and file copy while cron jobs are paused.'),
+                            $integer('lock_timeout', 'seconds', 'If a Paymenter cron job is running, wait this long before trying again next minute.'),
+                            $integer('billing_margin_seconds', 'seconds', 'Extra time kept clear before and after Paymenter\'s daily billing run.'),
+                            $integer('request_max_age', 'seconds', 'Tasks that haven\'t started after this long are dropped.'),
+                            $integer('s3_timeout', 'seconds', 'Per request.'),
+                            $integer('s3_retries', 'attempts', 'Total attempts per request, including the first.'),
                         ]),
                         Group::make()->columns(1)->schema([
                             Text::make('Lock files')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            $lineList('job_lock_paths', 'Lock files (override)', 'Leave empty to use the lock files your cron jobs use. One full path per line.'),
+                            $lineList('job_lock_paths', 'Leave empty to use the lock files your cron jobs use. One full path per line.'),
                         ]),
                         Group::make()->columns(['default' => 1, 'md' => 2])->visible(fn () => $this->initialized())->schema([
                             Text::make('Folders')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            $path('private_root', 'Data folder', 'Holds backup history, the installation ID and encrypted keys. Can\'t be changed after setup.')
+                            $path('private_root', 'Holds backup history, the installation ID and encrypted keys. Can\'t be changed after setup.')
                                 ->disabled()->visible(fn () => $this->initialized()),
-                            $lineList('extra_docroots', 'Other public web folders', 'Document roots of other sites on this account, one per line. Backups are never stored inside them.')
+                            $lineList('extra_docroots', 'Document roots of other sites on this account, one per line. Backups are never stored inside them.')
                                 ->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                         ]),
                     ])),

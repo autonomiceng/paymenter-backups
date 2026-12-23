@@ -25,7 +25,6 @@ final class Runtime
         'framework-store-context-invalid', 'database-connection-invalid', 'database-connection-failed', 'database-pdo-driver-unavailable',
         'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported',
         'document-roots-invalid', 'extension-uninstalled', 'installation-missing', 'installation-mismatch',
-        'maintenance-probe-credentials-invalid', 'maintenance-probe-origin-invalid', 'maintenance-probe-origin-mismatch',
         'native-secret-row-refused', 'private-file-invalid', 'private-pipe-required', 'private-root-invalid',
         'private-root-unavailable', 'unsupported-database', 'writer-failed', 'writer-timeout',
         'writer-process-failed', 'writer-output-invalid', 'writer-exited-without-output',
@@ -300,17 +299,14 @@ PYTHON;
         proc_close($process);
     }
 
-    /** Merge requested namespaces under one private credential flock. Null keeps saved values. */
+    /** Save settings and, when given, S3 keys together. Null keeps the saved keys. */
     public static function saveConfiguration(array $settings, ?array $credentials = null): array
     {
         $input = ['settings' => $settings ?: new \stdClass];
         $databaseContext = self::databaseConnectionContext();
         $input['_database_connection'] = $databaseContext;
         $input['_framework_context'] = FrameworkStores::capture(app('config'));
-        if ($credentials !== null) {
-            $input['credentials'] = $credentials['s3'] ?? null;
-            $input['maintenance_probe_credentials'] = $credentials['site'] ?? null;
-        }
+        if ($credentials !== null) { $input['credentials'] = $credentials; }
         $actor = \Illuminate\Support\Facades\Auth::id();
         if ($actor !== null) { $input['_actor'] = (int) $actor; }
         $arguments = self::engine(['config', 'set'], $databaseContext);
@@ -321,7 +317,7 @@ PYTHON;
                 false, $settings['extra_docroots'] ?? []);
         }
         $process = new Process($arguments, base_path(), self::safeEnvironment(), json_encode($input, JSON_THROW_ON_ERROR));
-        // Finite bridge/native/probe phases and rollback can outlive the ordinary
+        // Finite bridge/native phases and rollback can outlive the ordinary
         // status timeout. A killed writer is an unknown outcome, never "not saved".
         $process->setTimeout(300);
         try { $process->run(); }
@@ -360,7 +356,7 @@ PYTHON;
     {
         // Internal native finalizer owns both inherited flocks and native row
         // locks. Read committed rows in the cold child; it writes only secrets.
-        $process = new Process([PHP_BINARY, __DIR__ . '/bridge.php', 'credentials-merge', '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', $root],
+        $process = new Process([PHP_BINARY, __DIR__ . '/bridge.php', 'credentials-write', '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', $root],
             base_path(), self::safeEnvironment(), json_encode(['database_connection' => self::databaseConnectionContext(), 'framework_context' => FrameworkStores::validateContext($frameworkContext ?? FrameworkStores::capture(app('config'))), 'payload' => $input], JSON_THROW_ON_ERROR));
         $process->setTimeout(30);
         try { $process->run(); }
@@ -443,10 +439,10 @@ PYTHON;
         return $result;
     }
 
-    public static function credentials(array $input, bool $maintenanceProbe = false): void
+    public static function credentials(array $input): void
     {
         // Secrets never create private storage; Save settings does that first.
-        $process = new Process([self::php(), __DIR__ . '/bridge.php', $maintenanceProbe ? 'maintenance-probe-credentials-write' : 'credentials-write', '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', self::privateRoot()], base_path(), self::safeEnvironment(), json_encode(['database_connection' => self::databaseConnectionContext(), 'framework_context' => FrameworkStores::capture(app('config')), 'payload' => $input], JSON_THROW_ON_ERROR));
+        $process = new Process([self::php(), __DIR__ . '/bridge.php', 'credentials-write', '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', self::privateRoot()], base_path(), self::safeEnvironment(), json_encode(['database_connection' => self::databaseConnectionContext(), 'framework_context' => FrameworkStores::capture(app('config')), 'payload' => $input], JSON_THROW_ON_ERROR));
         $process->setTimeout(10);
         $process->run();
         if (!$process->isSuccessful()) {

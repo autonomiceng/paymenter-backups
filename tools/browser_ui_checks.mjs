@@ -239,7 +239,7 @@ try {
       const text = await setup.innerText();
       assert.doesNotMatch(text, /need \d+ (items|changes)/, 'Setup counts items instead of naming them');
       assert.match(text, /schedule:run|\/usr\/local\/bin\/php \/opt\/paymenter\/scheduler\.php/, 'Setup does not give the cron line');
-      const full = setup.locator('.backups-group-title').filter({hasText: /^Full backups only$/});
+      const full = setup.getByText('Full backups only', {exact: true});
       assert.equal(await full.count(), 1);
       // Only blocked types get Setup groups; a ready database type lives in Checks.
       const checks = page.locator('[id="checks"] li.domains-panel-step');
@@ -340,21 +340,20 @@ try {
       assert(functionText && functionText.includes('"$@"'), 'Shell function argument quoting missing');
       return {commands: await commands.count(), clipboardVerified: true, actualKeyboardAndClickCopy: true};
     });
-    await check('help stays inline and the retired site password section stays absent', async () => {
+    await check('help stays inline', async () => {
       for (const viewport of [{width:1440,height:1000}, {width:390,height:844}]) {
         const client = await login(metadata.admin_email, viewport); await load(client, 'Settings');
         assert.equal(await client.getByRole('button', {name: /^Help for /}).count(), 0, 'A field still opens a help dialog');
-        assert.equal(await client.getByLabel('Backup folder', {exact:true}).count(), 1);
-        const heading = client.getByRole('heading', {name:'Site password (HTTP Basic)',exact:true});
-        assert.equal(await heading.count(), 0, 'Obsolete Site password section rendered');
+        assert.equal(await field(client, 'local_path').and(client.getByLabel(/\S/)).count(), 1);
         await shot(client, viewport.width < 640 ? 'mobile-settings-inline-help' : 'desktop-settings-inline-help');
         await client.context().close();
       }
     });
-    await check('settings and create-backup mode explanations', async () => {
+    await check('named schedule controls and create-backup mode explanations', async () => {
       await load(page, 'Settings');
-      assert.match(await page.locator('main').innerText(), /maintenance page|site pauses/i);
-      assert.match(await page.locator('main').innerText(), /stays online/i);
+      for (const key of ['full_schedule', 'database_schedule']) {
+        await visible(field(page, key).and(page.getByRole('combobox', {name: /\S/})), true);
+      }
       for (const tab of ['Backups', 'Settings', 'Help']) {
         await load(page, tab); await livewire(page, () => page.getByRole('button', {name: 'Create backup', exact: true}).first().click());
         const dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name: 'Create backup', exact: true}).waitFor();
@@ -403,7 +402,9 @@ try {
         await field(page, 's3_endpoint').fill(invalid === 'endpoint' ? 'http://fake.example.invalid?query=bad' : 'https://fake.example.invalid');
         await field(page, 's3_prefix').fill(invalid === 'prefix' ? '../wrong' : 'fixture');
         await setToggle(page, field(page, 's3_encryption'), false);
-        await page.getByRole('checkbox', {name: 'I understand backups in S3 won\'t be encrypted', exact: true}).setChecked(invalid !== 'acknowledgement');
+        await field(page, 'plaintext_offsite_acknowledged')
+          .and(page.getByRole('checkbox', {name: "I understand backups in S3 won't be encrypted", exact: true}))
+          .setChecked(invalid !== 'acknowledgement');
         await save(page); await unchanged(before);
         assert.match(await page.locator('main').innerText(), /https:\/\/ API URL|can't contain|Confirm this/i);
       }
@@ -428,7 +429,7 @@ try {
         await uploadToS3(page);
         await selectedOption(page, field(page,'s3_retention_policy_database'), policy);
         await field(page,'s3_bucket').fill('fake-browser-bucket'); await setToggle(page, field(page, 's3_encryption'), false);
-        await page.getByRole('checkbox',{name:'I understand backups in S3 won\'t be encrypted',exact:true}).check();
+        await field(page, 'plaintext_offsite_acknowledged').check();
         await field(page,key).fill('0'); await save(page); await unchanged(before);
         assert.match(await page.locator('main').innerText(),/at least 1|greater than zero/i);
       }
@@ -446,7 +447,7 @@ try {
       }
       await field(page, 's3_bucket').fill('fake-browser-bucket');
       await setToggle(page, field(page, 's3_encryption'), false);
-      await page.getByRole('checkbox', {name: 'I understand backups in S3 won\'t be encrypted', exact: true}).check();
+      await field(page, 'plaintext_offsite_acknowledged').check();
       const access = page.locator('[id="s3KeysForm.access_key"]'); const secret = page.locator('[id="s3KeysForm.secret_key"]');
       const canary = 'FAKE-BROWSER-SECRET-CANARY-42'; await access.fill(canary);
       await selectedOption(page, field(page, 's3_retention_policy_full'), 'count');
@@ -490,11 +491,6 @@ try {
       assert.equal(await page.getByText('Keys saved.', {exact: true}).isVisible(), false, 'Keys remain configured after removal');
       // Turn uploads off again so later phases start from local storage.
       await load(page, 'Settings'); await checked(page, field(page, 'upload_s3'), false); await visible(field(page, 's3_bucket'), false); await save(page);
-      // Online capture retired the Site password section for every application URL.
-      await load(page, 'Settings');
-      const heading = page.getByRole('heading', {name:'Site password (HTTP Basic)',exact:true});
-      assert.equal(await heading.count(), 0, 'Obsolete Site password section rendered');
-      assert.equal(await page.locator('[id="siteAccessForm.username"]').count(), 0, 'Obsolete Site password form rendered');
     });
   }
   if (phase === 'secrets' || phase === 'recovery' || phase === 'all') {
@@ -774,14 +770,17 @@ try {
       const retrieve = await newRequest(before, 'retrieve'); const runId = retrieve.arguments.run_id; assert.equal(runId, captureId);
       await assert.rejects(stat(await archivePath(runId)), {code:'ENOENT'});
       await control('worker', ['--request-id', retrieve.request_id]); await load(page);
-      assert.equal((await requests()).find(item => item.request_id === retrieve.request_id).status, 'complete');
+      const retrieved = (await requests()).find(item => item.request_id === retrieve.request_id);
+      assert.equal(retrieved.status, 'complete');
       const link = page.locator(`a[href$="/${runId}"]`); await link.waitFor();
       const downloading = page.waitForEvent('download'); void downloading.catch(() => {}); await link.click();
       const download = await downloading; assert.equal(await download.failure(), null);
       const file = path.join(output, 's3-retrieved.tar.gz'); await download.saveAs(file);
       assert.deepEqual(await readFile(file), await readFile(await archivePath(runId)));
       await menu(page, await findRow(page, runId), 'Details');
-      assert.match(await page.locator('.fi-modal.fi-modal-open').innerText(), /Downloaded copy kept until/);
+      const deadlines = await page.locator('.fi-modal.fi-modal-open time[datetime]:visible')
+        .evaluateAll(times => times.map(time => Date.parse(time.dateTime)));
+      assert(deadlines.includes(Math.floor(retrieved.result.download_available_until) * 1000), 'Details omit the retrieved copy expiry');
       await shot(page, 's3-retrieved-details'); await closeDialog(page);
       await load(page, 'Settings'); await field(page, 'retention_keep_database').fill('1');
       await selectedOption(page, field(page, 's3_retention_policy_database'), 'count');

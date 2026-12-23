@@ -30,7 +30,7 @@ final class Settings
         // Confirmations
         'full_host_assumptions_acknowledged' => false, 'no_concurrent_ddl_acknowledged' => false,
         // Advanced
-        'capture_timeout' => 300, 'drain_seconds' => 30, 'lock_timeout' => 15, 'billing_margin_seconds' => 120, 'billing_guard_max_age' => 180,
+        'capture_timeout' => 300, 'lock_timeout' => 15, 'billing_margin_seconds' => 120,
         'request_max_age' => 86400, 's3_timeout' => 30, 's3_retries' => 3,
         'job_lock_paths' => [], 'extra_docroots' => [], 'private_root' => '',
         'python' => '', 'php' => '', 'dump' => '', 'mysql' => '', 'tar' => '', 'gzip' => '', 'gpg' => '',
@@ -49,7 +49,7 @@ final class Settings
 
     /** The engine requires these integers to be greater than zero; the rest may be zero. */
     public const POSITIVE = [
-        'local_byte_budget', 'capture_timeout', 'billing_guard_max_age', 'request_max_age', 's3_timeout', 's3_retries',
+        'local_byte_budget', 'capture_timeout', 'request_max_age', 's3_timeout', 's3_retries',
         'retention_keep_full', 'retention_keep_database', 's3_retention_keep_full', 's3_retention_days_full',
         's3_retention_keep_database', 's3_retention_days_database', 'database_every_hours',
         'retention_keep', 's3_retention_keep', 's3_retention_days',
@@ -77,71 +77,37 @@ final class Settings
         's3_retention_policy' => self::S3_POLICIES,
     ];
 
-    /** Internal setting metadata for native audited CLI writes. */
+    /** Each setting's label, then the heading it stands under where the label needs one. The page and messages read both here. */
     public const LABELS = [
-        'settings_version' => ['Settings version', 'Set by the Backups page. 1 keeps 0.3 behaviour until settings are saved there once.'],
-        'full_schedule' => ['Full backups', 'off, daily or weekly.'],
-        'full_time' => ['Full backup time', '24-hour time, HH:MM.'],
-        'full_weekdays' => ['Full backup days', 'JSON list of day numbers, Monday 0 to Sunday 6. Example: [6]'],
-        'database_schedule' => ['Database backups', 'off, hourly, daily or weekly.'],
-        'database_every_hours' => ['Database backups every (hours)', 'For hourly: 1, 2, 3, 4, 6, 8 or 12.'],
-        'database_minute' => ['Database backup minute', 'For hourly: minute past the hour, 0 to 59.'],
-        'database_time' => ['Database backup time', 'For daily or weekly: 24-hour time, HH:MM.'],
-        'database_weekdays' => ['Database backup days', 'JSON list of day numbers, Monday 0 to Sunday 6.'],
-        'schedule_timezone' => ['Time zone', 'For example UTC or Europe/Berlin. UTC avoids daylight-saving gaps.'],
-        'keep_local' => ['Keep backups on this server', 'Keep backups on this server, or at least one of this and Upload to S3.'],
-        'upload_s3' => ['Upload to S3', 'Upload each backup to the S3 bucket below.'],
-        'retention_keep_full' => ['Full backups to keep on this server', 'The newest verified backup is always kept.'],
-        'retention_keep_database' => ['Database backups to keep on this server', 'The newest verified backup is always kept.'],
-        's3_retention_policy_full' => ['Keep full backups in S3', 'local-count, count, age or keep-all.'],
-        's3_retention_keep_full' => ['Full backups to keep in S3', 'Used by the count policy.'],
-        's3_retention_days_full' => ['Days to keep full backups in S3', 'Used by the age policy. The newest backup in S3 is always kept.'],
-        's3_retention_policy_database' => ['Keep database backups in S3', 'local-count, count, age or keep-all.'],
-        's3_retention_keep_database' => ['Database backups to keep in S3', 'Used by the count policy.'],
-        's3_retention_days_database' => ['Days to keep database backups in S3', 'Used by the age policy. The newest backup in S3 is always kept.'],
-        'automatic_retention' => ['Delete old backups automatically', 'After each backup, delete backups beyond the numbers to keep.'],
-        'local_path' => ['Backup directory', 'Full path. Leave empty for the default, DATA_DIR/backups.'],
-        'local_byte_budget' => ['Backup space limit (bytes)', 'New backups stop when backups on this server reach this size.'],
-        'minimum_free_bytes' => ['Minimum free disk space (bytes)', 'Backups stop if the disk would drop below this.'],
-        's3_region' => ['S3 region', 'For example us-east-1.'],
-        's3_bucket' => ['S3 bucket', 'Bucket name. It must already exist.'],
-        's3_endpoint' => ['S3 endpoint', 'Leave empty for AWS. Other providers need their https:// API URL.'],
-        's3_prefix' => ['S3 folder in bucket', 'Backups go to FOLDER/INSTALLATION-ID/.'],
-        's3_path_style' => ['S3 path-style addressing', 'Turn on for MinIO and some other S3-compatible providers.'],
-        's3_encryption' => ['Encrypt backups in S3', 'Uploads need a saved recovery key. Set it up on the Backups page.'],
-        'plaintext_offsite_acknowledged' => ['Unencrypted S3 backups confirmed', 'Needed only with encryption off. Backups hold customer data, .env and APP_KEY.'],
-        'full_host_assumptions_acknowledged' => ['No other writers', 'Confirm no other program writes to Paymenter\'s database or files.'],
-        'no_concurrent_ddl_acknowledged' => ['No updates during backups', 'Confirm Paymenter isn\'t updated and no migrations run during a backup.'],
-        'capture_timeout' => ['Backup time limit (seconds)', 'Longest the database export and file copy may take. Greater than zero.'],
-        'drain_seconds' => ['Wait for open requests (seconds)', 'After maintenance mode starts, wait this long for page loads to finish.'],
-        'lock_timeout' => ['Wait for running cron jobs (seconds)', 'If a Paymenter cron job is running, wait this long before trying next minute.'],
-        'billing_margin_seconds' => ['Billing safety margin (seconds)', 'Extra time kept clear before and after Paymenter\'s daily billing run.'],
-        'billing_guard_max_age' => ['Billing time check max age (seconds)', 'Full backups need the cron job to have recorded the billing time within this.'],
-        'request_max_age' => ['Queued task expiry (seconds)', 'Tasks that haven\'t started after this long are dropped. Greater than zero.'],
-        's3_timeout' => ['S3 timeout (seconds)', 'Per request. Greater than zero.'],
-        's3_retries' => ['S3 retries', 'Total attempts per request, including the first.'],
-        'job_lock_paths' => ['Lock files override', 'JSON list. Leave [] to use the lock files your cron jobs use.'],
-        'extra_docroots' => ['Other public web folders', 'JSON list of full paths that other sites on this account serve.'],
-        'private_root' => ['Data directory', 'Full path. Leave empty for paymenter-backups-private next to Paymenter.'],
-        'python' => ['Python 3 binary', 'Full path. Leave empty to detect.'],
-        'php' => ['PHP binary', 'Full path. Leave empty to detect.'],
-        'dump' => ['mysqldump or mariadb-dump binary', 'Full path. Leave empty to detect.'],
-        'mysql' => ['mysql or mariadb client binary', 'Full path. Leave empty to detect.'],
-        'tar' => ['tar binary', 'Full path to GNU tar. Leave empty to detect.'],
-        'gzip' => ['gzip binary', 'Full path. Leave empty to detect.'],
-        'gpg' => ['GnuPG (gpg) binary', 'Full path. Leave empty to detect.'],
-        'enabled' => ['Legacy: automatic backups', 'Read until settings are saved on the Backups page.'],
-        'mode' => ['Legacy: backup type', 'Read until settings are saved on the Backups page. Also the CLI default.'],
-        'destination' => ['Legacy: storage', 'Read until settings are saved on the Backups page.'],
-        'schedule_frequency' => ['Legacy: frequency', null],
-        'schedule_time' => ['Legacy: time', '24-hour time, HH:MM.'],
-        'schedule_weekdays' => ['Legacy: days for weekly backups', 'JSON list of day numbers, Monday 0 to Sunday 6. Example: [0,3]'],
-        'retention_keep' => ['Legacy: backups to keep', 'Read until settings are saved on the Backups page.'],
-        's3_retention_policy' => ['Legacy: keep in S3', null],
-        's3_retention_keep' => ['Legacy: backups to keep in S3', null],
-        's3_retention_days' => ['Legacy: days to keep in S3', null],
-        'cooperative_writers_acknowledged' => ['Legacy: no other writers', null],
-        'external_state_acknowledged' => ['Legacy: no outside data', null],
+        'settings_version' => ['Settings version'],
+        'full_schedule' => ['Frequency', 'Full backups'], 'full_time' => ['At', 'Full backups'], 'full_weekdays' => ['On these days', 'Full backups'],
+        'database_schedule' => ['Frequency', 'Database backups'], 'database_every_hours' => ['Interval', 'Database backups'],
+        'database_minute' => ['At minute', 'Database backups'], 'database_time' => ['At', 'Database backups'], 'database_weekdays' => ['On these days', 'Database backups'],
+        'schedule_timezone' => ['Time zone'],
+        'keep_local' => ['Keep backups here'], 'local_path' => ['Backup folder'],
+        'local_byte_budget' => ['Space limit'], 'minimum_free_bytes' => ['Keep free'],
+        'automatic_retention' => ['Delete old backups'],
+        'retention_keep_full' => ['Full backups to keep'], 'retention_keep_database' => ['Database backups to keep'],
+        'upload_s3' => ['Upload to S3'],
+        's3_endpoint' => ['Endpoint', 'S3'], 's3_region' => ['Region', 'S3'], 's3_bucket' => ['Bucket', 'S3'], 's3_prefix' => ['Folder in bucket', 'S3'],
+        's3_path_style' => ['Path-style addressing', 'S3'],
+        's3_encryption' => ['Encrypt backups in S3'], 'plaintext_offsite_acknowledged' => ['I understand backups in S3 won\'t be encrypted'],
+        's3_retention_policy_full' => ['Full backups', 'Keep in S3'], 's3_retention_policy_database' => ['Database backups', 'Keep in S3'],
+        's3_retention_keep_full' => ['Backups to keep in S3', 'Full backups'], 's3_retention_keep_database' => ['Backups to keep in S3', 'Database backups'],
+        's3_retention_days_full' => ['Days to keep in S3', 'Full backups'], 's3_retention_days_database' => ['Days to keep in S3', 'Database backups'],
+        'full_host_assumptions_acknowledged' => ['During full backups, only Paymenter writes to its database or files'],
+        'no_concurrent_ddl_acknowledged' => ['No updates, extension installs or migrations during either type of backup'],
+        'python' => ['Python 3'], 'php' => ['PHP'], 'dump' => ['mysqldump or mariadb-dump'], 'mysql' => ['mysql or mariadb client'],
+        'tar' => ['tar'], 'gzip' => ['gzip'], 'gpg' => ['GnuPG (gpg)'],
+        'capture_timeout' => ['Backup time limit'], 'lock_timeout' => ['Wait for running cron jobs'],
+        'billing_margin_seconds' => ['Billing safety margin'],
+        'request_max_age' => ['Queued task expiry'], 's3_timeout' => ['S3 timeout'], 's3_retries' => ['S3 retries'],
+        'job_lock_paths' => ['Lock files (override)'], 'private_root' => ['Data folder'], 'extra_docroots' => ['Other public web folders'],
+        'enabled' => ['Automatic backups', '0.3'], 'mode' => ['Backup type', '0.3'], 'destination' => ['Storage', '0.3'],
+        'schedule_frequency' => ['Frequency', '0.3'], 'schedule_time' => ['Time', '0.3'], 'schedule_weekdays' => ['Days', '0.3'],
+        'retention_keep' => ['Backups to keep', '0.3'], 's3_retention_policy' => ['Keep in S3', '0.3'],
+        's3_retention_keep' => ['Backups to keep in S3', '0.3'], 's3_retention_days' => ['Days to keep in S3', '0.3'],
+        'cooperative_writers_acknowledged' => ['No other writers', '0.3'], 'external_state_acknowledged' => ['No outside data', '0.3'],
     ];
 
     /** JSON list of weekday integers 0-6. */
@@ -211,20 +177,11 @@ final class Settings
         return [];
     }
 
-    public static function fields(): array
+    /** A setting's label with its heading, for a sentence away from its field. */
+    public static function name(string $key): string
     {
-        $fields = [];
-        foreach (self::DEFAULTS as $key => $default) {
-            $type = is_bool($default) ? 'checkbox' : (isset(self::SELECTS[$key]) ? 'select' : (is_int($default) ? 'number' : 'text'));
-            [$label, $help] = self::LABELS[$key];
-            $field = ['name' => $key, 'type' => $type, 'label' => $label, 'default' => is_array($default) ? json_encode($default) : $default, 'encrypted' => false];
-            if ($help !== null) { $field['description'] = $help; }
-            if (isset(self::SELECTS[$key])) { $field['options'] = self::SELECTS[$key]; }
-            elseif (is_int($default)) { $field['min_value'] = in_array($key, self::POSITIVE, true) ? 1 : 0; }
-            if ($rules = self::rules($key)) { $field['validation'] = $rules; }
-            $fields[] = $field;
-        }
-        return $fields;
+        [$label, $heading] = self::LABELS[$key] + [1 => null];
+        return $heading === null ? $label : $label . ' (' . $heading . ')';
     }
 
     /**

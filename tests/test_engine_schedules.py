@@ -1476,4 +1476,4 @@ class ToolTests(PrivateFixture):
     def test_php_combined_validation_preservation_and_no_partial_mutation(self):
         result = subprocess.run([PHP, str(ROOT / 'tests/integration/credential_input_checks.php')], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['checks'], 8)
+        self.assertEqual(json.loads(result.stdout)['checks'], 6)

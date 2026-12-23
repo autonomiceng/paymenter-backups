@@ -722,27 +722,12 @@ class AdmissionChecks(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
 
-    def test_full_capture_is_not_blocked_by_unused_basic_credentials(self):
-        credentials = {"origin": "https://first.invalid", "username": "fake-user", "password": "fake-password"}
-        for url in ("http://first.invalid", "https://second.invalid",
-                "https://[::ffff:127.0.0.1]", "https://é.invalid"):
-            with self.subTest(app_url=url):
-                envelope = copy.deepcopy(self.fixture.envelope)
-                envelope["maintenance_probe_credentials"] = credentials
-                envelope["framework"]["app_url"] = url
-                self.assertFalse(any(code.startswith("maintenance-probe-")
-                                     for code in engine.plan(self.fixture.state, envelope)["admission_errors"]))
+    def test_full_capture_never_enters_maintenance(self):
         with patch.object(engine, "run", wraps=engine.run) as processes:
-            journal = engine.capture(self.fixture.state, envelope)
+            journal = engine.capture(self.fixture.state, copy.deepcopy(self.fixture.envelope))
         self.assertTrue(journal["local_complete"])
         self.assertFalse(any("down" in call.args[0] for call in processes.call_args_list))
         self.assertFalse((self.fixture.app / "storage/framework/down").exists())
-
-    def test_database_only_capture_is_not_blocked_by_unused_basic_credentials(self):
-        envelope = copy.deepcopy(self.fixture.envelope)
-        envelope["settings"]["mode"] = "database-online"
-        envelope["maintenance_probe_credentials"] = {"origin": "https://first.invalid", "username": "fake-user", "password": "fake-password"}
-        self.assertFalse(any(code.startswith("maintenance-probe-") for code in engine.plan(self.fixture.state, envelope)["admission_errors"]))
 
     def test_busy_scheduler_refuses_configuration_before_any_native_write(self):
         args = types.SimpleNamespace(php=self.fixture.envelope["tools"]["php"])
@@ -761,18 +746,6 @@ class AdmissionChecks(unittest.TestCase):
             native_writer.assert_not_called()
         self.assertGreaterEqual(now - started, 9.9)
         self.assertLess(now - started, 12)
-
-    def test_credentials_rechecked_against_locked_origin_before_any_save(self):
-        locked = copy.deepcopy(self.fixture.envelope)
-        locked["framework"]["app_url"] = "https://second.invalid"
-        credentials = {"origin": "https://first.invalid", "username": "fake-user", "password": "fake-password"}
-        args = types.SimpleNamespace(php=self.fixture.envelope["tools"]["php"])
-        with patch.object(cli, "bridge", return_value=locked) as bridge, \
-                patch.object(cli, "run_native_writer") as native_writer:
-            with self.assertRaisesRegex(BackupError, "maintenance-probe-origin-mismatch"):
-                cli.set_config(args, self.fixture.state, {"maintenance_probe_credentials": credentials})
-            self.assertEqual(bridge.call_count, 1)
-            native_writer.assert_not_called()
 
     def test_failed_packaging_removes_owned_temporary_payload_but_keeps_journal(self):
         envelope = copy.deepcopy(self.fixture.envelope)

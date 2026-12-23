@@ -195,9 +195,9 @@ class LauncherTests(unittest.TestCase):
             systemd_locks(self.app, [self.lock], {"systemctl": "/usr/bin/true"})
 
     def test_web_origin_preserves_ipv6_brackets_and_http_default_port(self):
-        self.assertEqual(web_origin("http://[0:0:0:0:0:0:0:1]:80/base", allow_http=True), "http://[::1]")
-        self.assertEqual(web_origin("http://example.com:443/base", allow_http=True), "http://example.com:443")
+        self.assertEqual(web_origin("http://[0:0:0:0:0:0:0:1]:80/base"), "http://[::1]")
+        self.assertEqual(web_origin("http://example.com:443/base"), "http://example.com:443")
         self.assertEqual(web_origin("https://EXAMPLE.com:443/base"), "https://example.com")
         for url in ("https://example.com.", "https://éxample.com", "https://user@example.com", "https://example.com?query"):
-            with self.subTest(url=url), self.assertRaisesRegex(BackupError, "maintenance-probe-origin-invalid"):
-                web_origin(url, allow_http=True)
+            with self.subTest(url=url):
+                self.assertIsNone(web_origin(url))

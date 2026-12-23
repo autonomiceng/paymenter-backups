@@ -34,9 +34,7 @@ final class ConfigSetCommand extends Command
                 unset($input['_framework_context']);
             }
             if (!$this->option('restore') && !$this->option('finalize')) {
-                $fields = array_column(Settings::fields(), null, 'name');
-                $unknown = array_values(array_diff(array_map('strval', array_keys($input)), array_keys($fields)));
-                if ($unknown) {
+                if (array_diff_key($input, Settings::DEFAULTS)) {
                     $writerCause = 'unrecognized';
                     throw new \RuntimeException('config-invalid');
                 }
@@ -46,14 +44,12 @@ final class ConfigSetCommand extends Command
                         $writerCause = 'validation:' . $writerField . ':scalar';
                         throw new \RuntimeException('config-invalid');
                     }
-                    if (!empty($fields[$key]['validation'])) {
-                        try {
-                            \Illuminate\Support\Facades\Validator::make([$key => $value], [$key => $fields[$key]['validation']])->validate();
-                        } catch (\Illuminate\Validation\ValidationException $error) {
-                            $writerField = self::safeInputKey($key);
-                            $writerCause = self::validationCause($error, $key);
-                            throw $error;
-                        }
+                    try {
+                        \Illuminate\Support\Facades\Validator::make([$key => $value], [$key => Settings::rules($key)])->validate();
+                    } catch (\Illuminate\Validation\ValidationException $error) {
+                        $writerField = self::safeInputKey($key);
+                        $writerCause = self::validationCause($error, $key);
+                        throw $error;
                     }
                 }
             }
@@ -132,8 +128,8 @@ final class ConfigSetCommand extends Command
                 return self::FAILURE;
             }
             $code = in_array($error->getMessage(), ['busy', 'config-coordination-required', 'config-save-incomplete', 'config-changed',
-                'config-save-outcome-unknown', 'credentials-unreadable', 'credentials-invalid', 'maintenance-probe-credentials-invalid',
-                'maintenance-probe-origin-invalid', 'maintenance-probe-origin-mismatch', 'installation-missing', 'installation-mismatch',
+                'config-save-outcome-unknown', 'credentials-unreadable', 'credentials-invalid',
+                'installation-missing', 'installation-mismatch',
                 'private-file-invalid', 'private-root-invalid', 'billing-settings-unreadable', 'extension-uninstalled',
                 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed',
                 'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported',

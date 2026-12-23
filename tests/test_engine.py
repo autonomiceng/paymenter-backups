@@ -49,7 +49,7 @@ class Fixture(unittest.TestCase):
         (self.app / ".env").write_text("APP_KEY=fixture-canary-key\nDB_PASSWORD=fixture-canary-password\n")
         (self.app / "artisan").write_text("fixture")
         self.state = State(self.app, self.base / "private")
-        self.settings = dict(DEFAULTS, minimum_free_bytes=0, drain_seconds=0,
+        self.settings = dict(DEFAULTS, minimum_free_bytes=0,
                              capture_timeout=10, no_concurrent_ddl_acknowledged=True,
                              cooperative_writers_acknowledged=True, external_state_acknowledged=True)
         self.envelope = {"app": str(self.app), "settings": self.settings,
@@ -141,9 +141,8 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
                         "    except BlockingIOError: pass\n"
                         "    else: raise AssertionError('backup lost its job lock')\n"
                         f"with open({str(count)!r},'a') as stream: stream.write('dump\\n')\n")
-        # Maintenance driver/probe settings are no longer capture prerequisites.
+        # The maintenance driver is no capture prerequisite.
         self.envelope["framework"]["maintenance_driver"] = "cache"
-        self.envelope["maintenance_probe_credentials"] = {"origin": "https://old.invalid"}
         journal = capture(self.state, self.envelope)
         self.assertTrue(journal["local_complete"])
         self.assertEqual(count.read_text(), "dump\n")

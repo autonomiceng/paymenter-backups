@@ -26,7 +26,7 @@ PARAMETERS = {'scheme': 'pbkdf2-hmac-sha256-v1', 'salt': 'ab' * 32, 'iterations'
 HARNESS = r'''<?php
 umask(0077);
 require $argv[1] . '/extension/Backups/PrivateStore.php';
-require $argv[1] . '/extension/Backups/ProbeCredentials.php';
+require $argv[1] . '/extension/Backups/CredentialInput.php';
 require $argv[1] . '/extension/Backups/ArchiveEncryption.php';
 use Paymenter\Extensions\Others\Backups\PrivateStore;
 class Encrypter {
@@ -88,6 +88,11 @@ if (str_starts_with($verb, 'fixture-')) {
         $stored = PrivateStore::read($root . '/credentials.json');
         $encrypter = new Encrypter(str_repeat($input['key'] ?? 'a', 32), 'AES-256-CBC');
         echo $encrypter->decryptString($stored['payload']); exit;
+    }
+    if ($verb === 'fixture-store') {
+        $stored = PrivateStore::read($root . '/credentials.json');
+        $stored['payload'] = (new Encrypter(str_repeat('a', 32), 'AES-256-CBC'))->encryptString(json_encode($input['values'], JSON_THROW_ON_ERROR));
+        PrivateStore::atomic($root . '/credentials.json', $stored); echo '{"ok":true}'; exit;
     }
     if ($verb === 'fixture-corrupt-namespace') {
         $stored = PrivateStore::read($root . '/credentials.json');
@@ -252,23 +257,18 @@ class ArchiveKeyTests(unittest.TestCase):
         record = self.call('fixture-read')['archive_encryption']['keys'][pending['fingerprint']]
         self.assertIsNone(record['acknowledgement'])
 
-    def test_namespace_transactions_preserve_s3_and_probe(self):
-        probe = {'origin': 'https://example.test', 'username': 'fake-user', 'password': 'fake-password'}
-        with ThreadPoolExecutor(max_workers=3) as workers:
+    def test_namespace_transactions_preserve_s3(self):
+        with ThreadPoolExecutor(max_workers=2) as workers:
             futures = [workers.submit(self.call, 'credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'}),
-                       workers.submit(self.call, 'maintenance-probe-credentials-write', probe),
                        workers.submit(self.call, 'archive-key-generate')]
             results = [future.result() for future in futures]
         payload = self.call('fixture-read')
         self.assertEqual(payload['access_key'], 'fake-access')
-        self.assertEqual(payload['maintenance_probe']['username'], 'fake-user')
-        self.assertEqual(payload['archive_encryption']['pending_fingerprint'], results[2]['fingerprint'])
+        self.assertEqual(payload['archive_encryption']['pending_fingerprint'], results[1]['fingerprint'])
         self.call('credentials-write', {'clear': True})
         payload = self.call('fixture-read')
         self.assertNotIn('access_key', payload)
-        self.assertIn('maintenance_probe', payload)
         self.assertIn('archive_encryption', payload)
-        self.call('maintenance-probe-credentials-write', {'clear': True})
         self.call('archive-key-discard-pending')
         self.assertEqual(self.call('fixture-read')['archive_encryption']['keys'], {})
 

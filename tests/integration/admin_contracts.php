@@ -52,7 +52,7 @@ try {
         if (!$condition) { throw new RuntimeException($message); }
     }
     $selected = $argv[2] ?? 'all';
-    testCheck(in_array($selected, ['all', 'permission', 'validation', 'credentials', 'recovery_key', 'cron_fallback', 'basic_states', 'root', 'baseline', 'repair', 'cli_config', 'download', 'download_anchor', 'delete_gate', 'modals', 'field_help', 'presentation', 'render_performance', 'first_use', 'runtime'], true), 'Unknown test phase');
+    testCheck(in_array($selected, ['all', 'permission', 'validation', 'credentials', 'recovery_key', 'cron_fallback', 'root', 'baseline', 'repair', 'cli_config', 'download', 'download_anchor', 'delete_gate', 'modals', 'field_help', 'presentation', 'render_performance', 'first_use', 'runtime'], true), 'Unknown test phase');
     function testPhase(string $name): bool {
         global $selected;
         return $selected === 'all' || $selected === $name;
@@ -72,9 +72,6 @@ try {
     function testSecretReset($page): void {
         foreach (['access_key', 'secret_key', 'session_token'] as $key) {
             testCheck(empty($page->get('s3Keys')[$key]), 'An S3 input returned in Livewire state');
-        }
-        foreach (['username', 'password'] as $key) {
-            testCheck(empty($page->get('siteAccess')[$key]), 'A site password input returned in Livewire state');
         }
         testCheck(empty($page->get('encryptionInput')['passphrase'] ?? null), 'A passphrase returned in Livewire state');
         testCheck(!str_contains($page->html(), 'TEST-SECRET-CANARY'), 'Secret canary returned in rendered response');
@@ -216,14 +213,14 @@ try {
             $refused = submitSettings($class, ['private_root' => $blockedRoot]);
             $fieldErrors = $refused->instance()->getErrorBag()->getMessages();
             $fieldMessage = $fieldErrors['settings.private_root'][0] ?? '';
-            testCheck(str_contains($fieldMessage, 'Data directory ' . $blockedRoot . ' can\'t be created')
+            testCheck(str_contains($fieldMessage, $blockedRoot)
                 && str_contains($fieldMessage, 'can\'t write to ' . $blockedParent)
                 && str_contains($fieldMessage, 'mode 0700')
                 && !file_exists($blockedRoot), 'Save did not show the Data directory cause and fix by its field');
             $record->settings()->where('key', 'private_root')->update(['value' => $blockedRoot]);
             $overviewPage = Livewire\Livewire::test($class);
             $overviewHtml = html_entity_decode($overviewPage->html(), ENT_QUOTES);
-            testCheck(str_contains($overviewHtml, 'Fix the Data directory')
+            testCheck(str_contains($overviewHtml, 'tab=settings#first-time-setup')
                 && str_contains($overviewHtml, $blockedRoot)
                 && str_contains($overviewHtml, 'can\'t write to ' . $blockedParent)
                 && !str_contains($overviewHtml, 'To see details, run these as the site user:'),
@@ -437,40 +434,6 @@ PHP;
         $results['direct_native_row_writer_waits_through_credential_publication_callback'] = true;
         }
 
-        if (testPhase('basic_states')) {
-        $currentPhase = 'basic_states';
-        $runtime = Paymenter\Extensions\Others\Backups\Runtime::class;
-        $keys = ['access_key' => 'TEST-SECRET-CANARY-BASIC-ACCESS', 'secret_key' => 'TEST-SECRET-CANARY-BASIC-KEY'];
-        $runtime::credentials($keys);
-        foreach (['http://fixture-test.example.invalid', 'https://different-test.example.invalid'] as $appUrl) {
-            App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => 'https://fixture-test.example.invalid']);
-            App\Providers\SettingsProvider::flushCache();
-            $runtime::credentials(['origin' => 'https://fixture-test.example.invalid',
-                'username' => 'TEST-SECRET-CANARY-BASIC-USER', 'password' => 'TEST-SECRET-CANARY-BASIC-PASSWORD'], true);
-            App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => $appUrl]);
-            App\Providers\SettingsProvider::flushCache();
-            $page = Livewire\Livewire::test($class);
-            $page->update(calls: [['method' => '$refresh', 'params' => []]],
-                updates: ['settings.full_schedule' => 'off', 'settings.upload_s3' => false]);
-            testCheck($page->instance()->removeSitePasswordAction()->isVisible(),
-                        'Saved site password removal is unavailable after URL, schedule or storage changes');
-            $settingsTab = Livewire\Livewire::withQueryParams(['tab' => 'settings'])->test($class)->html();
-            testCheck(str_contains($settingsTab, 'id="advanced"') && !str_contains($settingsTab, 'HTTP Basic'),
-                        'Settings shows the retired site password section');
-            $page->update(calls: [['method' => 'mountAction', 'params' => ['removeSitePassword']]], updates: []);
-            testCheck(count($page->get('mountedActions') ?? []) === 1, 'HTTP Basic removal confirmation did not mount');
-            $partial = modalPartial($page) ?? $page->html();
-            testCheck(str_contains($partial, 'Remove the saved site password?'), 'Site password confirmation was not rendered');
-            $page->update(calls: [['method' => 'callMountedAction', 'params' => []]], updates: []);
-            testSecretReset($page);
-            $overview = $runtime::command(['overview']);
-            testCheck(($overview['configuration']['saved_keys']['site'] ?? true) === false, 'HTTP Basic removal left credentials configured');
-            testCheck(($overview['configuration']['saved_keys']['s3'] ?? false) === true, 'HTTP Basic removal lost S3 keys');
-        }
-        testCheck(file_get_contents($root . '/installation.json') === $identity, 'HTTP Basic removal changed installation identity');
-        $results['basic_removal_available_for_http_mismatch_and_unsaved_switches'] = true;
-        }
-
         if (testPhase('credentials') || testPhase('root')) {
         $currentPhase = 'credentials';
         // Saved credentials are encrypted, write-only and preserve each namespace.
@@ -482,22 +445,8 @@ PHP;
         testSecretReset($page);
         testCheck(is_file($credentialFile), 'S3 credentials were not saved');
         testCheck(!str_contains(file_get_contents($credentialFile), 'TEST-SECRET-CANARY'), 'Credentials stored as plaintext');
-        $httpsOrigin = 'https://fixture-test.example.invalid';
-        App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => $httpsOrigin]);
-        App\Providers\SettingsProvider::flushCache();
-        $site = ['origin' => $httpsOrigin, 'username' => 'TEST-SECRET-CANARY-USER', 'password' => 'TEST-SECRET-CANARY-PASSWORD'];
-        $page = Livewire\Livewire::test($class);
-        $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: ['siteAccess' => $site]);
-        testSecretReset($page);
-        testCheck(!str_contains(file_get_contents($credentialFile), 'TEST-SECRET-CANARY'), 'Site credentials stored as plaintext');
-        $bridge = new Symfony\Component\Process\Process([PHP_BINARY, $base . '/extensions/Others/Backups/bridge.php', 'read', '--app', $base, '--private-root', $root]);
-        $bridge->mustRun();
-        $envelope = json_decode($bridge->getOutput(), true, 32, JSON_THROW_ON_ERROR);
-        testCheck(($envelope['credentials']['access_key'] ?? null) === $keys['access_key'], 'Saving site password lost S3 keys');
-        testCheck(($envelope['maintenance_probe_credentials']['username'] ?? null) === $site['username'], 'Site password was not saved');
-        unset($envelope);
         $encrypted = file_get_contents($credentialFile);
-        $page->update(calls: [['method' => '$refresh', 'params' => []]], updates: ['s3Keys' => $keys, 'siteAccess' => $site]);
+        $page->update(calls: [['method' => '$refresh', 'params' => []]], updates: ['s3Keys' => $keys]);
         testSecretReset($page);
         $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: ['s3Keys' => ['secret_key' => 'TEST-SECRET-CANARY-FAILURE']]);
         testSecretReset($page);
@@ -894,7 +843,7 @@ PHP;
         $page = Livewire\Livewire::test($class);
         $html = $page->html();
         testCheck(!str_contains($html, "mountAction('cronLockHelp'") && !str_contains($html, 'Help for '), 'A field still opens a help dialog');
-        foreach (['storage', 'full-backup-requirements', 'before-backups-run', 'advanced', 'how-backups-run', 'full-backups', 'restoring', 'command-line'] as $anchor) {
+        foreach (['storage', 'before-backups-run', 'advanced', 'how-backups-run', 'full-backups', 'restoring', 'command-line'] as $anchor) {
             testCheck(str_contains($html, 'id="' . $anchor . '"'), 'Deep-link target missing: ' . $anchor);
         }
         $results['inline_help_and_deep_link_targets'] = true;
