@@ -120,7 +120,7 @@ def run_output_tool(state, settings, name, command, timeout, target, *, stdout=F
     return result
 
 
-def destination(state, envelope):
+def destination(state, envelope, *, create=True):
     value = envelope["settings"].get("local_path")
     path = pathlib.Path(value).absolute() if value else state.root / "backups"
     if path.is_symlink():
@@ -129,9 +129,13 @@ def destination(state, envelope):
     if path == state.app or state.app in path.parents:
         raise BackupError("destination-unsafe")
     state.guard_location(path)
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = path.resolve()
-    if path == state.app or state.app in path.parents or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = path.resolve()
+    elif not path.exists():
+        return path
+    info = path.stat()
+    if path == state.app or state.app in path.parents or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise BackupError("destination-unsafe")
     return path
 

@@ -39,7 +39,7 @@ def journal(state, run_id):
     return item
 
 
-def locations(state, item, missing_folder=None):
+def locations(state, item):
     """Validate recorded locations without following links. Files may be absent.
 
     Returns the canonical directory, both file paths and the directory's
@@ -61,12 +61,6 @@ def locations(state, item, missing_folder=None):
     try:
         info = os.lstat(directory)
         canonical = directory.resolve(strict=True)
-    except FileNotFoundError:
-        if missing_folder is None:
-            raise BackupError("artifact-location-invalid") from None
-        replacement = missing_folder()
-        item.update(archive_path=str(replacement / paths[0].name), manifest_path=str(replacement / paths[1].name))
-        return locations(state, item)
     except (OSError, RuntimeError):
         raise BackupError("artifact-location-invalid") from None
     if canonical != directory or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:

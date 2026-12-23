@@ -10,7 +10,7 @@ import pathlib
 import re
 import time
 
-from . import artifacts
+from . import artifacts, retrieval
 from .common import BackupError, private_file, read_json, safe_writer_cause
 from .config import DEFAULTS
 from .engine import plan, storage_usage
@@ -104,8 +104,9 @@ def run_entry(state, item, active_runs, envelope=None):
             entry["remote_error"] = entry["remote"]
         if not entry["local"] and not artifacts.deleted(item):
             entry["size"] = number(((item.get("manifest") or {}).get("archive") or {}).get("size"))
-            entry["download"] = "retrieve" if envelope is not None and entry["remote"] in ("delivered", "present") else None
-            if (entry["download"] == "retrieve" or entry["remote"] == "archive-key-unavailable") and status in ("ready", "damaged"):
+            can_get = envelope is not None and entry["remote"] in ("delivered", "present") and not retrieval.target_refusal(state, envelope, item)
+            entry["download"] = "retrieve" if can_get else None
+            if (can_get or entry["remote"] == "archive-key-unavailable") and status in ("ready", "damaged"):
                 entry["status"] = "ready"
     elif item.get("delivery_error") and status in ("ready", "damaged"):
         entry["remote"] = "failed"

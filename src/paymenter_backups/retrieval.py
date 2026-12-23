@@ -12,6 +12,24 @@ from .common import BackupError
 from .engine import DiskReserve, check_archive, destination, output_limit, space, verify
 
 
+def target_paths(state, envelope, item, *, create=False):
+    """Only an interrupted transfer is bound to its original directory."""
+    if item.get("retrieve_intent") or item.get("retrieve_work"):
+        return artifacts.locations(state, item)[1:]
+    folder = destination(state, envelope, create=create)
+    return folder / (item["run_id"] + artifacts.ARCHIVE_SUFFIX), folder / (item["run_id"] + artifacts.MANIFEST_SUFFIX)
+
+
+def target_refusal(state, envelope, item):
+    try:
+        if not item.get("retrieve_intent") and any(os.path.lexists(path) for path in target_paths(state, envelope, item)):
+            return "retrieve-local-copy-exists"
+    except BackupError as error:
+        return error.code
+    except OSError:
+        return "local-storage-not-ready"
+
+
 def retrieve_plan(state, envelope, run_id):
     item = artifacts.journal(state, run_id)
     refusal = None
@@ -25,6 +43,7 @@ def retrieve_plan(state, envelope, run_id):
         readiness = storage.remote_readiness(state, envelope, item)
         refusal = {"scope-changed": "remote-scope-changed", "unbound": "remote-location-unbound",
                    "archive-key-unavailable": "archive-key-unavailable"}.get(readiness)
+        refusal = refusal or target_refusal(state, envelope, item)
     return {"run_id": run_id, "refusal": refusal, "resuming": bool(item.get("retrieve_intent")), "execute_required": True}
 
 
@@ -225,7 +244,9 @@ def retrieve(state, envelope, run_id, envelope_loader=None):
         if preview["refusal"]:
             raise BackupError(preview["refusal"])
         item = artifacts.journal(state, run_id)
-        location = artifacts.locations(state, item, missing_folder=lambda: destination(state, envelope))
+        archive, manifest_path = target_paths(state, envelope, item, create=True)
+        item.update(archive_path=str(archive), manifest_path=str(manifest_path))
+        location = artifacts.locations(state, item)
         directory_fd = artifacts.open_directory(location[0])
         try:
             info = os.fstat(directory_fd)

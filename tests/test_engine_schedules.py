@@ -659,6 +659,35 @@ class SchedulerTests(PrivateFixture):
 
 
 class StorageTests(PrivateFixture):
+    def test_fresh_get_uses_current_folder_and_resumes_publication_there(self):
+        from paymenter_backups import retrieval
+        self.remote()
+        archive, manifest = self.backup('disk', deliver=True, folder='mount')
+        archive.parent.rename(self.base / 'lost')
+        archive.parent.mkdir(mode=0o700)
+        current = self.base / 'new'
+        current.mkdir(mode=0o700)
+        self.settings['local_path'] = str(current)
+        def offer():
+            row = presentation.run_entry(self.state, self.item('disk'), set(), self.envelope)
+            return row['download'], retrieval.retrieve_plan(self.state, self.envelope, 'disk')['refusal']
+        for target in (current / manifest.name, current / archive.name):
+            target.write_bytes(b'keep')
+            self.assertEqual(offer(), (None, 'retrieve-local-copy-exists'))
+            with self.assertRaisesRegex(BackupError, 'retrieve-local-copy-exists'):
+                retrieval.retrieve(self.state, self.envelope, 'disk')
+            self.assertEqual(target.read_bytes(), b'keep')
+            target.unlink()
+        self.assertEqual(offer(), ('retrieve', None))
+        with patch.object(retrieval, 'complete_retrieval', side_effect=BackupError('interrupted')):
+            with self.assertRaisesRegex(BackupError, 'interrupted'):
+                retrieval.retrieve(self.state, self.envelope, 'disk')
+        self.assertTrue((current / archive.name).is_file())
+        self.assertFalse(archive.exists())
+        self.settings['local_path'] = str(archive.parent)
+        self.assertTrue(retrieval.retrieve(self.state, self.envelope, 'disk')['retrieved'])
+        self.assertEqual(self.item('disk')['archive_path'], str(current / archive.name))
+
     def test_get_from_s3_after_losing_the_backup_folder(self):
         from paymenter_backups import retrieval
         self.remote()
