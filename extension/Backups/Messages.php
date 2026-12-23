@@ -186,7 +186,7 @@ final class Messages
         'maintenance-changed' => 'Someone turned maintenance mode on or off during the backup. Try again.',
         'maintenance-ownership-uncertain' => 'The site may still be in maintenance mode. Run paymenter_backups recover (Help, Recovery).',
         'process-state-uncertain' => 'A backup process may still be running. Run paymenter_backups recover (Help, Recovery).',
-        'app-key-not-in-backup' => 'Save Paymenter\'s current and previous keys in .env.',
+        'app-key-not-in-backup' => 'Set the live keys in .env.',
         'external-durable-state-unsupported' => 'Paymenter keeps data outside its database and files, for example in Redis. Full backups need file or database storage. The Backups tab lists the .env changes.',
         'external-symlink-target' => 'Paymenter\'s folder has a symlink to a file outside the folder. Full backups can\'t include it.',
         'unsupported-db-objects' => 'The database has views, triggers, routines, events or non-InnoDB tables. These backups support InnoDB tables only.',
