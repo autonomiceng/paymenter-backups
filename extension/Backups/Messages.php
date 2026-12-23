@@ -469,32 +469,32 @@ final class Messages
 
     public static function type(?string $mode): string { return self::TYPES[$mode] ?? 'Backup'; }
 
-    /** [label, Filament color, word beside an S3 label] for an S3 copy that can't be used as it is. */
+    /** [label, Filament color, tone, word beside an S3 label] for an S3 copy that can't be used as it is. */
     public const S3_COPY = [
-        'missing' => ['S3 copy missing', 'warning', 'Missing'], 'damaged' => ['S3 copy damaged', 'danger', 'Damaged'],
-        'scope-changed' => ['Old S3 folder', 'warning', 'Old folder'], 'unbound' => ['S3 copy unchecked', 'warning', 'Unchecked'], 'unknown' => ['S3 copy unchecked', 'warning', 'Unchecked'],
+        'missing' => ['S3 copy missing', 'warning', 'warn', 'Missing'], 'damaged' => ['S3 copy damaged', 'danger', 'err', 'Damaged'],
+        'scope-changed' => ['Old S3 folder', 'warning', 'warn', 'Old folder'], 'unbound' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'], 'unknown' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'],
     ];
 
-    /** [label, Filament color] for a backup row. */
+    /** [label, Filament color, tone] for a backup row. Unknown words have no tone. */
     public static function runStatus(array $run): array
     {
         if (!$run['local'] && $run['remote'] === 'missing') { return self::S3_COPY['missing']; }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
-                'ready' => $run['remote'] === 'failed' ? ['Upload failed', 'warning'] : ['Verified', 'success'],
-                'retrieve' => ['In S3', 'info'],
-                'verify' => ['Not verified', 'warning'],
-                default => self::S3_COPY[$run['remote']] ?? ['Not usable', 'danger'],
+                'ready' => $run['remote'] === 'failed' ? ['Upload failed', 'warning', 'warn'] : ['Verified', 'success', 'ok'],
+                'retrieve' => ['In S3', 'info', 'ok'],
+                'verify' => ['Not verified', 'warning', 'warn'],
+                default => self::S3_COPY[$run['remote']] ?? ['Not usable', 'danger', 'err'],
             },
-            'damaged' => ['Damaged', 'danger'],
-            'running' => ['Running', 'info'],
-            'failed' => ['Failed', 'danger'],
-            'attention' => ['Needs recovery', 'warning'],
-            'interrupted' => ['Interrupted', 'danger'],
-            'deleting' => ['Deleting', 'info'],
-            'delete-interrupted' => ['Deletion incomplete', 'warning'],
-            'deleted' => ['Deleted', 'gray'],
-            default => ['Not recognized', 'gray'],
+            'damaged' => ['Damaged', 'danger', 'err'],
+            'running' => ['Running', 'info', 'prog'],
+            'failed' => ['Failed', 'danger', 'err'],
+            'attention' => ['Needs recovery', 'warning', 'warn'],
+            'interrupted' => ['Interrupted', 'danger', 'err'],
+            'deleting' => ['Deleting', 'info', 'prog'],
+            'delete-interrupted' => ['Deletion incomplete', 'warning', 'warn'],
+            'deleted' => ['Deleted', 'gray', 'off'],
+            default => ['Not recognized', 'gray', null],
         };
     }
 
@@ -603,21 +603,21 @@ final class Messages
         return (in_array($error, self::NAMED_FAILURES[$action] ?? [], true) ? '' : self::taskProgress($action, 'failed') . ' ') . self::error($error);
     }
 
-    /** [label, Filament color] for a task row. */
+    /** [label, Filament color, tone] for a task row. */
     public static function taskStatus(string $status): array
     {
         return match ($status) {
-            'pending' => ['Queued', 'info'],
-            'deferred' => ['Waiting', 'info'],
-            'launching' => ['Starting', 'info'],
-            'running' => ['Running', 'info'],
-            'complete' => ['Done', 'success'],
-            'failed' => ['Failed', 'danger'],
-            'cancelled' => ['Cancelled', 'gray'],
-            'expired' => ['Expired', 'gray'],
-            'skipped' => ['Skipped', 'gray'],
-            'satisfied' => ['Covered', 'gray'],
-            default => ['Not recognized', 'gray'],
+            'pending' => ['Queued', 'info', 'prog'],
+            'deferred' => ['Waiting', 'info', 'prog'],
+            'launching' => ['Starting', 'info', 'prog'],
+            'running' => ['Running', 'info', 'prog'],
+            'complete' => ['Done', 'success', null],
+            'failed' => ['Failed', 'danger', 'err'],
+            'cancelled' => ['Cancelled', 'gray', null],
+            'expired' => ['Expired', 'gray', 'err'],
+            'skipped' => ['Skipped', 'gray', 'off'],
+            'satisfied' => ['Covered', 'gray', null],
+            default => ['Not recognized', 'gray', null],
         };
     }
 
