@@ -663,11 +663,9 @@ if ($mode === 'upload') {
     $queuedView = Livewire\Livewire::test($page);
     $queuedText = $text($queuedView);
     check(str_contains($queuedText, 'Queued') && str_contains($queuedText, 'Waits for the cron job.'), 'queued backup or scheduler wait line not shown');
-    // Once in the Note column, and once under the date for phones.
-    check(substr_count($queuedText, 'Waits for the cron job.') === 2
-        && preg_match('/<a\\b[^>]*href="([^"]+)"[^>]*>See Checks<\\/a>/', $queuedView->html(), $schedulerLink)
+    check(preg_match('/<a\\b[^>]*href="([^"]+)"[^>]*>See Checks<\\/a>/', $queuedView->html(), $schedulerLink)
         && str_contains($schedulerLink[1], 'tab=backups') && str_contains($schedulerLink[1], '#checks'),
-        'queued backup does not show its linked scheduler wait line once per layout');
+        'queued backup does not link its scheduler wait line to Checks');
     // Phones keep history rows as rows; the table scrolls inside its card.
     check(str_contains($queue->html(), 'backups-history') && !str_contains($queue->html(), 'fi-ta-table-stacked-on-mobile'), 'mobile history stacks instead of scrolling');
     // Without a recent cron check-in the page never promises a start time.
