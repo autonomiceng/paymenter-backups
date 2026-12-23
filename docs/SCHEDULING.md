@@ -174,14 +174,8 @@ exposes one job_wait_overdue boolean after a day without a completed capture;
 the page asks staff to inspect stuck scheduler/queue jobs because Backups cannot
 safely stop a job that may be changing data. Capture success clears the warning.
 Backups never edits host launchers.
-Legacy `systemd_locks` skips an explicit `activates: null` timer entry: it has
-no target and cannot launch `schedule:run` or `queue:work`. Other entries must
-name one valid service; missing or malformed targets still refuse with a
-bounded `detail["activates"]` diagnostic. A null entry does not bypass lock
-verification for other timers.
-Legacy coordination also reads active or activating services and enabled,
-enabled-runtime or static service files through the same standalone inventory
-as v2 discovery. A relevant restarting queue worker refuses even without a
+Discovery also reads active or activating services and enabled,
+enabled-runtime or static service files. A relevant restarting queue worker refuses even without a
 timer or a currently running worker process. A disabled, inactive service with
 no timer target does not enter that inventory. Uninstantiated templates from
 `list-unit-files` are excluded before querying service properties. Running
@@ -196,7 +190,7 @@ setting through their child environment allowlists. Set it in the operating
 system environment of every PHP web, scheduler/cron and standalone CLI process;
 a Laravel `.env` entry alone does not set it. See [installation](INSTALL.md).
 Standalone crontab environment assignments, including quoted values, configure
-job environments and are excluded from both discovery and legacy coordination;
+job environments and are excluded from discovery;
 scheduled commands with environment prefixes remain subject to strict parsing.
 The parser then accepts exactly `/usr/local/bin/php CONFIGURED_PATH` behind the same explicit flock and
 owner-private lock checks. This guarded scheduler takes no interpreter or script
@@ -206,8 +200,7 @@ Its canonical path must remain exactly the configured path, with no file
 or parent-directory symlinks. The canonical-path and `lstat` regular-file checks
 follow `discovery.lock_safe`; script ownership and write restrictions differ
 from that helper's app-owned, exactly 0600 lock policy. Discovery, cache reads
-and admission recheck the script. Legacy cron and systemd validation use the
-same parser. An unsafe script remains visible as unsupported with its guarded
+and admission recheck the script. An unsafe script remains visible as unsupported with its guarded
 command, so diagnostics cannot suggest replacing the guard with Artisan.
 Normalized commands, cached diagnostics and replacement suggestions preserve
 the guarded launcher and its lock, rather than replacing it with Artisan.

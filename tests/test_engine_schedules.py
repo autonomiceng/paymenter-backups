@@ -839,14 +839,12 @@ class StorageTests(PrivateFixture):
 
 
 class DiscoveryTests(PrivateFixture):
-    def test_cron_escaping_is_shared_by_discovery_and_legacy_lock_validation(self):
-        from paymenter_backups.maintenance import _legacy_cron_lock
+    def test_cron_escaping(self):
         app = self.base / 'app%site'
         lock = str(self.base / 'private%archive' / 'scheduler.lock')
         php = str(self.base / 'hosting%php' / 'php')
         command = f"/usr/bin/flock -n '{lock}' '{php}' '{app}/artisan' schedule:run"
         line = '* * * * * ' + command.replace('%', r'\%')
-        self.assertEqual(_legacy_cron_lock(line, app, [lock]), lock)
         self.assertTrue(discovery.relevant(line, app))
         self.assertFalse(discovery.relevant(line, self.app))
         self.assertEqual(discovery.parse(line, app)['lock'], lock)
@@ -857,8 +855,6 @@ class DiscoveryTests(PrivateFixture):
             with self.subTest(line=invalid):
                 with self.assertRaisesRegex(BackupError, 'job-command-unsupported'):
                     discovery.parse(invalid, app)
-                with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-                    _legacy_cron_lock(invalid, app, [lock])
                 self.assertTrue(discovery.relevant(invalid, self.app))
                 self.assertEqual(discovery.record(invalid, app, 'crontab', 'line 1')['command'], '')
 

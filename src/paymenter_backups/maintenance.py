@@ -3,18 +3,13 @@ import ipaddress
 import re
 import urllib.parse
 import fcntl
-import json
 import os
-import pathlib
-import pwd
 import stat
-import shlex
 import time
 
-from .scheduler import guarded_relevant
 from .common import BackupError, atomic_json, identity, read_json
 from .config import billing_fingerprint
-from .process import app_workers, group_members, run
+from .process import app_workers, group_members
 
 
 DATABASE_LOCK_WAIT = 60
@@ -181,187 +176,6 @@ def coordination(state, envelope, *, required=True):
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
-
-
-def _legacy_cron_lock(line, app, paths, cron=True, *, continuous_locks=None):
-    """Verify legacy syntax; optionally collect and skip continuous launcher locks."""
-    from .discovery import cron_command, parse
-    from .process import _continuous_worker
-    if continuous_locks is not None:
-        try:
-            item = parse(line, app, cron=cron)
-        except BackupError:
-            pass  # Finite v1 options still go through the legacy parser below.
-        else:
-            if item['coordination'] == 'continuous':
-                if item['lock'] is not None:
-                    continuous_locks.add(item['lock'])
-                return None
-    if guarded_relevant(line, app):
-        try:
-            item = parse(line, app, cron=cron)
-            if item['coordination'] == 'coordinated' and item['lock'] in paths:
-                return item['lock']
-        except BackupError:
-            pass
-        raise BackupError('job-locks-unverified')
-    try:
-        if cron:
-            line = cron_command(line)
-        tokens = shlex.split(line, comments=True)
-        if cron:
-            tokens = tokens[1:] if tokens[0].startswith("@") else tokens[5:]
-        flock_index = next(i for i, value in enumerate(tokens) if value in ("flock", "/usr/bin/flock", "/bin/flock"))
-        if tokens[:flock_index] not in ([], ["cd", str(app), "&&"]):
-            raise ValueError()
-        index = flock_index + 1
-        while tokens[index].startswith("-"):
-            if tokens[index] in ("-n", "--nonblock", "-x", "--exclusive", "-E", "--conflict-exit-code", "-w", "--timeout"):
-                if tokens[index] in ("-E", "--conflict-exit-code", "-w", "--timeout"):
-                    index += 1
-                index += 1
-            else:
-                raise ValueError()
-        lock = tokens[index]
-        if lock not in paths or "--force" in tokens:
-            raise ValueError()
-        command = tokens[index + 1:]
-        if len(command) < 3 or pathlib.Path(command[0]).name not in ("php", "php8.3", "php8.4", "php8.5"):
-            raise ValueError()
-        if command[1] not in (str(app / "artisan"), "artisan") or command[2] not in ("schedule:run", "queue:work"):
-            raise ValueError()
-        if not any(word in command for word in ("schedule:run", "queue:work")):
-            raise ValueError()
-        absolute = str(app / "artisan") in command
-        relative = "artisan" in command and "cd" in tokens[:index] and str(app) in tokens[:index]
-        if not absolute and not relative:
-            raise ValueError()
-        if any(word in command for word in ("-c", "--command", "eval", ";", "&&", "||", "|", "&", ">", "<")) or any(any(symbol in word for symbol in (";", "|", "&", "`", "$", ">", "<")) for word in command):
-            raise ValueError()
-        if continuous_locks is not None and _continuous_worker(command):
-            continuous_locks.add(lock)
-            return None
-        return lock
-    except (ValueError, StopIteration, IndexError):
-        raise BackupError("job-locks-unverified") from None
-
-
-def systemd_locks(app, paths, tools, *, continuous_locks=None):
-    """Read launcher locks, optionally collecting continuous locks for database mode."""
-    from .discovery import SYSTEMD_RESTART_POLICIES, SYSTEMD_SHOW_PROPERTIES, systemd_service_units
-
-    systemctl = tools.get("systemctl", "/usr/bin/systemctl")
-    if not pathlib.Path(systemctl).is_file():
-        return set()
-    managers = [([systemctl, "--system"], False)]
-    runtime = pathlib.Path("/run/user") / str(os.getuid())
-    if (runtime.is_dir() and not runtime.is_symlink() and runtime.stat().st_uid == os.getuid()
-            and not runtime.stat().st_mode & 0o077):
-        managers.append((["/usr/bin/env", "XDG_RUNTIME_DIR=" + str(runtime), systemctl, "--user"], True))
-    verified = set()
-    deadline = time.monotonic() + 5
-    unit_pattern = r"(?:[A-Za-z0-9_]|\\x[0-9A-Fa-f]{2})(?:[A-Za-z0-9_.@:-]|\\x[0-9A-Fa-f]{2}){0,199}\.service"
-
-    def read(command):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise BackupError("job-locks-unverified")
-        return run(command, remaining)
-
-    for command, user_manager in managers:
-        try:
-            timers = json.loads(read(command + ["list-timers", "--all", "--output=json", "--no-pager"]))
-        except (ValueError, UnicodeError, BackupError) as error:
-            if isinstance(error, BackupError) and error.code != "child-failed":
-                raise BackupError("job-locks-unverified") from None
-            try:
-                # Older systemd versions ignore or reject JSON output. Their
-                # no-legend plain table has ACTIVATES as its final column.
-                table = read(command + ["list-timers", "--all", "--no-legend", "--plain", "--full", "--no-pager"]).decode()
-                timers = []
-                for line in table.splitlines():
-                    if not line.strip():
-                        continue
-                    columns = line.split()
-                    if len(columns) < 2 or not columns[-2].endswith(".timer"):
-                        raise ValueError()
-                    timers.append({"activates": columns[-1]})
-            except BackupError as failure:
-                if failure.code == "child-failed":
-                    continue  # This manager is unavailable on a cron-only host.
-                raise BackupError("job-locks-unverified") from None
-            except (ValueError, UnicodeError):
-                raise BackupError("job-locks-unverified") from None
-        if not isinstance(timers, list) or len(timers) > 100:
-            raise BackupError("job-locks-unverified")
-        units = set()
-        for timer in timers:
-            if isinstance(timer, dict) and "activates" in timer and timer["activates"] is None:
-                # Null means no target, so this timer cannot launch an app writer.
-                continue
-            unit = timer.get("activates") if isinstance(timer, dict) else None
-            if not isinstance(unit, str) or len(unit) > 255 or not re.fullmatch(unit_pattern, unit):
-                raise BackupError("job-locks-unverified", detail={"activates": repr(unit)[:80]})
-            units.add(unit)
-        try:
-            units.update(systemd_service_units(command, lambda argv: read(argv).decode()))
-            if len(units) > 1000:
-                raise ValueError()
-        except (KeyError, TypeError, ValueError, UnicodeError, BackupError, OSError):
-            raise BackupError("job-locks-unverified") from None
-        if not units:
-            continue
-        try:
-            # One bounded read per manager avoids a subprocess per timer. Id
-            # identifies every block; -- keeps unit names separate from options.
-            raw = read(command + ["show", "--no-pager", "--property=" + ",".join(SYSTEMD_SHOW_PROPERTIES), "--", *sorted(units)]).decode()
-            blocks = re.split(r"\n\s*\n", raw.strip())
-            properties = {}
-            for block in blocks:
-                props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
-                unit = props.get("Id")
-                if unit not in units or unit in properties:
-                    raise ValueError()
-                properties[unit] = props
-            if set(properties) != units:
-                raise ValueError()
-            for props in properties.values():
-                if time.monotonic() >= deadline:
-                    raise BackupError("job-locks-unverified")
-                if props.get("LoadState") != "loaded":
-                    continue
-                execution = props.get("ExecStart", "")
-                working = props.get("WorkingDirectory", "")
-                relevant = working == str(app) or re.search(re.escape(str(app)) + r"(?:/|[\s;'\"]|$)", execution)
-                guarded = guarded_relevant(execution, app)
-                commands = ("schedule:run", "queue:work", "schedule:work", "queue:listen", "horizon") if continuous_locks is not None else ("schedule:run", "queue:work")
-                if not guarded and (not relevant or not any(word in execution for word in commands)):
-                    continue
-                owner = props.get("User", "")
-                try:
-                    uid = os.getuid() if user_manager and not owner else (int(owner) if owner.isdecimal() else pwd.getpwnam(owner or "root").pw_uid)
-                except KeyError:
-                    continue  # An unresolved dynamic account is not this Unix user.
-                if uid != os.getuid():
-                    continue
-                if props.get("DynamicUser") == "yes":
-                    raise ValueError()
-                invocations = re.findall(r"argv\[\]=(.*?)\s*;\s*ignore_errors=", execution)
-                if len(invocations) != 1:
-                    raise ValueError()
-                tokens = shlex.split(invocations[0])
-                if working == str(app):
-                    tokens = ["cd", str(app), "&&"] + tokens
-                line = " ".join(shlex.quote(token) for token in tokens)
-                verified_lock = _legacy_cron_lock(line, app, paths, cron=False, continuous_locks=continuous_locks)
-                if verified_lock is None:
-                    continue
-                if continuous_locks is None and props.get("Restart") in SYSTEMD_RESTART_POLICIES and "queue:work" in tokens:
-                    raise BackupError("job-locks-unverified")
-                verified.add(verified_lock)
-        except (KeyError, ValueError, UnicodeError, BackupError):
-            raise BackupError("job-locks-unverified") from None
-    return verified
 
 
 def cleanup(state, journal):

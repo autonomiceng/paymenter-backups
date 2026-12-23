@@ -10,7 +10,6 @@ import unittest
 from unittest.mock import patch
 
 from paymenter_backups import discovery, process
-from paymenter_backups.maintenance import _legacy_cron_lock, systemd_locks
 from paymenter_backups.common import BackupError, State, atomic_json
 from guarded_scheduler_fixture import guarded_host
 
@@ -50,7 +49,6 @@ class GuardedSchedulerTests(unittest.TestCase):
             row = discovery.record(line, self.state.app, 'crontab', 'line 1')
             self.assertEqual(row['coordination'], 'coordinated')
             self.assertEqual(shlex.split(row['command'])[-1], script)
-            self.assertEqual(_legacy_cron_lock(line, self.state.app, [str(self.lock)]), str(self.lock))
             self.assertEqual(discovery.admission(self.envelope, {'state': 'ok', 'items': [row]}), ([], [str(self.lock)]))
             self.assertEqual(discovery.suggestions(self.state, self.envelope, {'items': [row]})['scheduler'], line + ' >/dev/null 2>&1')
             with self.assertRaisesRegex(BackupError, 'job-command-unsupported'):
@@ -68,8 +66,6 @@ class GuardedSchedulerTests(unittest.TestCase):
                     self.assertEqual(len(inventory['items']), 2)
                     errors, _ = discovery.admission(self.envelope, inventory)
                     self.assertIn('job-command-unsupported', [item['code'] for item in errors])
-                    with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-                        _legacy_cron_lock(line, self.state.app, [str(self.lock)])
 
     def test_changed_or_disabled_setting_refuses_obsolete_custom_systemd_launchers(self):
         script = '/opt/paymenter/old-runner'
@@ -88,13 +84,11 @@ class GuardedSchedulerTests(unittest.TestCase):
         tools = {'systemctl': sys.executable}
         for value in ('', '/opt/paymenter/renamed.php'):
             with self.subTest(value=value), patch.dict(os.environ, {'PAYMENTER_BACKUPS_GUARDED_SCHEDULER': value}), \
-                    patch.object(discovery, 'run', side_effect=read), patch('paymenter_backups.maintenance.run', side_effect=read):
+                    patch.object(discovery, 'run', side_effect=read):
                 rows = discovery.systemd(self.state.app, tools)
                 self.assertEqual(len(rows), 2)
                 errors, _ = discovery.admission(self.envelope, {'state': 'ok', 'items': rows})
                 self.assertIn('job-command-unsupported', [item['code'] for item in errors])
-                with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-                    systemd_locks(self.state.app, [str(self.lock)], tools)
 
     def test_generic_script_basenames_do_not_claim_other_app_artisan_jobs(self):
         line = '* * * * * /usr/bin/flock -n /private/other.lock /usr/local/bin/php -q /other/artisan schedule:run'
@@ -102,7 +96,7 @@ class GuardedSchedulerTests(unittest.TestCase):
             with self.subTest(script=script), patch.dict(os.environ, {'PAYMENTER_BACKUPS_GUARDED_SCHEDULER': script}):
                 self.assertFalse(discovery.relevant(line, self.state.app))
 
-    def test_direct_obsolete_custom_systemd_launchers_refuse_discovery_and_locks(self):
+    def test_direct_obsolete_custom_systemd_launchers_refuse(self):
         command = '/usr/local/bin/php /opt/paymenter/old-runner'
         def read(arguments, timeout):
             if '--user' in arguments:
@@ -116,16 +110,12 @@ class GuardedSchedulerTests(unittest.TestCase):
         tools = {'systemctl': sys.executable}
         for value in ('', '/opt/paymenter/renamed.php'):
             with self.subTest(value=value), patch.dict(os.environ, {'PAYMENTER_BACKUPS_GUARDED_SCHEDULER': value}), \
-                    patch.object(discovery, 'run', side_effect=read), patch('paymenter_backups.maintenance.run', side_effect=read):
-                with self.subTest(check='discovery'):
-                    rows = discovery.systemd(self.state.app, tools)
-                    self.assertEqual(len(rows), 1)
-                    self.assertEqual(rows[0]['coordination'], 'unsupported')
-                    errors, _ = discovery.admission(self.envelope, {'state': 'ok', 'items': rows})
-                    self.assertIn('job-command-unsupported', [item['code'] for item in errors])
-                with self.subTest(check='locks'):
-                    with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-                        systemd_locks(self.state.app, [str(self.lock)], tools)
+                    patch.object(discovery, 'run', side_effect=read):
+                rows = discovery.systemd(self.state.app, tools)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]['coordination'], 'unsupported')
+                errors, _ = discovery.admission(self.envelope, {'state': 'ok', 'items': rows})
+                self.assertIn('job-command-unsupported', [item['code'] for item in errors])
 
     def test_other_app_artisan_php_flags_do_not_become_unknown_scripts(self):
         own = f'/usr/bin/flock -n {self.lock} /usr/local/bin/php /app/artisan schedule:run'
@@ -148,11 +138,10 @@ class GuardedSchedulerTests(unittest.TestCase):
                     inventory = discovery.discover(self.state, self.envelope)
                 self.assertEqual(len(inventory['items']), 1)
                 self.assertEqual(discovery.admission(self.envelope, inventory), ([], [str(self.lock)]))
-                with patch.object(discovery, 'run', side_effect=read), patch('paymenter_backups.maintenance.run', side_effect=read):
+                with patch.object(discovery, 'run', side_effect=read):
                     rows = discovery.systemd(self.state.app, tools)
                     self.assertEqual(len(rows), 1)
                     self.assertEqual(rows[0]['label'], 'own.service')
-                    self.assertEqual(systemd_locks(self.state.app, [str(self.lock)], tools), {str(self.lock)})
 
     def test_unrelated_artisan_commands_do_not_block_cron_or_systemd(self):
         own = f'/usr/bin/flock -n {self.lock} /usr/local/bin/php /app/artisan schedule:run'
@@ -176,10 +165,9 @@ class GuardedSchedulerTests(unittest.TestCase):
                         inventory = discovery.discover(self.state, self.envelope)
                     self.assertEqual(len(inventory['items']), 1)
                     self.assertEqual(discovery.admission(self.envelope, inventory), ([], [str(self.lock)]))
-                    with patch.object(discovery, 'run', side_effect=read), patch('paymenter_backups.maintenance.run', side_effect=read):
+                    with patch.object(discovery, 'run', side_effect=read):
                         rows = discovery.systemd(self.state.app, tools)
                         self.assertEqual(len(rows), 1)
-                        self.assertEqual(systemd_locks(self.state.app, [str(self.lock)], tools), {str(self.lock)})
 
     def test_obsolete_guard_named_artisan_without_command_still_refuses(self):
         for ending in ('', ' >/dev/null 2>&1'):
@@ -188,8 +176,6 @@ class GuardedSchedulerTests(unittest.TestCase):
                 self.assertTrue(discovery.relevant(line, self.state.app))
                 row = discovery.record(line, self.state.app, 'crontab', 'old launcher')
                 self.assertEqual(row['coordination'], 'unsupported')
-                with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-                    _legacy_cron_lock(line, self.state.app, [str(self.lock)])
 
     def test_changed_setting_cannot_reuse_previous_guarded_inventory(self):
         inventory = {
@@ -238,8 +224,6 @@ class GuardedSchedulerTests(unittest.TestCase):
         self.assertEqual(row['coordination'], 'unsupported')
         errors, _ = discovery.admission(self.envelope, {'state': 'ok', 'items': [row]})
         self.assertIn('job-command-unsupported', [item['code'] for item in errors])
-        with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-            _legacy_cron_lock(self.line, self.state.app, [str(self.lock)])
 
     def test_guarded_script_parent_symlink_refuses(self):
         parent = self.script.parent
@@ -337,16 +321,14 @@ class GuardedSchedulerTests(unittest.TestCase):
         self.assertEqual(discovery.parse(suggested, self.state.app)['lock'], lock)
         self.assertTrue(suggested.endswith(' /usr/local/bin/php /opt/paymenter/scheduler.php >/dev/null 2>&1'))
 
-    def test_legacy_validation_preserves_the_same_guarded_contract(self):
-        self.assertEqual(_legacy_cron_lock(self.line, self.state.app, [str(self.lock)]), str(self.lock))
+    def test_guarded_launcher_needs_its_exact_command_and_app(self):
         for line, app in ((self.line + ' --quiet', self.state.app),
                           (self.line.replace('/usr/local/bin/php', '/usr/bin/php'), self.state.app),
-                          (self.line.replace(f'/usr/bin/flock -n {self.lock} ', ''), self.state.app),
                           (self.line, pathlib.Path('/other'))):
-            with self.subTest(line=line, app=app), self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-                _legacy_cron_lock(line, app, [str(self.lock)])
+            with self.subTest(line=line, app=app), self.assertRaisesRegex(BackupError, 'job-command-unsupported'):
+                discovery.parse(line, app)
 
-    def test_systemd_guarded_launcher_keeps_owner_checks_in_both_parsers(self):
+    def test_systemd_guarded_launcher_keeps_owner_checks(self):
         command = self.line.split(' ', 5)[5]
         owner = os.getuid()
 
@@ -362,20 +344,16 @@ class GuardedSchedulerTests(unittest.TestCase):
             return b'[]'
 
         tools = {'systemctl': sys.executable}
-        with patch.object(discovery, 'run', side_effect=read), patch('paymenter_backups.maintenance.run', side_effect=read):
+        with patch.object(discovery, 'run', side_effect=read):
             rows = discovery.systemd(self.state.app, tools)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]['coordination'], 'coordinated')
             self.assertTrue(rows[0]['command'].endswith(' /usr/local/bin/php /opt/paymenter/scheduler.php'))
-            self.assertEqual(systemd_locks(self.state.app, [str(self.lock)], tools), {str(self.lock)})
             self.script.chmod(0o666)
             self.assertEqual(discovery.systemd(self.state.app, tools)[0]['coordination'], 'unsupported')
-            with self.assertRaisesRegex(BackupError, 'job-locks-unverified'):
-                systemd_locks(self.state.app, [str(self.lock)], tools)
             self.script.chmod(0o644)
             owner += 1
             self.assertEqual(discovery.systemd(self.state.app, tools), [])
-            self.assertEqual(systemd_locks(self.state.app, [str(self.lock)], tools), set())
 
     def test_cron_environment_directives_do_not_become_launchers(self):
         from paymenter_backups.maintenance import coordination
@@ -385,8 +363,6 @@ class GuardedSchedulerTests(unittest.TestCase):
                         'tools': {'php': '/usr/local/bin/php'}}
             with self.subTest(value=value), \
                     patch.object(discovery, 'probe', return_value=(0, cron, b'')), patch.object(discovery, 'systemd', return_value=[]), \
-                    patch('paymenter_backups.maintenance.run', return_value=cron), \
-                    patch('paymenter_backups.maintenance.systemd_locks', return_value=set()), \
                     patch('paymenter_backups.maintenance.app_workers', return_value=[]):
                 inventory = discovery.discover(self.state, envelope)
                 self.assertEqual(len(inventory['items']), 1)
