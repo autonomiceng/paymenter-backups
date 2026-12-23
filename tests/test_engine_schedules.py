@@ -659,6 +659,30 @@ class SchedulerTests(PrivateFixture):
 
 
 class StorageTests(PrivateFixture):
+    def test_get_from_s3_after_losing_the_backup_folder(self):
+        from paymenter_backups import retrieval
+        self.remote()
+        archive, _ = self.backup('survivor', deliver=True, folder='old')
+        expected = archive.read_bytes()
+        archive.parent.rename(self.base / 'disconnected')
+        current = self.base / 'replacement'
+        current.mkdir(mode=0o700)
+        self.settings['local_path'] = str(current)
+        def row():
+            return presentation.run_entry(self.state, self.item('survivor'), set(), self.envelope)
+        self.assertEqual(row()['download'], 'retrieve')
+        self.assertIsNone(retrieval.retrieve_plan(self.state, self.envelope, 'survivor')['refusal'])
+        target = current / archive.name
+        target.write_bytes(b'keep')
+        with self.assertRaisesRegex(BackupError, 'retrieve-local-copy-exists'):
+            retrieval.retrieve(self.state, self.envelope, 'survivor')
+        self.assertEqual(target.read_bytes(), b'keep')
+        target.unlink()
+        self.assertTrue(retrieval.retrieve(self.state, self.envelope, 'survivor')['retrieved'])
+        self.assertEqual(target.read_bytes(), expected)
+        self.assertEqual(row()['download'], 'ready')
+        self.assertFalse(archive.parent.exists())
+
     def test_mixed_history_keeps_verified_same_type_sets_and_unknown_mode(self):
         self.settings.update(retention_keep_full=1, retention_keep_database=2)
         for name, kind, ts in (('f1', 'full-quiesced', 1), ('d1', 'database-online', 2), ('f2', 'full-quiesced', 3), ('d2', 'database-online', 4), ('d3', 'database-online', 5), ('unknown', 'database-online', 6)):

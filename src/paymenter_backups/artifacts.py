@@ -39,7 +39,7 @@ def journal(state, run_id):
     return item
 
 
-def locations(state, item):
+def locations(state, item, missing_folder=None):
     """Validate recorded locations without following links. Files may be absent.
 
     Returns the canonical directory, both file paths and the directory's
@@ -61,6 +61,12 @@ def locations(state, item):
     try:
         info = os.lstat(directory)
         canonical = directory.resolve(strict=True)
+    except FileNotFoundError:
+        if missing_folder is None:
+            raise BackupError("artifact-location-invalid") from None
+        replacement = missing_folder()
+        item.update(archive_path=str(replacement / paths[0].name), manifest_path=str(replacement / paths[1].name))
+        return locations(state, item)
     except (OSError, RuntimeError):
         raise BackupError("artifact-location-invalid") from None
     if canonical != directory or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -286,13 +292,17 @@ def verification_current(artifact):
             and record.get("sha256") == artifact.manifest["archive"]["sha256"])
 
 
-def download_state(state, item):
-    """Cheap readiness for presentation; never hashes the archive."""
+def local_copy(state, item):
+    """Return presence, download state and size without hashing the archive."""
     try:
         with open_archive(state, item["run_id"], item) as artifact:
-            return "ready" if verification_current(artifact) else "verify"
+            return True, "ready" if verification_current(artifact) else "verify", artifact.info.st_size
     except BackupError as error:
-        return error.code
+        return error.code not in ("artifact-missing", "artifact-location-invalid", "run-incomplete"), error.code, None
+
+
+def download_state(state, item):
+    return local_copy(state, item)[1]
 
 
 def stream(state, run_id, output):

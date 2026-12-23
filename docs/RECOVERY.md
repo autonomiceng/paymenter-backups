@@ -153,8 +153,10 @@ terminate only the scratch home's agent if cleanup is needed:
 `gpgconf --homedir "$PWD/gpg-home" --kill gpg-agent`.
 
 Each backup tracks its local and S3 copies independently. Expiring a local copy
-does not expire its S3 copy. Use **Download from S3** on the page, or `retrieve ID
+does not expire its S3 copy. Use **Get from S3** on the page, or `retrieve ID
 --execute` from the CLI, to verify and restore a local copy before downloading.
+If the original folder is gone, set **Backup folder** to the replacement first.
+Retrieval uses that folder when the recorded one is missing.
 Retrieval respects disk limits and protects the resulting local copy from
 automatic retention for 24 hours. It never overwrites an existing archive or
 manifest. Verification and retrieval require the recorded S3 destination and

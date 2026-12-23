@@ -9,7 +9,7 @@ import uuid
 
 from . import artifacts, storage
 from .common import BackupError
-from .engine import DiskReserve, check_archive, output_limit, space, verify
+from .engine import DiskReserve, check_archive, destination, output_limit, space, verify
 
 
 def retrieve_plan(state, envelope, run_id):
@@ -17,7 +17,7 @@ def retrieve_plan(state, envelope, run_id):
     refusal = None
     if item.get("retained_deleted"):
         refusal = "artifact-deleted"
-    elif item.get("local_complete"):
+    elif item.get("local_complete") and artifacts.local_copy(state, item)[0]:
         refusal = "retrieve-local-copy-exists"
     elif not item.get("remote_delivered"):
         refusal = "remote-copy-unavailable"
@@ -223,7 +223,7 @@ def retrieve(state, envelope, run_id, envelope_loader=None):
         if preview["refusal"]:
             raise BackupError(preview["refusal"])
         item = artifacts.journal(state, run_id)
-        location = artifacts.locations(state, item)
+        location = artifacts.locations(state, item, missing_folder=lambda: destination(state, envelope))
         directory_fd = artifacts.open_directory(location[0])
         try:
             info = os.fstat(directory_fd)
@@ -239,6 +239,7 @@ def retrieve(state, envelope, run_id, envelope_loader=None):
                 except FileNotFoundError:
                     continue
                 raise BackupError("retrieve-local-copy-exists")
+            item["local_complete"] = False
             try:
                 manifest = storage.checked_remote(state, envelope, item, record=True,
                     save=lambda archive, manifest: save_archive(state, envelope, item, location, directory_fd, archive, manifest))
