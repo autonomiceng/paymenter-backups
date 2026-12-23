@@ -302,6 +302,8 @@ damaged copies and freshly retrieved copies may temporarily exceed the count.
 Skipped copies and partial cleanup are visible in overview and run details.
 Bucket lifecycle can remove objects independently; this extension does not
 manage that policy, old object versions or Object Lock.
+Set bucket rules to keep at least two complete full backups for longer than
+the interval between scheduled full backups.
 
 For an S3-only backup, `retrieve ID` previews and `retrieve ID --execute` verifies
 and publishes a local copy under the disk limits. That copy is protected from
