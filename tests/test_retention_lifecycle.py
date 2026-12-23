@@ -90,7 +90,9 @@ class RetentionLifecycle(unittest.TestCase):
             minimum_free_bytes=0, local_byte_budget=1024**3, retention_keep=1,
             s3_retention_policy="keep-all")}
         # Slots and copies are the subject here, never the jobs of the host that runs the test.
-        self.enterContext(patch.object(discovery, "refresh_cache"))
+        patched = patch.object(discovery, "refresh_cache")
+        patched.start()
+        self.addCleanup(patched.stop)
         self.store = ObjectStore()
         patched = patch.object(storage, "client", return_value=self.store)
         patched.start()

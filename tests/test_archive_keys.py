@@ -447,6 +447,7 @@ class RecoveryKeyCliTests(unittest.TestCase):
 
 PHP_RUNTIME = r'''<?php
 namespace Illuminate\Support\Facades {
+    class Log { public static array $lines = []; public static function warning($line, $context) { self::$lines[] = $context; } }
     class Auth {
         public static bool $allowed = true;
         public static function id() { return 42; }
@@ -516,9 +517,6 @@ namespace Illuminate\Support {
         public function commands($commands) {}
         public function callAfterResolving($name, $callback) { $callback(new \Illuminate\Console\Scheduling\Schedule); }
     }
-}
-namespace Illuminate\Support\Facades {
-    class Log { public static array $lines = []; public static function warning($line, $context) { self::$lines[] = $context; } }
 }
 namespace Illuminate\Console\Scheduling {
     class Schedule {

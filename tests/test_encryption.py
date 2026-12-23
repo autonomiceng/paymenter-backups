@@ -65,7 +65,9 @@ class MemoryS3:
 
 class Encryption(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.object(hashlib, 'pbkdf2_hmac', PBKDF2))
+        patched = patch.object(hashlib, 'pbkdf2_hmac', PBKDF2)
+        patched.start()
+        self.addCleanup(patched.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = pathlib.Path(self.tmp.name)

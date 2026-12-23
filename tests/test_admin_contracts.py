@@ -34,7 +34,9 @@ class AdminArtifactContracts(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="backup-admin-test-")
         self.addCleanup(temporary.cleanup)
         # No test here cuts the power, so none waits for the disk.
-        self.enterContext(patch.object(os, "fsync"))
+        patched = patch.object(os, "fsync")
+        patched.start()
+        self.addCleanup(patched.stop)
         self.base = pathlib.Path(temporary.name)
         self.app = self.base / "app"
         (self.app / "public").mkdir(parents=True)

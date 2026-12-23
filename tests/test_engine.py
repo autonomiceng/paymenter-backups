@@ -32,7 +32,9 @@ class Fixture(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         # No test here cuts the power, so none waits for the disk.
-        self.enterContext(patch.object(os, "fsync"))
+        patched = patch.object(os, "fsync")
+        patched.start()
+        self.addCleanup(patched.stop)
         self.base = pathlib.Path(self.temporary.name)
         self.app = self.base / "app"
         (self.app / "storage/framework").mkdir(parents=True)
