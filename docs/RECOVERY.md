@@ -40,6 +40,8 @@ with optional `--fingerprint FULL-FINGERPRINT`, and `credentials-rewrap`.
 Passphrases retain their exact UTF-8 bytes, including leading and trailing
 spaces. The administrator dialog shows and copies those same bytes; preserve
 all whitespace when saving or entering a recovery secret.
+If a backup says **Recovery key missing**, use `encryption-key import` with
+the original key and its exported fingerprint to restore **Get from S3**.
 Import reads JSON stdin containing `passphrase` and optional exported
 `fingerprint` parameters; acknowledgement reads JSON stdin containing the full
 `fingerprint`. Importing an exported identity preserves its scheme, salt,

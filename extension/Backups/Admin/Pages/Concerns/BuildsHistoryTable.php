@@ -181,7 +181,7 @@ trait BuildsHistoryTable
     public function table(Table $table): Table
     {
         $isRun = static fn (array $record) => $record['kind'] === 'run';
-        $inS3 = static fn (array $record) => in_array($record['run']['remote'] ?? null, ['delivered', 'present'], true);
+        $inS3 = static fn (array $record) => in_array($record['run']['remote'] ?? null, ['delivered', 'present', 'archive-key-unavailable'], true);
         return $table
             ->description(fn () => $this->hasActiveWork() ? 'Updates every 5 seconds while a backup runs' : null)
             ->records(function (int|string $page, int|string $recordsPerPage, ?string $search, ?string $sortColumn = null, ?string $sortDirection = null) {

@@ -536,6 +536,7 @@ final class Messages
 
     /** [label, Filament color, tone, word beside an S3 label] for an S3 copy that can't be used as it is. */
     public const S3_COPY = [
+        'archive-key-unavailable' => ['Recovery key missing', 'warning', 'warn', 'Recovery key missing'],
         'missing' => ['S3 copy missing', 'warning', 'warn', 'Missing'], 'damaged' => ['S3 copy damaged', 'danger', 'err', 'Damaged'],
         'scope-changed' => ['Old S3 folder', 'warning', 'warn', 'Old folder'], 'unbound' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'], 'unknown' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'],
     ];
@@ -568,6 +569,7 @@ final class Messages
     {
         if ($run['delete_error'] ?? null) { return self::taskFailure('delete', $run['delete_error']); }
         if ($run['retention_error'] ?? null) { return self::error($run['retention_error']); }
+        if (!$run['local'] && $run['remote'] === 'archive-key-unavailable') { return 'Import the saved key.'; }
         if (!$run['local'] && in_array($run['remote'], ['missing', 'damaged', 'scope-changed', 'unbound', 'unknown'], true)) {
             $code = match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', 'unbound' => 'remote-location-unbound', default => $run['remote_error'] ?? 'remote-copy-' . $run['remote'] };
             // The status already says missing or unchecked. Only a cause here, such as a missing key, is left to say with the next step.
@@ -604,12 +606,12 @@ final class Messages
     {
         if (!$run['local']) {
             return $run['status'] === 'deleted' ? '—' : match ($run['remote']) {
-                'delivered', 'present', 'damaged' => 'S3',
+                'delivered', 'present', 'damaged', 'archive-key-unavailable' => 'S3',
                 'scope-changed' => 'Old S3 folder', 'unbound' => 'S3 (unchecked)', default => '—',
             };
         }
         return match ($run['remote']) {
-            'delivered', 'present' => 'This server, S3',
+            'delivered', 'present', 'archive-key-unavailable' => 'This server, S3',
             'damaged' => 'This server (S3 copy damaged)',
             'scope-changed' => 'This server, old S3 folder', 'unbound' => 'This server, S3 (unchecked)',
             default => 'This server',

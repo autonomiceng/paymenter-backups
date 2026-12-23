@@ -100,10 +100,12 @@ def run_entry(state, item, active_runs, envelope=None):
         from .storage import remote_readiness
         entry["remote"] = code(remote_readiness(state, envelope, item))
         entry["remote_error"] = code((item.get("remote_observation") or {}).get("error"))
+        if entry["remote"] == "archive-key-unavailable":
+            entry["remote_error"] = entry["remote"]
         if not entry["local"] and not artifacts.deleted(item):
             entry["size"] = number(((item.get("manifest") or {}).get("archive") or {}).get("size"))
             entry["download"] = "retrieve" if envelope is not None and entry["remote"] in ("delivered", "present") else None
-            if entry["download"] == "retrieve" and status in ("ready", "damaged"):
+            if (entry["download"] == "retrieve" or entry["remote"] == "archive-key-unavailable") and status in ("ready", "damaged"):
                 entry["status"] = "ready"
     elif item.get("delivery_error") and status in ("ready", "damaged"):
         entry["remote"] = "failed"

@@ -117,6 +117,19 @@ class EncryptedStorageTests(PrivateFixture):
         self.assertNotIn('staging_removal_intent', self.item('only'))
         self.assertEqual(self.item('only')['remote_observation']['status'], 'damaged')
 
+    def test_get_requires_the_key_recorded_for_this_copy(self):
+        from paymenter_backups import presentation
+        self.backup('away', deliver=True)
+        def row():
+            return presentation.run_entry(self.state, self.item('away'), set(), self.envelope)
+        keys = self.envelope['archive_encryption_credentials']['keys']
+        keys.pop(self.fingerprint)
+        missing = row()
+        self.assertIsNone(missing['download'])
+        self.assertEqual(missing['remote_error'], 'archive-key-unavailable')
+        keys[self.fingerprint] = self.key
+        self.assertEqual(row()['download'], 'retrieve')
+
     def test_expired_encrypted_retrieval_needs_key_and_ordinary_delete_stays_guarded(self):
         archive, _ = self.backup('only', deliver=True)
         retrieval.retrieve(self.state, self.envelope, 'only')

@@ -143,7 +143,13 @@ def remote_readiness(state, envelope, item):
     if envelope is not None and not scope_matches(state, envelope, item):
         return "scope-changed"
     observation = item.get("remote_observation") or {}
-    return observation.get("status", "delivered")
+    status = observation.get("status", "delivered")
+    remote = item["remote"]
+    if envelope is not None and status in ("delivered", "present") and remote.get("format") == encryption.FORMAT:
+        keys = (envelope.get("archive_encryption_credentials") or {}).get("keys") or {}
+        if remote.get("key_fingerprint") not in keys:
+            return "archive-key-unavailable"
+    return status
 
 
 def observe_remote(state, envelope, item):
