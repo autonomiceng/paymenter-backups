@@ -190,7 +190,8 @@ def storage_test(state, envelope, binding):
     """The storage test that counts: the newest finished one of the current destination, else the newest, whose error
     is then the key problem, if any. A later failure ends an earlier pass. A waiting test ends nothing."""
     waiting, newest, result = False, {}, "none"
-    for item in iter_evidence(state, actions=("destination-test",), statuses=(*ACTIVE, "complete", "failed"), unreadable=[]):
+    tests = iter_evidence(state, actions=("destination-test",), statuses=(*ACTIVE, "complete", "failed"), unreadable=[])
+    for item in sorted(tests, key=lambda item: (item["status"] in ACTIVE, item.get("finished_at") or item["created_at"]), reverse=True):
         if item["status"] in ACTIVE:
             waiting = True
         elif destination_test_matches(item.get("result") or {}, binding):

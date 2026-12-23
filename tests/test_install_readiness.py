@@ -127,8 +127,8 @@ class InstallReadinessTests(PrivateFixture):
         atomic_json(requests.path(self.state, item['request_id']), item)
         self.assertEqual(self.check()['checks']['offsite']['state'], 'ready')
         # A later test of the same bucket fails, so the earlier pass no longer counts, until one passes again.
-        def test_storage(**failure):
-            request = requests.create(self.state, 'destination-test')
+        def test_storage(request=None, **failure):
+            request = request or requests.create(self.state, 'destination-test')
             saved = requests.path(self.state, request['request_id'])
             atomic_json(saved, dict(request, status='launching'))
             with patch.object(storage, '_destination_test', side_effect=failure.get('error'), wraps=storage._destination_test):
@@ -146,10 +146,24 @@ class InstallReadinessTests(PrivateFixture):
         test_storage(error=BackupError('destination-test-failed'))
         self.settings['s3_bucket'] = 'fixture'
         self.assertEqual(self.check()['checks']['offsite']['state'], 'ready', 'another bucket failed, not this one')
-        requests.create(self.state, 'destination-test')
+        older = requests.create(self.state, 'destination-test')
         result = self.check()
         self.assertEqual((result['storage_test']['state'], result['storage_test']['waiting']), ('passed', True))
         self.assertEqual(result['checks']['offsite']['state'], 'ready', 'a waiting test ends nothing')
+        # The older request still runs while a newer one passes. It finishes last, so its result counts.
+        atomic_json(requests.path(self.state, older['request_id']), dict(older, status='running'))
+        test_storage()
+        result = self.check()['storage_test']
+        self.assertEqual((result['state'], result['waiting']), ('passed', True))
+        test_storage(older, error=BackupError('destination-test-failed'))
+        self.assertEqual(self.check()['storage_test']['state'], 'failed')
+        test_storage()
+        commissioning.require_ready(self.state, self.envelope, ['database'])
+        # The page shows an unreadable task. A schedule isn't saved until it can be read.
+        requests.path(self.state, older['request_id']).chmod(0o640)
+        self.assertEqual(self.check()['storage_test']['state'], 'passed')
+        with self.assertRaisesRegex(BackupError, 'private-state-permissions'):
+            commissioning.require_ready(self.state, self.envelope, ['database'])
 
     def test_schedule_gate_runs_before_native_publication_and_off_remains_savable(self):
         from types import SimpleNamespace

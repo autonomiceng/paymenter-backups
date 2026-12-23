@@ -159,6 +159,8 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
 
 
 def require_ready(state, envelope, kinds):
+    from .requests import list_requests
+    list_requests(state, history=False)  # The page lists an unreadable task. Here it still refuses, with its reason.
     result = check(state, envelope, prepare=True)
     for kind in kinds:
         blockers = result['schedules'][kind]['blockers']
