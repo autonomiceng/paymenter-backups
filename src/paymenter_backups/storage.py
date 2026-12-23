@@ -112,7 +112,7 @@ def remote_scope(state, envelope):
 
 
 def destination_id(state, envelope):
-    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": envelope["settings"].get("local_path") or str(state.default_destination())}
+    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": envelope["settings"].get("local_path") or str(state.root / "backups")}
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:32]
 
 

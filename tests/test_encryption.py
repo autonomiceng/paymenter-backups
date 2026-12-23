@@ -92,7 +92,7 @@ class Encryption(unittest.TestCase):
             payload = b'-- fake disposable SQL\n'
         manifest = {'installation_uuid': self.state.uuid, 'run_id': run_id, 'mode': 'database-online',
                     'payloads': {'database.sql': remote_artifacts.digest(payload)}}
-        directory = self.state.default_destination()
+        directory = self.state.root / 'backups'
         directory.mkdir(mode=0o700, exist_ok=True)
         archive = directory / (run_id + '.tar.gz')
         with tarfile.open(archive, 'w:gz') as tar:
@@ -616,7 +616,7 @@ class Encryption(unittest.TestCase):
         self.envelope['settings']['s3_encryption'] = True
         second = self.archive('new-encrypted')
         storage.deliver(self.state, self.envelope, second['run_id'])
-        self.envelope['settings'].update(retention_keep=1, s3_retention_policy='count', s3_retention_keep=1)
+        self.envelope['settings'].update(retention_keep_database=1, s3_retention_policy_database='count', s3_retention_keep_database=1)
         result = retention.retention(self.state, self.envelope, execute=True)
         self.assertIn(first['run_id'], result['removed']['s3'])
         self.assertIn(first['run_id'], result['removed']['local'])
@@ -631,7 +631,7 @@ class Encryption(unittest.TestCase):
         second = self.archive('plaintext-newest')
         storage.deliver(self.state, self.envelope, second['run_id'])
         self.envelope['archive_encryption_credentials']['keys'].clear()
-        self.envelope['settings'].update(retention_keep=1, s3_retention_policy='count', s3_retention_keep=1)
+        self.envelope['settings'].update(retention_keep_database=1, s3_retention_policy_database='count', s3_retention_keep_database=1)
         before = dict(self.s3.objects)
         result = retention.retention(self.state, self.envelope, execute=True)
         self.assertIn('archive-key-unavailable', [item['code'] for item in result['skipped']])

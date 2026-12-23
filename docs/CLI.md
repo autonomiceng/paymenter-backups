@@ -29,7 +29,7 @@ field/detail diagnostics to stderr and exit 1.
 | `readiness [--prepare]` | Installation checks and per-type schedule blockers; prepare private/local storage without enabling schedules |
 | `schedule show [--kind full\|database]` | Versioned schedule configuration and next slots |
 | `schedule set --kind full\|database` | JSON stdin; frequency/time/weekdays/timezone, database every_hours/minute |
-| `schedule enable`, `schedule disable` | Optional --kind; v2 unqualified disable disables both; ambiguous set/enable refuse |
+| `schedule enable`, `schedule disable` | Optional --kind; unqualified disable disables both; ambiguous set/enable refuse |
 | `plan` | Admission assessment and consistency scope |
 | `run` | Plan only |
 | `run --execute` | Foreground capture using configured mode, then delivery; `remote_delivered: true` follows S3 readback |
@@ -85,9 +85,9 @@ epochs and waiting requests. A partial response reports confirmed outcomes;
 `outcome_unknown:true` means a child may have committed without returning its
 receipt. The private save intent then blocks credential-bearing backup work with
 `config-save-outcome-unknown`. Check the current settings and repeat `config set`
-with the intended settings and every requested uncertain S3/site credential
-group, or explicit `{ "clear": true }` for that group. A settings-only save or
-`init` cannot resolve an uncertain credential group. Secret material remains on
+with the intended settings. Only if the uncertain save included S3 credentials,
+enter them again too, or send explicit `{ "clear": true }` to remove them: a
+settings-only save or `init` cannot resolve those. Secret material remains on
 stdin and never appears in the intent or public response.
 
 Examples use a private stdin pipe; substitute real paths and use your secret
@@ -172,25 +172,25 @@ does not establish the identity of the existing installation.
 Full backups never contact the web server, so they need no site password. One
 saved by an earlier version is ignored, and the next credential write drops it.
 Capture stops with `credentials-unreadable` when the credential file cannot be
-read. Piping `{"credentials":{"clear":true}}` into `config set` removes only the
-S3 keys.
+read. Piping `{"credentials":{"clear":true}}` into `config set` removes the S3
+keys and keeps the archive keys.
 
 Defaults and prerequisites:
 
-* Legacy (settings_version absent/1): schedule disabled; daily at 02:00 UTC when enabled. Weekly weekdays use Monday
+* Both schedules are off. Weekly weekdays use Monday
   0 to Sunday 6. Enabling or editing starts at the next future slot. After an
   outage, one fresh backup is queued instead of a backlog. Unstarted tasks
   expire `request_max_age` after creation, default 24 hours, except database
   backups that have waited for jobs or lock verification, including later
   transient deferrals such as billing windows.
   Local DST gaps skip nonexistent slots; repeated wall slots execute once.
-* Mode `full-quiesced`, destination `local`, seven retained runs. Automatic
+* Mode `full-quiesced`, local storage, 7 full and 24 database backups kept. Automatic
   retention follows successful run/delivery publication; set
   `automatic_retention=false` to require explicit retention apply. Failed
   remote delivery keeps its local copy, and deletion intent is durable/retryable.
   Local artifacts
-  default to `PRIVATE_ROOT/backups` for new installations. Existing installations
-  keep `PRIVATE_ROOT/artifacts` when their binding has no directory field.
+  default to `PRIVATE_ROOT/backups`. Backups from version 0.3 stay in
+  `PRIVATE_ROOT/artifacts`.
   `local_path` may choose another canonical
   owner-private location outside the app and every hosting document root.
   Declare every additional hosting document root with `extra_docroots` (JSON
@@ -264,7 +264,7 @@ requests; PHP-FPM never performs capture or delivery. Tick recovery runs while
 maintenance is active and before cold configuration reads. Foreground capture
 preserves strict pre-existing maintenance; scheduled captures skip it.
 
-For legacy S3 set destination, HTTPS endpoint (or AWS default), region, bucket, prefix,
+For S3 without encryption set `upload_s3=true`, `s3_encryption=false`, HTTPS endpoint (or AWS default), region, bucket, prefix,
 path-style selection and `plaintext_offsite_acknowledged=true`. The UUID is
 always appended to the prefix. A blank endpoint uses the AWS S3 endpoint for
 the region. Request/response checksum policy is
@@ -309,15 +309,13 @@ provider binding require an explicit verified delivery retry before destructive
 operations. Fully deleted historical records remain deleted.
 
 
-## Settings v2 and independent schedules
+## Independent schedules
 
-The native marker settings_version=2 adopts independent schedules and retention. Missing/1 retains
-legacy behavior until an explicit save; the adapter never writes or starts work.
-V2 starts with both schedules off, local storage on and S3 upload off. Full
+Settings start with both schedules off, local storage on and S3 upload off. Full
 schedule defaults to 03:00/Sunday; database to hourly interval 1/minute 0 or
 daily/weekly 02:00/all weekdays. Full supports off/daily/weekly; database also
 supports hourly intervals 1,2,3,4,6,8,12 at local divisible hours and minute 0-59.
-Examples after explicit v2 adoption:
+Examples:
 
 ```sh
 printf '%s\n' '{"frequency":"hourly","every_hours":2,"minute":15,"timezone":"UTC"}' |
@@ -331,12 +329,11 @@ bin/paymenter-backups --app /srv/paymenter schedule disable
 
 Unqualified set/enable selects the sole non-off kind or refuses
 schedule-kind-required; it never enables both. Explicit enable of an off kind
-uses daily for full/hourly for database. V1 unqualified commands retain their
-old fields; --kind must match its selected legacy mode. Enabling/editing starts
+uses daily for full/hourly for database. Enabling/editing starts
 in the future, including an exact-minute save. Timezone edits reset both epochs;
 other edits affect only their kind. Catch-up is one latest slot within eight
 days per kind, with expiry measured from queue creation. DST gaps skip and
-repeated v2 wall times run once. Both due obligations are queued with explicit
+repeated wall times run once. Both due obligations are queued with explicit
 modes; eligible full wins an initial tie, deferred work is retried fairly.
 A service-recovered full snapshot whose recorded database snapshot lower bound
 is at or after a waiting scheduled database slot can satisfy that slot only while
@@ -344,7 +341,7 @@ an available generation passes current verification. Satisfaction is durable
 before delivery; an existing coverage receipt survives later retention or
 provider loss. Manual tasks remain.
 
-V2 retention uses retention_keep_full=7 / retention_keep_database=24 and
+Retention uses retention_keep_full=7 / retention_keep_database=24 and
 s3_retention_policy_{full,database}=local-count, inactive counts 30/168 and
 ages 90/90. Ordinary deletion requires another verified same-kind copy at each
 selected location. Unknown/inconsistent modes stay. Newest S3 copies are
@@ -356,20 +353,19 @@ This exception does not authorize ordinary Delete. Disk budgets include staging.
 
 Settings validation and initialization use credential-free read-settings, so
 unreadable saved keys do not prevent nonsecret repair. Combined credential
-submissions merge requested S3/site namespaces in one credential write; omitted
+submissions merge requested S3 keys in one credential write; omitted
 or null groups stay unchanged. Settings and credentials are separate resources.
 Binary paths may be blank to detect via fixed trusted directories; explicit pins
 remain authoritative. PHP follows the hosting version. Overview names the tool,
 store and job behind a refusal and returns clock-time billing-window boundaries.
 
-V2 encryption defaults on. New S3 delivery requires usable GnuPG and an active
+Encryption defaults on. New S3 delivery requires usable GnuPG and an active
 acknowledged recovery key. Missing key setup or an unusable encryption tool
 blocks delivery rather than local capture; failed uploads retain their local
 source. Encrypted delivery publishes the archive ciphertext and encrypted
 recovery document before its public descriptor. Retrieval and remote survivor
-checks decrypt and fully verify the recorded generation. Existing acknowledged
-v1 S3 uploads remain plaintext until adoption; older copies keep their recorded
-format after adoption. Encryption never falls back to plaintext. Plaintext
+checks decrypt and fully verify the recorded generation. Older copies keep their
+recorded format. Encryption never falls back to plaintext. Plaintext
 upload requires acknowledgement, including a fresh explicit acknowledgement
 when turning encryption off.
 

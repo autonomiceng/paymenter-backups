@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from paymenter_backups import cli, config, requests
 from paymenter_backups.common import BackupError, atomic_json, read_json
-from test_engine_schedules import PHP, ROOT, PrivateFixture
+from test_engine_schedules import PHP, ROOT, VERSION_03_ROWS, PrivateFixture
 
 
 class CoordinatedSnapshotTests(PrivateFixture):
@@ -262,24 +262,20 @@ def seed_native_rows(rows):
 
 
 class NativeSeedTests(unittest.TestCase):
-    def test_new_install_seeds_current_keys_and_reinstall_keeps_each_stored_version(self):
+    def test_new_install_seeds_every_key_and_a_reinstall_keeps_stored_rows(self):
         fresh = seed_native_rows({})
-        self.assertEqual(fresh['settings_version'], '2')
         self.assertEqual((fresh['full_schedule'], fresh['database_schedule']), ('off', 'off'))
-        self.assertFalse(set(fresh) & config.LEGACY_KEYS, 'a new install wrote 0.3 single-schedule rows')
         # The engine reads the seeded rows exactly as it reads every default.
-        seeded, defaults = dict(fresh), dict(config.DEFAULTS, settings_version=2)
+        seeded, defaults = dict(fresh), dict(config.DEFAULTS)
         config.normalize(seeded)
         config.normalize(defaults)
         self.assertEqual({key: seeded[key] for key in defaults}, defaults)
-        # A reinstall over 0.3 rows keeps their legacy meaning; over saved v2 rows it adds no 0.3 rows.
-        legacy = seed_native_rows({'enabled': '1', 'mode': 'database-online'})
-        self.assertEqual((legacy['settings_version'], legacy['enabled'], legacy['mode']), ('1', '1', 'database-online'))
-        self.assertTrue(config.LEGACY_KEYS <= set(legacy))
-        current = seed_native_rows({'settings_version': '2', 'full_schedule': 'daily'})
+        current = seed_native_rows({'full_schedule': 'daily'})
         self.assertEqual(current['full_schedule'], 'daily')
         self.assertEqual(set(current), set(fresh))
-
+        # Rows from version 0.3 stay as they are and turn nothing on.
+        old = seed_native_rows(VERSION_03_ROWS)
+        self.assertEqual(old, fresh | VERSION_03_ROWS)
 
 class CoordinatedSaveTests(PrivateFixture):
     def setUp(self):
@@ -406,26 +402,8 @@ class CoordinatedSaveTests(PrivateFixture):
         self.assertEqual([audit['key'] for audit in self.rows()['audits']], ['retention_keep_database'])
         saved = self.bridge(self.args)['settings']
         config.normalize(saved)
-        self.assertEqual((saved['settings_version'], saved['retention_keep_database']), (2, 9))
-        self.assertEqual((saved['full_schedule'], saved['database_schedule'], saved['enabled']), ('off', 'off', False))
-
-    def test_legacy_upgrade_preserves_running_schedule_on_unrelated_save(self):
-        self.envelope['settings'] = dict(config.DEFAULTS, settings_version='1', enabled='1',
-            mode='database-online', schedule_frequency='daily', schedule_time='04:15', schedule_weekdays='[1,4]')
-        (self.state.root / 'incidents.json').unlink()
-        adopted = config.from_legacy(self.envelope['settings'])
-        changes = dict(adopted, settings_version=2, retention_keep_database=9)
-        self.assertTrue(cli.set_config(self.args, self.state, {'settings': changes})['updated'])
-        saved = self.bridge(self.args)['settings']
-        config.normalize(saved)
-        self.assertEqual(saved['database_schedule'], 'daily')
-        self.assertEqual((saved['database_time'], saved['database_weekdays']), ('04:15', [1, 4]))
         self.assertEqual(saved['retention_keep_database'], 9)
-        # Resubmitting unchanged form values still is not an activation or edit.
-        self.assertTrue(cli.set_config(self.args, self.state, {'settings': changes})['updated'])
-        with self.assertRaisesRegex(BackupError, 'observer-not-run'):
-            cli.set_config(self.args, self.state, {'settings': {'database_time': '05:15'}})
-        self.assertEqual(self.rows()['rows']['database_time']['value'], '04:15')
+        self.assertEqual((saved['full_schedule'], saved['database_schedule']), ('off', 'off'))
 
     def test_native_framework_context_refusal_preserves_the_safe_error_code(self):
         self.args.framework_context = {'schema_version': 1, 'password': 'fixture-store-secret'}
@@ -482,7 +460,6 @@ class CoordinatedSaveTests(PrivateFixture):
         }
         current_settings = dict(cli.DEFAULTS)
         current_settings.update(
-            settings_version=2,
             full_schedule='off',
             database_schedule='off',
             retention_keep_database=24,
@@ -494,8 +471,7 @@ class CoordinatedSaveTests(PrivateFixture):
         # The page sends all visible form values, then writes only values that
         # changed against its server-loaded native rows. Advanced stays untouched.
         settings = {key: value for key, value in effective_settings.items()
-                    if key not in config.LEGACY_KEYS and key != 'settings_version'
-                    and value != current_settings[key]}
+                    if value != current_settings[key]}
         self.assertEqual(set(settings), {
             'full_schedule', 'database_schedule', 'local_path', 'local_byte_budget',
             'minimum_free_bytes', 'retention_keep_database',

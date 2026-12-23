@@ -82,8 +82,8 @@ class PointerTests(PrivateFixture):
 
 
 class DamagedRetentionTests(PrivateFixture):
-    def check_damage(self, damage, execute, version=2):
-        self.settings.update(settings_version=version, retention_keep=1, retention_keep_database=1)
+    def check_damage(self, damage, execute):
+        self.settings.update(retention_keep_database=1)
         oldest, _ = self.backup('oldest', created_at=1)
         good, _ = self.backup('good', created_at=2)
         damaged, manifest = self.backup('damaged', created_at=3)
@@ -115,12 +115,6 @@ class DamagedRetentionTests(PrivateFixture):
 
     def test_corrupt_archive_execute(self):
         self.check_damage('corrupt', True)
-
-    def test_legacy_missing_archive_dry_run(self):
-        self.check_damage('missing', False, version=1)
-
-    def test_legacy_corrupt_archive_execute(self):
-        self.check_damage('corrupt', True, version=1)
 
     def test_filesystem_error_is_isolated_per_run(self):
         self.settings['retention_keep_database'] = 1
@@ -158,9 +152,8 @@ class DamagedRetentionTests(PrivateFixture):
 
 
 class LatestRemoteIntentTests(PrivateFixture):
-    def check_latest_intent(self, version, per_copy=False):
-        self.remote(settings_version=version, retention_keep=1, retention_keep_database=1,
-                    s3_retention_policy='count', s3_retention_keep=1,
+    def check_latest_intent(self, per_copy=False):
+        self.remote(retention_keep_database=1,
                     s3_retention_policy_database='count', s3_retention_keep_database=1)
         older, _ = self.backup('older', created_at=1, deliver=True)
         latest, _ = self.backup('latest', created_at=2, deliver=True)
@@ -181,11 +174,8 @@ class LatestRemoteIntentTests(PrivateFixture):
         self.assertEqual(result['removed']['s3'], ['older'])
         self.assertFalse(older.exists())
 
-    def test_legacy_latest_remote_retention_intent_is_cleared(self):
-        self.check_latest_intent(1)
-
-    def test_typed_latest_remote_retention_intent_is_cleared(self):
-        self.check_latest_intent(2)
+    def test_latest_remote_retention_intent_is_cleared(self):
+        self.check_latest_intent()
 
     def test_latest_remote_per_copy_retention_intent_is_cleared(self):
-        self.check_latest_intent(2, per_copy=True)
+        self.check_latest_intent(per_copy=True)

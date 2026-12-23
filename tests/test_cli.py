@@ -131,15 +131,15 @@ class CLITests(unittest.TestCase):
         # The fixture guard includes a billing instant one hour from now. Keep
         # this CLI roundtrip outside it at every UTC time the suite is run.
         schedule_time = time.strftime("%H:%M", time.gmtime(time.time() + 12 * 3600))
-        self.cli("schedule", "set", input={"schedule_time": schedule_time, "schedule_weekdays": [0, 2]}, command=command)
-        self.cli("schedule", "enable", command=command)
-        self.assertTrue(self.cli("schedule", "show", command=command)["enabled"])
+        self.cli("schedule", "set", "--kind", "full", input={"time": schedule_time, "weekdays": [0, 2]}, command=command)
+        self.cli("schedule", "enable", "--kind", "full", command=command)
+        self.assertEqual(self.cli("schedule", "show", command=command)["schedules"]["full"]["schedule"], "daily")
         # A failing reserve check must never trap staff with schedules On.
         saved = self.cli('config', 'set', input={'settings': {'minimum_free_bytes': 2**62}}, command=command)
         self.assertTrue(saved['updated'])
         self.assertEqual(saved['local_storage_error'], 'disk-reserve-exceeded')
         self.cli("schedule", "disable", command=command)
-        self.assertFalse(self.cli("schedule", "show", command=command)["enabled"])
+        self.assertEqual(self.cli("schedule", "show", command=command)["schedules"]["full"]["schedule"], "off")
         shown = json.dumps(self.cli("config", "show", command=command))
         self.assertNotIn("fake-canary-secret", shown)
 
@@ -206,7 +206,7 @@ class CLITests(unittest.TestCase):
         from paymenter_backups.config import billing_fingerprint
         import datetime
         fixture = self.fixture
-        fixture.settings.update(enabled=True, schedule_time="04:00")
+        fixture.settings.update(full_schedule="daily", full_time="04:00")
         today = datetime.datetime.now(datetime.timezone.utc)
         billing = today.replace(hour=4, minute=0, second=0, microsecond=0).timestamp()
         while billing < time.time():
@@ -217,7 +217,7 @@ class CLITests(unittest.TestCase):
 
     def test_automatic_retention_after_successful_publication(self):
         fixture = self.fixture
-        fixture.settings.update(mode="database-online", retention_keep=1)
+        fixture.settings.update(retention_keep_full=1)
         args = parser().parse_args(["--app", str(fixture.app), "--private-root", str(fixture.state.root), "run", "--execute"])
         with patch("paymenter_backups.cli.bridge", return_value=fixture.envelope), patch("paymenter_backups.cli.load", return_value=fixture.envelope):
             first = dispatch(args)

@@ -35,7 +35,7 @@ class LocalAdmissionTests(unittest.TestCase):
         fixture = test_engine.Fixture("test_online_excludes_app_and_maintenance")
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        fixture.settings.update(mode="database-online", retention_keep=1)
+        fixture.settings.update(mode="database-online", retention_keep_database=1)
         payload = "-- " + os.urandom(100000).hex() + "\n"
         fixture.envelope["tools"]["dump"] = str(fixture.script("large-dump", "print(" + repr(payload) + ")"))
         first = capture(fixture.state, fixture.envelope)
@@ -208,7 +208,7 @@ class S3ProtocolTests(unittest.TestCase):
 
     def test_retention_owned_scope_last_good_and_lastmanifest_do_not_rewind(self):
         fixture, first, second = self.prepared_fixture("first", "second")
-        fixture.settings["retention_keep"] = 1
+        fixture.settings["retention_keep_database"] = 1
         unrelated = "/fixture/unrelated/customer.tar.gz"
         self.objects[unrelated] = b"preserve"
         with patch("paymenter_backups.storage.client", return_value=self.s3):
@@ -226,7 +226,7 @@ class S3ProtocolTests(unittest.TestCase):
 
     def test_remote_retention_failure_after_marker_delete_resumes(self):
         fixture, first, second = self.prepared_fixture("first", "second")
-        fixture.settings["retention_keep"] = 1
+        fixture.settings["retention_keep_database"] = 1
         with patch("paymenter_backups.storage.client", return_value=self.s3):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])
@@ -243,7 +243,7 @@ class S3ProtocolTests(unittest.TestCase):
 
     def test_local_retention_failure_between_unlinks_resumes(self):
         fixture, first, second = self.prepared_fixture("first", "second")
-        fixture.settings.update(destination="local", retention_keep=1)
+        fixture.settings.update(destination="local", retention_keep_database=1)
         unlink = os.unlink
         def fault(path, *args, dir_fd=None, **kwargs):
             # Removal is relative to the verified directory descriptor.
@@ -314,7 +314,7 @@ class S3ProtocolTests(unittest.TestCase):
     def test_retrieval_resumes_after_publication_without_refetching_or_overwriting(self):
         from paymenter_backups import artifacts, retrieval
         fixture, first, second = self.prepared_fixture("first", "second")
-        fixture.settings.update(retention_keep=1, s3_retention_policy="keep-all")
+        fixture.settings.update(retention_keep_database=1, s3_retention_policy_database="keep-all")
         with patch("paymenter_backups.storage.client", return_value=self.s3):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])
@@ -334,7 +334,7 @@ class S3ProtocolTests(unittest.TestCase):
     def test_retrieval_retry_reclaims_only_its_recorded_abandoned_spool(self):
         from paymenter_backups import artifacts, retrieval
         fixture, first, second = self.prepared_fixture("first", "second")
-        fixture.settings.update(retention_keep=1, s3_retention_policy="keep-all")
+        fixture.settings.update(retention_keep_database=1, s3_retention_policy_database="keep-all")
         with patch("paymenter_backups.storage.client", return_value=self.s3):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])

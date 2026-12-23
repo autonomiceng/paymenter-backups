@@ -120,6 +120,9 @@ trait BuildsPageContent
         if ($this->nothingCanStart()) { return $head->state(State::NeedsReview, 'backups')->link('See the fix', '#setup'); }
         if (($worst = $this->worstState()) !== null) {
             $head->state($worst, 'backups');
+            if ($worst === State::NeedsReview && $this->backupFolderMissing()) { $head->link('Go to Settings', $this->settingsUrl()); }
+            // Paymenter's cron job runs, so this is the health check's.
+            if ($worst === State::NotRunning) { $head->link('See the fix', '#checks'); }
             return $last === null ? $head : $head->fact('Last backup', $last);
         }
         // With both types off nothing runs on its own, so the head never reads OK.
@@ -306,12 +309,6 @@ trait BuildsPageContent
             . ' limit. New backups stop until you delete old ones or raise the limit.');
     }
 
-    /** Legacy settings that upload to S3 without encryption. */
-    private function plainS3(): bool
-    {
-        return $this->overviewError === null && $this->settingsVersion() < 2 && $this->uploadsToS3() && !($this->encryption()['enabled'] ?? true);
-    }
-
     /** @return array{server: Value, s3: Value, keep: Value} */
     private function storageValues(): array
     {
@@ -332,17 +329,41 @@ trait BuildsPageContent
         $s3 = match (true) {
             !$this->uploadsToS3() => Value::plain(Plain::Off),
             !filled($bucket) => Value::state(State::NotSet, Reader::Staff, 'Add a bucket in Settings. ' . $this->s3Sentence()),
-            $this->plainS3() => Value::state(State::NeedsReview, Reader::Staff, 'Backups in S3 aren\'t encrypted. Save settings to turn on encryption for new uploads. Backups already in S3 stay as they are.', 's3-encryption')
-                ->detail(Fact::names([$bucket])),
             default => Value::fact(Fact::names([$bucket]), $this->s3Sentence()),
         };
         $values = $this->formValues();
-        $keep = Fact::names([$this->settingsVersion() < 2
-            ? 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' backups'
-            : 'Newest ' . (int) ($values['retention_keep_full'] ?? 0) . ' full and ' . (int) ($values['retention_keep_database'] ?? 0) . ' database backups']);
+        [$keep, $more] = $this->keepRules($values, !$local && $this->uploadsToS3());
+        $more = implode('. ', array_filter([$more, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'])) ?: null;
         $error = $this->cleanupError();
-        return ['server' => $server, 's3' => $s3, 'keep' => Value::fact($keep, ($values['automatic_retention'] ?? true) ? null : 'Automatic cleanup is off.'),
+        return ['server' => $server, 's3' => $s3, 'keep' => Value::fact(Fact::names([$keep]), $more),
             'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Messages::error($error), 'cleanup-failed')];
+    }
+
+    /** What cleanup keeps: this server's limits, or the rules in S3 when only S3 keeps backups. One line where a single
+     * sentence covers both types, else one for each.
+     * @return array{string, ?string} */
+    private function keepRules(array $values, bool $s3Only): array
+    {
+        $rules = [];
+        foreach (self::KINDS as $kind) {
+            $policy = $s3Only ? $values['s3_retention_policy_' . $kind] : 'local-count';
+            $rules[$kind] = [in_array($policy, ['count', 'local-count'], true) ? 'newest' : $policy, (int) match ($policy) {
+                'keep-all' => 0,
+                'age' => $values['s3_retention_days_' . $kind],
+                'count' => $values['s3_retention_keep_' . $kind],
+                default => $values['retention_keep_' . $kind],
+            }];
+        }
+        $place = $s3Only ? ' in S3' : '';
+        $both = array_unique(array_column($rules, 0));
+        if ($both === ['newest']) { return ['Newest ' . $rules['full'][1] . ' full and ' . $rules['database'][1] . ' database backups' . $place, null]; }
+        if ($both === ['keep-all']) { return ['All backups' . $place, null]; }
+        $line = static fn (string $kind) => match ($rules[$kind][0]) {
+            'newest' => 'Newest ' . $rules[$kind][1] . ' ' . $kind . ($rules[$kind][1] === 1 ? ' backup' : ' backups') . $place,
+            'age' => ucfirst($kind) . ' backups' . $place . ' for ' . $rules[$kind][1] . ($rules[$kind][1] === 1 ? ' day' : ' days'),
+            default => 'All ' . $kind . ' backups' . $place,
+        };
+        return [$line('full'), $line('database')];
     }
 
     private function storageSection(): PanelSection
@@ -356,8 +377,7 @@ trait BuildsPageContent
         if (!$this->cleanupUseful()) { $keepRow->blocked('Nothing to delete.'); }
         $serverRow = Row::make('This server', $server)->actions($this->testStorageAction()->button()->outlined()->size(Size::Small));
         if ($this->activeRequest('destination-test') !== null) { $serverRow->blocked('Wait for the current storage test to finish.'); }
-        $s3Link = $this->plainS3() ? $this->link('alertEncryption', 'Go to S3 settings', $this->settingsUrl('s3'))
-            : $this->link('storageS3', $this->uploadsToS3() ? 'Change' : 'Set up S3', $this->settingsUrl('s3'));
+        $s3Link = $this->link('storageS3', $this->uploadsToS3() ? 'Change' : 'Set up S3', $this->settingsUrl('s3'));
         return PanelSection::make('Storage', array_values(array_filter([
             $this->storageNotice(),
             $serverRow,
@@ -369,13 +389,17 @@ trait BuildsPageContent
     /** What cleanup never deletes, named only for the places that keep copies. */
     private function keepHint(): string
     {
-        $local = (bool) ($this->storage()['keep_local'] ?? true);
-        $s3 = $this->uploadsToS3();
-        if (!$local && !$s3) { return ''; }
-        $places = implode(' and ', array_filter([$local ? 'on this server' : null, $s3 ? 'in S3' : null]));
+        $places = implode(' and ', $this->keepPlaces());
+        if ($places === '') { return ''; }
         // With S3 on, every upload is required, and cleanup keeps a backup until its S3 copy is made.
-        return 'The newest verified backup' . ($this->settingsVersion() < 2 ? '' : ' of each type') . ' ' . $places . ' is always kept. So are '
-            . ($s3 ? 'backups waiting for their S3 upload and ' : '') . 'backups that failed a check.';
+        return 'Cleanup keeps the newest verified backup of each type ' . $places . '. It also skips backups that failed a check'
+            . ($this->uploadsToS3() ? ' and those waiting for upload to S3.' : '.');
+    }
+
+    /** The places set to keep backups, as a sentence names them. */
+    private function keepPlaces(): array
+    {
+        return array_filter(['local' => ($this->storage()['keep_local'] ?? true) ? 'on this server' : null, 's3' => $this->uploadsToS3() ? 'in S3' : null]);
     }
 
     /** What the S3 copy needs, or when it was last made. */
@@ -430,8 +454,15 @@ trait BuildsPageContent
         foreach (['observer', 'tools', 'private_state', 'local_storage', 'offsite'] as $key) {
             if (!isset($checks[$key]) || ($key === 'offsite' && !$this->uploadsToS3())) { continue; }
             $next = $checks[$key]['code'] ? Messages::error($checks[$key]['code']) : null;
-            $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet), default => State::Failed };
+            $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet),
+                default => ($checks[$key]['code'] ?? null) === 'observer-not-run' ? State::NotRunning : State::Failed };
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
+            // The next Save creates these, so nothing has failed.
+            $unsaved = match ($checks[$key]['code'] ?? null) { 'installation-not-initialized' => State::NotSet, 'backup-folder-not-created' => State::NeedsReview, default => null };
+            if ($unsaved !== null) {
+                $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $unsaved, 'reason' => $unsaved === State::NotSet ? null : $next, 'link' => $this->link('check_' . $key, 'Go to Settings', $this->settingsUrl())];
+                continue;
+            }
             if ($key === 'offsite' && $state === State::NotVerified) { $next = null; }
             if ($key === 'offsite' && $state === State::Ok && ($short = $this->keyInfo()['short'])) { $next = 'Uploads encrypted with recovery key ' . $short . '.'; }
             // Setup already says how to fix it, once.
@@ -446,6 +477,9 @@ trait BuildsPageContent
         }
         return $steps;
     }
+
+    /** The default backup folder doesn't exist yet. The next Save creates it, so nothing has failed. */
+    private function backupFolderMissing(): bool { return ($this->configuration()['installation']['checks']['local_storage']['code'] ?? null) === 'backup-folder-not-created'; }
 
     /** A scheduled backup type's state for the rail. */
     private function typeCheck(string $mode): array
@@ -462,14 +496,10 @@ trait BuildsPageContent
     /** Backups the last cleanup skipped. */
     private function skippedRuns(): array { return $this->configuration()['retention']['last_apply']['skipped'] ?? []; }
 
-    /** Schedule summary for a mode from the overview, or the legacy single schedule. */
+    /** Schedule summary for a mode from the overview. */
     private function scheduleFor(string $mode): array
     {
-        $schedules = $this->configuration()['schedules'] ?? null;
-        if (is_array($schedules) && is_array($schedules[self::KINDS[$mode]] ?? null)) { return $schedules[self::KINDS[$mode]]; }
-        $legacy = $this->configuration()['schedule'] ?? [];
-        $selected = ($this->configuration()['mode'] ?? 'full-quiesced') === $mode && ($legacy['enabled'] ?? false);
-        return ['frequency' => $selected ? ($legacy['frequency'] ?? 'daily') : 'off', 'next_at' => $selected ? ($legacy['next_at'] ?? null) : null];
+        return $this->configuration()['schedules'][self::KINDS[$mode]] ?? ['frequency' => 'off', 'next_at' => null];
     }
 
     /** Newest backup of a mode with a proven copy. The engine decides. */

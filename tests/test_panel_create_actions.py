@@ -20,6 +20,7 @@ $page = new class extends Livewire\Component {
     private function link(string $name, string $label, string $url): Filament\Actions\Action {
         return Filament\Actions\Action::make($name)->label($label)->url($url);
     }
+    private function settingsUrl(string $section = ''): string { return '/admin/backups?tab=settings#' . $section; }
     private function nothingCanStart(): bool { return $this->blocked; }
 };
 $result = [];

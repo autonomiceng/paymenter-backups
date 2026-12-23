@@ -119,7 +119,6 @@ class Backups extends Page implements HasTable
     private ?array $setupCacheFor = null;
     /** Current native rows in form shape; the server-side baseline for change detection. */
     private ?array $storedForm = null;
-    private int $storedVersion = 2;
     private array $malformedKeys = [];
     private ?array $storedRows = null;
     #[Locked]
@@ -274,8 +273,8 @@ class Backups extends Page implements HasTable
             ])),
             Sheet::section('Cleanup')->id('cleanup')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 $bullets([
-                    'Automatic cleanup removes old backups from this server and S3.',
-                    'The newest verified backup in each place is always kept. So are backups not yet uploaded to S3, backups that failed verification, backups in an old S3 folder, and copies downloaded from S3 in the last 24 hours.',
+                    'Automatic cleanup can delete old backups from this server and S3.',
+                    'Cleanup keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also skips backups awaiting upload, backups that failed verification, backups in an old S3 folder and copies downloaded from S3 in the last 24 hours.',
                 ]),
             ])),
             Sheet::section('Restoring')->id('restoring')->collapsible()->collapsed()->schema(Sheet::contentRows([
@@ -285,7 +284,7 @@ class Backups extends Page implements HasTable
                     Text::make('2. Check the file against its manifest: the SHA-256 and size must match.'),
                     Text::make('3. Extract it into a private folder. It holds database.sql and, for a full backup, app.tar. Extract app.tar into a new application folder.'),
                     Text::make('4. Create an empty database and import database.sql.'),
-                    Text::make('5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data directory.'),
+                    Text::make('5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data folder.'),
                     Text::make('6. Test the restored site, then switch the web server over.'),
                 ]),
                 Text::make('Full guide on this server:'),

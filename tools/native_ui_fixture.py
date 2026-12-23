@@ -239,7 +239,7 @@ def corrupt_artifact(metadata, run_id):
     with state.lock():
         item = artifacts.journal(state, run_id)
         location = artifacts.locations(state, item)
-        if location[0] != state.default_destination():
+        if location[0] != state.root / 'backups':
             raise RuntimeError('artifact outside disposable default backup directory')
         directory_fd = artifacts.open_directory(location[0])
         try:
@@ -266,8 +266,8 @@ def corrupt_artifact(metadata, run_id):
 def seed_runs(work, metadata, count):
     cli = command_prefix(metadata)
     execute(cli + ['config', 'set'], input=json.dumps({'settings': {
-        'mode': 'database-online', 'destination': 'local', 'keep_local': True, 'upload_s3': False, 'automatic_retention': False,
-        'no_concurrent_ddl_acknowledged': True, 'external_state_acknowledged': True,
+        'keep_local': True, 'upload_s3': False, 'automatic_retention': False,
+        'no_concurrent_ddl_acknowledged': True,
     }}).encode())
     result = [json.loads(execute(cli + ['run', '--mode', 'database-online', '--execute'], timeout=300)) for _ in range(count)]
     write_json(work / 'ui-runs.json', result)

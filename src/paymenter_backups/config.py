@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .common import BackupError
 
 DEFAULTS = {
-    "settings_version": 1,
     "full_schedule": "off", "full_time": "03:00", "full_weekdays": [6],
     "database_schedule": "off", "database_every_hours": 1, "database_minute": 0,
     "database_time": "02:00", "database_weekdays": [0, 1, 2, 3, 4, 5, 6],
@@ -22,24 +21,15 @@ DEFAULTS = {
     "s3_retention_days_full": 90, "s3_retention_days_database": 90,
     "full_host_assumptions_acknowledged": False, "s3_encryption": True,
     "python": "", "php": "", "dump": "", "mysql": "", "tar": "", "gzip": "", "gpg": "",
-    "enabled": False, "mode": "full-quiesced", "destination": "local",
-    "schedule_frequency": "daily", "schedule_time": "02:00", "schedule_weekdays": [0],
     "schedule_timezone": "UTC", "local_byte_budget": 10 * 1024**3,
     "minimum_free_bytes": 1024**3, "capture_timeout": 300,
     "lock_timeout": 15, "billing_margin_seconds": 120,
-    "request_max_age": 86400, "job_lock_paths": [], "retention_keep": 7,
+    "request_max_age": 86400, "job_lock_paths": [],
     "plaintext_offsite_acknowledged": False, "s3_region": "us-east-1", "s3_bucket": "",
     "s3_endpoint": "", "s3_prefix": "paymenter", "s3_path_style": False,
-    "s3_timeout": 30, "s3_retries": 3, "cooperative_writers_acknowledged": False,
-    "external_state_acknowledged": False, "no_concurrent_ddl_acknowledged": False,
+    "s3_timeout": 30, "s3_retries": 3, "no_concurrent_ddl_acknowledged": False,
     "local_path": "", "extra_docroots": [], "automatic_retention": True,
-    "s3_retention_policy": "local-count", "s3_retention_keep": 30, "s3_retention_days": 90,
 }
-
-
-LEGACY_KEYS = {'enabled', 'destination', 'schedule_frequency', 'schedule_time', 'schedule_weekdays',
-               'retention_keep', 's3_retention_policy', 's3_retention_keep', 's3_retention_days',
-               'cooperative_writers_acknowledged', 'external_state_acknowledged'}
 
 BRIDGE_ERROR_CODES = frozenset({
     "private-pipe-required", "application-unavailable", "framework-store-context-invalid", "database-connection-invalid",
@@ -277,13 +267,10 @@ def load_policy(args, bridge_reader=None, installation_uuid=None):
         raise BackupError("document-roots-invalid") from None
 
 
-def normalize(settings, adapt=True):
+def normalize(settings):
     for key, value in DEFAULTS.items():
         settings.setdefault(key, value.copy() if isinstance(value, list) else value)
     for key, default in DEFAULTS.items():
-        if settings.get("settings_version") in (2, "2") and key in LEGACY_KEYS:
-            settings[key] = default.copy() if isinstance(default, list) else default
-            continue
         value = settings[key]
         try:
             if isinstance(default, bool):
@@ -309,47 +296,13 @@ def normalize(settings, adapt=True):
                 settings[key] = value
         except (TypeError, ValueError):
             raise BackupError("config-invalid", key) from None
-    if settings["settings_version"] == 1 and adapt:
-        settings.update(from_legacy(settings))
-    elif settings["settings_version"] == 2:
-        settings["destination"] = "s3" if settings["upload_s3"] else "local"
-        settings["enabled"] = settings["full_schedule"] != "off" or settings["database_schedule"] != "off"
-
-
-def from_legacy(values):
-    """Proposed v2 fields only; interpretation stays v1 until explicit adoption.
-
-    Shared vectors define the PHP Settings::fromLegacy parity contract.
-    """
-    legacy = dict(DEFAULTS, **values)
-    # Normalize native row scalars without recursively invoking this adapter.
-    legacy["settings_version"] = 1
-    normalize(legacy, adapt=False)
-    result = {key: DEFAULTS[key] for key in (
-        "full_schedule", "full_time", "full_weekdays", "database_schedule",
-        "database_every_hours", "database_minute", "database_time", "database_weekdays")}
-    kind = "full" if legacy["mode"] == "full-quiesced" else "database"
-    enabled = legacy["enabled"]
-    destination = legacy["destination"]
-    result[kind + "_schedule"] = legacy["schedule_frequency"] if enabled else "off"
-    result[kind + "_time"] = legacy["schedule_time"]
-    result[kind + "_weekdays"] = list(legacy["schedule_weekdays"])
-    result.update(keep_local=True, upload_s3=destination == "s3",
-                  full_host_assumptions_acknowledged=legacy["cooperative_writers_acknowledged"] and legacy["external_state_acknowledged"],
-                  s3_encryption=not (destination == "s3" and legacy["plaintext_offsite_acknowledged"]))
-    for kind in ("full", "database"):
-        result["retention_keep_" + kind] = legacy["retention_keep"]
-        for suffix in ("policy", "keep", "days"):
-            result["s3_retention_" + suffix + "_" + kind] = legacy["s3_retention_" + suffix]
-    for key in ("job_lock_paths", "python", "php", "dump", "mysql", "tar", "gzip"):
-        result[key] = legacy[key]
-    return result
+    # Set here for each run, never read from a stored row. Version 0.3 saved rows with these names.
+    settings["mode"] = "full-quiesced"
+    settings["destination"] = "s3" if settings["upload_s3"] else "local"
 
 
 def schedule_settings(settings, kind):
-    """A singleton slot view; legacy callers retain their exact old semantics."""
-    if settings.get("settings_version", 1) == 1:
-        return dict(settings)
+    """One backup type's schedule under the names the slot functions read."""
     return dict(settings, enabled=settings[kind + "_schedule"] != "off",
                 schedule_frequency=settings[kind + "_schedule"],
                 schedule_time=settings[kind + "_time"], schedule_weekdays=settings[kind + "_weekdays"])
@@ -357,48 +310,25 @@ def schedule_settings(settings, kind):
 
 def validate(envelope, check_tools=True):
     settings = envelope["settings"]
-    if settings["settings_version"] not in (1, 2):
-        raise BackupError("config-invalid", "settings_version")
-    if settings["settings_version"] == 2:
-        if not settings["keep_local"] and not settings["upload_s3"]:
-            raise BackupError("storage-required", "keep_local")
-        for kind in ("full", "database"):
-            if settings[kind + "_schedule"] not in (("off", "daily", "weekly") if kind == "full" else ("off", "hourly", "daily", "weekly")):
-                raise BackupError("config-invalid", kind + "_schedule")
-            if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", settings[kind + "_time"]):
-                raise BackupError("config-invalid", kind + "_time")
-            days = settings[kind + "_weekdays"]
-            if any(type(day) is not int or day not in range(7) for day in days) or (settings[kind + "_schedule"] == "weekly" and not days):
-                raise BackupError("config-invalid", kind + "_weekdays")
-            if settings["s3_retention_policy_" + kind] not in ("local-count", "count", "age", "keep-all"):
-                raise BackupError("config-invalid", "s3_retention_policy_" + kind)
-            for key in ("retention_keep_" + kind, "s3_retention_keep_" + kind, "s3_retention_days_" + kind):
-                if settings[key] <= 0:
-                    raise BackupError("config-invalid", key)
-        if settings["database_schedule"] == "hourly" and (settings["database_every_hours"] not in (1, 2, 3, 4, 6, 8, 12) or not 0 <= settings["database_minute"] <= 59):
-            raise BackupError("config-invalid", "database_every_hours" if settings["database_every_hours"] not in (1, 2, 3, 4, 6, 8, 12) else "database_minute")
-    if settings["mode"] not in ("full-quiesced", "database-online"):
-        raise BackupError("config-invalid", "mode")
-    if settings["destination"] not in ("local", "s3"):
-        raise BackupError("config-invalid", "destination")
-    if settings["schedule_frequency"] not in ("daily", "weekly"):
-        raise BackupError("config-invalid", "schedule_frequency")
-    if settings["s3_retention_policy"] not in ("local-count", "count", "age", "keep-all"):
-        raise BackupError("config-invalid", "s3_retention_policy")
-    try:
-        hour, minute = settings["schedule_time"].split(":")
-        valid_time = len(hour) == 2 and len(minute) == 2 and 0 <= int(hour) < 24 and 0 <= int(minute) < 60
-    except (KeyError, TypeError, ValueError):
-        raise BackupError("config-invalid", "schedule_time") from None
-    if not valid_time:
-        raise BackupError("config-invalid", "schedule_time")
+    if not settings["keep_local"] and not settings["upload_s3"]:
+        raise BackupError("storage-required", "keep_local")
+    for kind in ("full", "database"):
+        if settings[kind + "_schedule"] not in (("off", "daily", "weekly") if kind == "full" else ("off", "hourly", "daily", "weekly")):
+            raise BackupError("config-invalid", kind + "_schedule")
+        if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", settings[kind + "_time"]):
+            raise BackupError("config-invalid", kind + "_time")
+        days = settings[kind + "_weekdays"]
+        if any(type(day) is not int or day not in range(7) for day in days) or (settings[kind + "_schedule"] == "weekly" and not days):
+            raise BackupError("config-invalid", kind + "_weekdays")
+        if settings["s3_retention_policy_" + kind] not in ("local-count", "count", "age", "keep-all"):
+            raise BackupError("config-invalid", "s3_retention_policy_" + kind)
+        for key in ("retention_keep_" + kind, "s3_retention_keep_" + kind, "s3_retention_days_" + kind):
+            if settings[key] <= 0:
+                raise BackupError("config-invalid", key)
+    if settings["database_schedule"] == "hourly" and (settings["database_every_hours"] not in (1, 2, 3, 4, 6, 8, 12) or not 0 <= settings["database_minute"] <= 59):
+        raise BackupError("config-invalid", "database_every_hours" if settings["database_every_hours"] not in (1, 2, 3, 4, 6, 8, 12) else "database_minute")
     configured_timezone(settings.get("schedule_timezone"))
-    days = settings.get("schedule_weekdays")
-    if not isinstance(days, list) or any(type(day) is not int or day not in range(7) for day in days):
-        raise BackupError("config-invalid", "schedule_weekdays")
-    if settings["enabled"] and settings["schedule_frequency"] == "weekly" and not days:
-        raise BackupError("config-invalid", "schedule_weekdays")
-    for key in ("local_byte_budget", "capture_timeout", "request_max_age", "s3_timeout", "s3_retries", "retention_keep", "s3_retention_keep", "s3_retention_days"):
+    for key in ("local_byte_budget", "capture_timeout", "request_max_age", "s3_timeout", "s3_retries"):
         try:
             if isinstance(settings[key], bool) or int(settings[key]) <= 0:
                 raise BackupError("config-invalid", key)
@@ -421,7 +351,7 @@ def validate(envelope, check_tools=True):
     if "\\" in prefix or any(part in ("", ".", "..") for part in prefix.split("/")):
         raise BackupError("s3-prefix-invalid", "s3_prefix")
     if settings["destination"] == "s3":
-        if (settings["settings_version"] == 1 or not settings["s3_encryption"]) and not settings["plaintext_offsite_acknowledged"]:
+        if not settings["s3_encryption"] and not settings["plaintext_offsite_acknowledged"]:
             raise BackupError("plaintext-offsite-acknowledgement-required")
         if not settings["s3_bucket"]:
             raise BackupError("remote-configuration-required", "s3_bucket")
@@ -436,7 +366,7 @@ def validate(envelope, check_tools=True):
         return envelope
     from .tools import checks
     tools = envelope.setdefault("tools", {})
-    reports = checks(envelope, capabilities=settings["settings_version"] == 2)
+    reports = checks(envelope, capabilities=True)
     envelope["tool_checks"] = reports
     for name, report in reports.items():
         if name == "gpg":  # The encryption module checks GnuPG capability and delivery readiness.

@@ -96,6 +96,13 @@ creating a backup on this server; uploads wait for them instead. Billing
 `checks.billing.window_before` and `window_after` are the authoritative HH:MM
 clock times displayed by the page, including windows crossing midnight.
 
+While automatic cleanup is on, the dialog says before submission what the run can
+delete, from the saved limits. With Keep backups here off, it also names the
+copies still on this server that cleanup can remove once S3 has them. If only the
+default backup folder is missing, the head and Checks ask for a Save, which
+creates it. A chosen folder that is missing stays a failure, because its disk may
+be gone. A health check that never ran reads Not running; one that stopped fails.
+
 ### Recovery key
 
 When "Encrypt backups in S3" is on and no key exists, Save creates one: a
@@ -190,12 +197,9 @@ These rules bind the page to the engine. The engine stays authoritative.
    as a separate `Runtime::encryptionKey()` operation; its failure warns that
    settings were saved and the key was not created. Secret inputs are cleared
    on every response.
-4. **Settings versions.** Rows with `settings_version` absent or 1 keep their
-   0.3 meaning. The page shows them through `Settings::fromLegacy()`, the PHP
-   half of the shared v1-to-v2 adapter, and proposes encryption on. The first
-   Save writes `settings_version=2` and every version 2 key explicitly, and
-   clears the old plaintext acknowledgement. Legacy uploads stay plaintext until
-   that save.
+4. **Rows from version 0.3.** Its schedule, storage, count and confirmation
+   rows stay in the database and nothing reads them. The page shows both
+   schedules off until staff set them.
 5. **Guards that never default.** Malformed non-guard rows show trusted defaults,
    are rewritten by the next save and are named in a warning. Malformed
    public-directory guard JSON stays refusing until the complete list is entered
@@ -447,7 +451,8 @@ mode. The page adds:
   `backups::page` view. Filament 5 returns only the `action-modals` partial when
   an action mounts; without this view a confirmation opened from Settings would
   stay hidden inside the Backups tab.
-* Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
+* Keep shows this server's limits, or the rules in S3 when only S3 keeps
+  backups. Run cleanup stays on the Keep row, disabled with "Nothing to delete." under
   the value, so the row does not jump. After a failed cleanup the row says what
   to do instead, and Run cleanup stays on: only a run that works ends the failure.
   Making room for a backup cleans this server only and leaves that result alone.

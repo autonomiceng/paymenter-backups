@@ -42,15 +42,16 @@ final class Messages
 
     private const ERRORS = [
         'scheduler-not-running' => 'No scheduled check-in from Paymenter\'s cron job or timer in the last five minutes. Start the cron job or timer, then wait for the next minute.',
-        'observer-not-run' => 'The health check hasn\'t run. Add the separate host cron job from INSTALL.md, then run php artisan backups:observe as the site user.',
+        'observer-not-run' => 'Add the separate health check cron job from INSTALL.md, then run php artisan backups:observe as the site user.',
         'observer-stale' => 'The independent backup observer has not completed a healthy check within 15 minutes. Check its separate host cron job and logs, then run artisan backups:observe again.',
-        'local-storage-not-ready' => 'Local backup storage is not ready. Save Settings to create its private directory, or run artisan backups:readiness --prepare. If it still fails, check the site user\'s storage permissions and quota.',
+        'local-storage-not-ready' => 'Local backup storage isn\'t ready. Save your settings to create the backup folder or run php artisan backups:readiness --prepare. If that fails, check the site user\'s storage permissions and quota.',
+        'backup-folder-not-created' => 'Save settings to create the backup folder.',
         'observer-result-invalid' => 'The backup incident check returned an invalid result. Check the installed Backups files and run backups:observe again.',
         'staff-mail-not-configured' => 'Backup alert email pending. Check Paymenter\'s system email address, enable system mail and rerun backups:observe.',
         // Scheduling and admission
         'busy' => 'Another backup task was running. This one will try again next minute.',
         'config-changed' => 'Settings changed while you were saving. Open Settings again and re-enter your changes.',
-        'config-save-outcome-unknown' => 'The save couldn\'t be confirmed, so backups are paused. Refresh this page, check the saved settings, then re-enter or remove the S3 keys you tried to change and save.',
+        'config-save-outcome-unknown' => 'Backups are paused because the save couldn\'t be confirmed. Refresh and check your settings. If you tried to change S3 keys, re-enter or remove them. Save again.',
         'config-save-failed' => 'Setup didn\'t finish. Open Settings again and check what was saved.',
         'config-coordination-required' => 'Save couldn\'t lock the settings. Run the normal Save command again.',
         'config-save-incomplete' => 'Save didn\'t finish. Open Settings again and check your settings and keys.',
@@ -79,8 +80,6 @@ final class Messages
         'job-lock-override-mismatch' => 'The lock files under Advanced don\'t match the ones your cron jobs use. Clear the field to use the detected ones.',
         'job-workers-running' => 'A Paymenter job is still running even though its lock files are held. Full backups wait until it stops.',
         'tool-capability-unsupported' => 'A binary is installed but lacks a feature backups need. Check its version under Advanced, Binary paths.',
-        'cooperative-writers-acknowledged' => 'Confirm in Settings that no other program writes to Paymenter\'s database or files.',
-        'external-state-acknowledged' => 'Confirm in Settings that no other program writes to Paymenter\'s database or files.',
         'full-host-assumptions-acknowledgement-required' => 'Confirm in Settings that no other program writes to Paymenter\'s database or files.',
         'no-concurrent-ddl-acknowledgement-required' => 'Confirm in Settings that updates and migrations don\'t run during backups.',
         'recovery-required' => 'A full backup didn\'t finish cleanly. Run paymenter_backups recover to see what to fix (Help, Recovery).',
@@ -107,18 +106,18 @@ final class Messages
         's3-tls-required' => 'The endpoint must start with https://.',
         's3-endpoint-invalid' => 'Enter the provider\'s https:// API URL, without a username or query.',
         's3-prefix-invalid' => 'The folder in bucket can\'t contain "//", ".", ".." or "\\".',
-        'private-root-invalid' => 'The data directory is not identified as Backups data. Choose a new, dedicated, empty folder for Backups data.',
-        'private-root-inside-app' => 'The data directory must be outside Paymenter\'s folder.',
-        'private-root-inside-docroot' => 'The data directory is inside a public web folder. Choose a folder that no site serves.',
-        'private-root-unsafe' => 'The data directory can\'t be a symlink. Enter its real path.',
-        'private-root-unavailable' => 'The web server can\'t open the data directory. Choose a new, dedicated, empty folder for Backups data, or ask the server administrator to check PHP\'s open_basedir.',
+        'private-root-invalid' => 'The data folder is not identified as Backups data. Choose a new, dedicated, empty folder for Backups data.',
+        'private-root-inside-app' => 'The data folder must be outside Paymenter\'s folder.',
+        'private-root-inside-docroot' => 'The data folder is inside a public web folder. Choose a folder that no site serves.',
+        'private-root-unsafe' => 'The data folder can\'t be a symlink. Enter its real path.',
+        'private-root-unavailable' => 'The web server can\'t open the data folder. Choose a new, dedicated, empty folder for Backups data, or ask the server administrator to check PHP\'s open_basedir.',
         'document-roots-invalid' => 'The saved list of public web folders is damaged, so backups are blocked. In Settings, enter every other public web folder, one full path per line, and confirm the list.',
-        'owner-mismatch' => 'Paymenter and its Backups data directory are owned by different users. Choose a new, dedicated, empty folder for Backups data.',
+        'owner-mismatch' => 'Paymenter and its Backups data folder are owned by different users. Choose a new, dedicated, empty folder for Backups data.',
         'private-state-permissions' => 'Before making changes, ask your server administrator to check file ownership and permissions in the Backups data folder.',
         'private-file-invalid' => 'Before making changes, ask your server administrator to check file ownership and permissions in the Backups data folder.',
-        'private-write-failed' => 'The data directory isn\'t writable. Check free disk space or choose a new, dedicated, empty folder for Backups data.',
-        'state-unreadable' => 'A file in the data directory couldn\'t be read. It may be damaged or incomplete.',
-        'installation-mismatch' => 'This data directory belongs to another Paymenter installation. Use this site\'s original data directory.',
+        'private-write-failed' => 'The data folder isn\'t writable. Check free disk space or choose a new, dedicated, empty folder for Backups data.',
+        'state-unreadable' => 'A file in the data folder couldn\'t be read. It may be damaged or incomplete.',
+        'installation-mismatch' => 'This data folder belongs to another Paymenter installation. Use this site\'s original data folder.',
         'installation-missing' => 'Save settings once to finish setup.',
         'extension-uninstalled' => 'The Backups extension isn\'t installed.',
         'native-secret-row-refused' => 'A Backups setting in Paymenter\'s database looks like a secret. Ask your server administrator to remove that setting. Enter keys in Backups settings only.',
@@ -141,13 +140,13 @@ final class Messages
         'bridge-unavailable' => 'Backups couldn\'t read Paymenter\'s settings. Check that the site user can read Paymenter\'s configuration and database.',
         'private-pipe-required' => 'Use the Backups page or the command shown under Help, Command line.',
         'billing-event-unverified' => 'Backups could not verify Paymenter\'s daily billing schedule. Check the native cron job and billing time before running full backups.',
-        'billing-guard-unavailable' => 'The cron job could not record Paymenter\'s billing schedule. Check that the site user can write the data directory.',
-        'backup-tick-unavailable' => 'Paymenter\'s scheduler could not start Backups. Check the configured binaries and the data directory.',
+        'billing-guard-unavailable' => 'The cron job could not record Paymenter\'s billing schedule. Check that the site user can write the data folder.',
+        'backup-tick-unavailable' => 'Paymenter\'s scheduler could not start Backups. Check the configured binaries and the data folder.',
 
         // Credentials
         'credentials-unreadable' => 'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep credentials.json. Replacing it can lose keys for earlier S3 backups.',
         'credentials-invalid' => 'Enter both access key ID and secret access key.',
-        'credentials-save-failed' => 'The encrypted keys file couldn\'t be written. Check that the site user can write the data directory.',
+        'credentials-save-failed' => 'The encrypted keys file couldn\'t be written. Check that the site user can write the data folder.',
         's3-credentials-required' => 'Add S3 keys in Settings, S3, to upload backups.',
 
         // Encryption
@@ -162,7 +161,7 @@ final class Messages
         'archive-key-pending-exists' => 'A new recovery key is already waiting for confirmation. Confirm or discard it first.',
         'archive-key-already-exists' => 'This key is already saved here.',
         'archive-key-limit' => 'This server already keeps 128 recovery keys, the most it can hold. Earlier backups still need them, so none was removed.',
-        'archive-key-audit-failed' => 'The recovery-key action stopped because the audit log could not record it. Check that the data directory is writable.',
+        'archive-key-audit-failed' => 'The recovery-key action stopped because the audit log could not record it. Check that the data folder is writable.',
         'recovery-key-output-invalid' => 'Export the recovery key to a private folder outside Paymenter and any public web folder.',
         'recovery-key-output-exists' => 'A file with that name already exists. Choose a new name.',
         'recovery-key-export-failed' => 'The recovery key file couldn\'t be written.',
@@ -205,9 +204,9 @@ final class Messages
         'dump-empty' => 'The database export was empty. Check the database name and user in Paymenter\'s .env.',
         'disk-reserve-exceeded' => 'Too little free disk space. Free some, or lower Keep free.',
         'local-byte-budget-exceeded' => 'Backup space is full. Delete old backups, or raise Space limit in Settings, This server.',
-        'destination-unsafe' => 'The backup directory must be dedicated to this site, writable by the site user, and outside Paymenter and any public web folder.',
-        'destination-inside-docroot' => 'The backup directory is inside a public web folder. Choose a folder that no site serves.',
-        'private-root-move-refused' => 'The data directory can\'t be changed after setup. It holds your backup history and saved keys.',
+        'destination-unsafe' => 'The backup folder must be dedicated to this site, writable by the site user, and outside Paymenter and any public web folder.',
+        'destination-inside-docroot' => 'The backup folder is inside a public web folder. Choose a folder that no site serves.',
+        'private-root-move-refused' => 'The data folder can\'t be changed after setup. It holds your backup history and saved keys.',
 
         // Archives
         'archive-checksum-mismatch' => 'The backup doesn\'t match its checksum. Don\'t restore from it.',
@@ -221,9 +220,9 @@ final class Messages
         'archive-changed-during-export' => 'The backup changed while it was being copied. Verify it again.',
         'archive-changed-during-delivery' => 'The backup changed while it was uploading to S3. Verify it again.',
         'artifact-changed' => 'The backup files changed while they were being read. Try again.',
-        'artifact-missing' => 'The backup file is missing from the backup directory.',
-        'artifact-unsafe' => 'The backup file has unexpected permissions or links, so it isn\'t used. Check the backup directory.',
-        'artifact-location-invalid' => 'The backup file is outside this site\'s backup directory, so it isn\'t used.',
+        'artifact-missing' => 'The backup file is missing from the backup folder.',
+        'artifact-unsafe' => 'The backup file has unexpected permissions or links, so it isn\'t used. Check the backup folder.',
+        'artifact-location-invalid' => 'The backup file is outside this site\'s backup folder, so it isn\'t used.',
         'artifact-manifest-invalid' => 'The backup\'s manifest is damaged.',
         'artifact-identity-mismatch' => 'This backup belongs to a different installation.',
         'artifact-deleted' => 'This backup was deleted.',
@@ -238,10 +237,10 @@ final class Messages
         'history-active-conflict' => 'This record exists in both active and archived history. Both copies were kept because the move could not be confirmed.',
         'history-classification-unknown' => 'This record stays in active history because its saved state could not be determined.',
         'history-family-invalid' => 'Choose runs or requests when reading history.',
-        'history-identity-mismatch' => 'A history record does not match its installation or record ID. Check the private data directory.',
-        'history-io-failed' => 'History could not be read or updated. Check the site user\'s access to the private data directory and its free space.',
+        'history-identity-mismatch' => 'A history record does not match its installation or record ID. Check the data folder.',
+        'history-io-failed' => 'History could not be read or updated. Check the site user\'s access to the data folder and its free space.',
         'history-key-conflict' => 'A history record does not match its permanent receipt. The active record was kept.',
-        'history-name-invalid' => 'A history filename is invalid. The entry was kept for inspection in the private data directory.',
+        'history-name-invalid' => 'A history filename is invalid. The entry was kept for inspection in the data folder.',
         'history-page-invalid' => 'Request 1 to 100 history records, with a nonnegative offset and at most 100 selected IDs.',
         'history-payload-conflict' => 'A history record differs from its saved receipt or another archived copy. Conflicting records were kept.',
         'history-time-unknown' => 'This record stays in active history because its creation time is missing or invalid.',
@@ -258,11 +257,11 @@ final class Messages
         'run-work-unresolved' => 'This backup stays in active history because recovery, a transfer, or cleanup has not finished.',
 
         // Storage, uploads and deletion
-        'installation-state-orphaned' => 'The data directory has files but no installation.json. Restore that file, or choose a new empty directory.',
+        'installation-state-orphaned' => 'The data folder has files but no installation.json. Restore that file, or choose a new empty folder.',
         'legacy-local-source-damaged' => 'This older backup failed verification. Use another one.',
         'legacy-manifest-replaced' => 'This older backup\'s record changed. Verify it, then try again.',
         'retrieve-local-copy-changed' => 'The downloaded copy changed before it was ready, so it isn\'t offered. Try again.',
-        'retrieve-intent-invalid' => 'An earlier download from S3 left a damaged record. Check the data directory.',
+        'retrieve-intent-invalid' => 'An earlier download from S3 left a damaged record. Check the data folder.',
         'retention-pointer-update-failed' => 'Couldn\'t update the "latest backup" file in S3. Check that the S3 keys allow writes, then run cleanup again.',
         'remote-copy-missing' => 'The S3 copy is missing. Check the bucket\'s lifecycle rules.',
         'remote-copy-damaged' => 'The S3 copy doesn\'t match its backup record. Use another backup.',
@@ -281,8 +280,8 @@ final class Messages
         'delete-remote-location-unbound' => 'This S3 copy can\'t be deleted here because it hasn\'t been checked. You can still delete the copy on this server.',
         'delete-location-invalid' => 'Choose where to delete from: this server, S3, or both.',
         'delete-location-changed' => 'An earlier deletion of this backup targeted another place. Choose that same place to finish it.',
-        'retrieve-local-copy-exists' => 'A file with this backup\'s name already exists on this server. Check the backup directory.',
-        'retrieve-spool-changed' => 'An interrupted download from S3 changed on disk. Check the data directory, then try again.',
+        'retrieve-local-copy-exists' => 'A file with this backup\'s name already exists on this server. Check the backup folder.',
+        'retrieve-spool-changed' => 'An interrupted download from S3 changed on disk. Check the data folder, then try again.',
         'multipart-location-unbound' => 'An old unfinished upload is still in S3. Add a bucket lifecycle rule that deletes incomplete uploads.',
         'multipart-destination-mismatch' => 'An unfinished upload is in an old S3 bucket or folder. Add a bucket lifecycle rule that deletes incomplete uploads.',
         'schedule-superseded' => 'Replaced by a newer scheduled backup, or the schedule changed.',
@@ -297,7 +296,7 @@ final class Messages
         'staging-removal-remote-proof-required' => 'The temporary local copy was kept because Backups couldn\'t confirm its S3 copy in the current bucket and folder.',
         'staging-removal-ownership-mismatch' => 'The temporary local files have unexpected ownership, paths or links, so they were kept.',
         'staging-removal-local-verification-failed' => 'The temporary local files changed or failed verification, so they were kept. Verify the backup before resolving the cleanup.',
-        'staging-removal-local-delete-failed' => 'The S3 upload completed, but its temporary local files could not be removed. Check the backup directory and retry the upload task to finish cleanup.',
+        'staging-removal-local-delete-failed' => 'The S3 upload completed, but its temporary local files could not be removed. Check the backup folder and retry the upload task to finish cleanup.',
         's3-client-failed' => 'The S3 client couldn\'t start. Check the region and endpoint.',
         'isolated-s3-sdk-missing' => 'The bundled S3 library is missing. Reinstall the extension ZIP.',
         's3-readback-mismatch' => 'The S3 copy didn\'t match after upload. The copy on this server is kept. Upload again.',
@@ -315,15 +314,15 @@ final class Messages
         'delete-conflict' => 'Another task is using this backup. Wait for it to finish.',
         'delete-confirmation-required' => 'Confirm the deletion first.',
         'delete-remote-scope-changed' => 'This S3 copy is in an old bucket or folder. Switch back to those S3 settings or delete it at your provider. You can still delete the copy on this server.',
-        'delete-ownership-mismatch' => 'These files aren\'t in this site\'s backup directory or S3 folder, so they were kept.',
+        'delete-ownership-mismatch' => 'These files aren\'t in this site\'s backup folder or S3 folder, so they were kept.',
         'delete-remote-verification-failed' => 'The S3 copy is missing or didn\'t match the backup, so it was kept.',
         'delete-remote-delete-failed' => 'Deleting the S3 copy failed. Check that the keys allow deletion, then try again.',
         'delete-local-delete-failed' => 'Deleting the files on this server failed. Try again.',
         'delete-local-verification-failed' => 'The files on this server changed after they were checked, so they were kept.',
-        'retention-ownership-mismatch' => 'Cleanup found files outside this site\'s backup directory or S3 folder and kept them.',
+        'retention-ownership-mismatch' => 'Cleanup found files outside this site\'s backup folder or S3 folder and kept them.',
         'retention-remote-verification-failed' => 'Cleanup couldn\'t verify an S3 copy and kept it. Check that copy, then run cleanup again.',
         'retention-remote-delete-failed' => 'Cleanup couldn\'t delete an S3 copy. Check the keys can delete, then run cleanup again.',
-        'retention-local-delete-failed' => 'Cleanup couldn\'t delete a backup on this server. Check the backup directory, then run cleanup again.',
+        'retention-local-delete-failed' => 'Cleanup couldn\'t delete a backup on this server. Check the backup folder, then run cleanup again.',
         'retention-local-verification-failed' => 'Cleanup found backup files that changed after the backup and kept them.',
 
         // Terminal request validation and bounded operations
@@ -352,7 +351,7 @@ final class Messages
         return $cause === null || $cause === $refusalCode ? $text : $text . ' Writer cause: ' . $cause . '.';
     }
 
-    /** Format bounded data-directory details for Save and readiness messages. */
+    /** Format bounded data-folder details for Save and readiness messages. */
     public static function privateRootProblem(array $problem): string
     {
         $code = $problem['code'] ?? null;
@@ -362,34 +361,32 @@ final class Messages
         if ($path === '') { return self::error(is_string($code) ? $code : null); }
         if ($repairRequired && ($params['identified'] ?? null) !== true
             && in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)) {
-            return 'Backups can\'t confirm that saved data folder ' . $path . ' holds Backups data. '
-                . 'If it does, restore the web user\'s ownership and access with mode 0700 before changing it; '
-                . 'otherwise choose a new, dedicated, empty folder.';
+            return 'Backups can\'t tell whether ' . $path . ' contains its data. If it does, restore the web user\'s ownership and access with mode 0700. Otherwise, choose a new empty folder just for Backups.';
         }
         if ($code === 'private-root-invalid') {
             if (!$repairRequired && ($params['identified'] ?? null) !== true) {
-                return 'Data folder ' . $path . ' isn\'t identified as a readable Backups data folder. Choose a new, dedicated, empty folder for Backups data.';
+                return 'Backups can\'t verify ' . $path . ' as its data folder. Choose a new empty folder just for Backups.';
             }
             return match ($params['reason'] ?? null) {
-                'owner' => 'Backups data folder ' . $path . ' isn\'t owned by the web user. Change its owner to the web user and set mode 0700.',
-                'mode' => 'Backups data folder ' . $path . ' must have mode 0700. Set its mode to 0700.',
+                'owner' => 'The web user must own the data folder ' . $path . '. Change the owner and set mode 0700.',
+                'mode' => 'Set the data folder ' . $path . ' to mode 0700.',
                 default => self::error($code),
             };
         }
         if ($code === 'private-root-unavailable') {
             if (!$repairRequired && ($params['path_exists'] ?? null) === true && ($params['identified'] ?? null) !== true) {
-                return 'Data folder ' . $path . ' isn\'t identified as a readable Backups data folder. Choose a new, dedicated, empty folder for Backups data.';
+                return 'Backups can\'t verify ' . $path . ' as its data folder. Choose a new empty folder just for Backups.';
             }
             if ($repairRequired) {
-                return 'Saved data folder ' . $path . ' needs repair. Restore the web user\'s access before changing or replacing it.';
+                return 'Restore the web user\'s access to the saved data folder ' . $path . ' before changing or replacing it.';
             }
             $parent = self::displayPath($params['parent'] ?? null);
             if ($parent === '') { return self::error($code); }
             if (($params['parent_is_folder'] ?? null) === false) {
-                return 'Data folder ' . $path . ' can\'t be created: ' . $parent . ' isn\'t a folder. Choose a writable, dedicated, empty folder outside Paymenter.';
+                return 'Backups can\'t create the data folder ' . $path . ' because ' . $parent . ' isn\'t a folder. Choose an empty, writable folder outside Paymenter just for Backups.';
             }
             if (($params['parent_is_folder'] ?? null) === true) {
-                return 'Data folder ' . $path . ' can\'t be created: the web user can\'t write to ' . $parent . '. Create it for the web user with mode 0700, or choose another folder outside Paymenter.';
+                return 'The web user can\'t write to ' . $parent . '. Create the data folder ' . $path . ' for that user with mode 0700 or choose another folder outside Paymenter.';
             }
         }
         return self::error(is_string($code) ? $code : null);
@@ -670,7 +667,7 @@ final class Messages
             'job-discovery-incomplete' => 'discovery-failed', 'job-discovery-stale' => 'discovery-stale'][$code] ?? $code;
         if (in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)
             && is_string($context['private_root_problem'] ?? null)) {
-            return $item('Fix the Data folder', $context['private_root_problem'], [], $settings('Go to Data folder', 'first-time-setup'));
+            return $item('Fix the data folder', $context['private_root_problem'], [], $settings('Go to Data folder', 'first-time-setup'));
         }
         $job = is_string($detail['job'] ?? null) ? ($context['jobs'][$detail['job']] ?? null) : null;
         if ($job === null && $code === 'worker-continuous') {
@@ -684,7 +681,7 @@ final class Messages
                 return $item('File permissions', self::error($code));
             case 'installation-not-initialized':
             case 'installation-missing':
-                return $item('Save your settings', 'This creates the private data directory for backup history and saved keys.', [], $settings('Go to Settings', 'settings'), 'info');
+                return $item('Save your settings', 'This creates the private data folder for backup history and saved keys.', [], $settings('Go to Settings', 'settings'), 'info');
             case 'scheduler-missing':
             case 'billing-guard-stale':
                 $last = $context['last_tick'] ?? null;
@@ -727,7 +724,7 @@ final class Messages
                 return $item('Fix a lock file' . ($lock ? ': ' . $lock : ''), 'It must be a regular file owned by the site user, with permissions 600. Create it with:',
                     $lock ? [['lead' => null, 'code' => 'touch ' . self::shellWord($lock) . ' && chmod 600 ' . self::shellWord($lock)]] : []);
             case 'job-lock-override-mismatch':
-                return $item('Lock files override doesn\'t match', 'The lock files under Advanced must be exactly the ones your cron jobs use. Clear the field to use the detected ones.', [], $settings('Go to Advanced', 'advanced'));
+                return $item('Lock files (override) don\'t match', 'The lock files under Advanced must be exactly the ones your cron jobs use. Clear the field to use the detected ones.', [], $settings('Go to Advanced', 'advanced'));
             case 'tool-capability-unsupported':
                 return $item('A binary lacks a needed feature', self::error($code), [], $settings('Go to Binary paths', 'advanced'));
             case 'discovery-stale':
@@ -744,8 +741,6 @@ final class Messages
                 return $item('Paymenter stores data in ' . $named, 'Full backups can\'t copy data held outside Paymenter\'s database and files.', $fixes);
             case 'maintenance-driver-unsupported':
                 return $item('Use file-based maintenance mode', 'Full backups show Paymenter\'s maintenance page and need it stored as a file.', [['lead' => 'Set this in ' . ($context['env_path'] ?? '.env') . ':', 'code' => 'APP_MAINTENANCE_DRIVER=file']]);
-            case 'cooperative-writers-acknowledged':
-            case 'external-state-acknowledged':
             case 'full-host-assumptions-acknowledgement-required':
                 return $item('Confirm nothing else writes to Paymenter', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 'no-concurrent-ddl-acknowledgement-required':

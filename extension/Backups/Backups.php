@@ -22,13 +22,7 @@ class Backups extends Extension
     {
         $record = \App\Models\Extension::where('extension', 'Backups')->where('type', 'other')->first();
         if (!$record) { return; } // Native upload precedes the separate install action.
-        // A new install starts on settings_version 2 with only current keys. Rows
-        // written by 0.3 keep their legacy meaning until the Backups page saves once.
-        $version = !$record->settings()->exists() ? 2
-            : (Settings::parse('settings_version', $record->settings()->where('key', 'settings_version')->value('value')) ?? 1);
-        $keys = $version === 2 ? ['settings_version', ...Settings::v2Keys()] : array_keys(Settings::DEFAULTS);
-        foreach ($keys as $key) {
-            $value = $key === 'settings_version' ? $version : Settings::DEFAULTS[$key];
+        foreach (Settings::DEFAULTS as $key => $value) {
             $record->settings()->firstOrCreate(['key' => $key], ['value' => is_array($value) ? json_encode($value) : (is_bool($value) ? ($value ? '1' : '0') : (string) $value), 'type' => 'string', 'encrypted' => false]);
         }
     }

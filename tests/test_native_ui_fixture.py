@@ -97,7 +97,7 @@ class NativeUiFixtureTests(unittest.TestCase):
 
     def artifact(self):
         run_id = 'fixture-run'
-        directory = self.state.default_destination()
+        directory = self.state.root / 'backups'
         directory.mkdir(mode=0o700, exist_ok=True)
         archive = directory / (run_id + '.tar.gz')
         archive.write_bytes(b'fixture bytes for corruption')
@@ -109,23 +109,15 @@ class NativeUiFixtureTests(unittest.TestCase):
         })
         return run_id, archive
 
-    def test_corruption_uses_v04_backups_and_legacy_binding_without_capture(self):
-        for legacy in (False, True):
-            with self.subTest(legacy=legacy):
-                binding = dict(self.state.installation)
-                if legacy:
-                    binding.pop('default_local_directory')
-                atomic_json(self.state.binding, binding)
-                self.state = State(self.app, self.state.root, initialize=False)
-                run_id, archive = self.artifact()
-                self.assertEqual(archive.parent.name, 'artifacts' if legacy else 'backups')
-                before = archive.read_bytes()
-                receipt = native_ui_fixture.corrupt_artifact(self.metadata, run_id)
-                after = archive.read_bytes()
-                self.assertEqual(receipt, {'corrupted_fixture_artifact': run_id})
-                changed = [index for index, (left, right) in enumerate(zip(before, after)) if left != right]
-                self.assertEqual(changed, [len(before) // 2])
-                self.assertEqual(before[changed[0]] ^ after[changed[0]], 1)
+    def test_corruption_changes_one_byte_without_capture(self):
+        run_id, archive = self.artifact()
+        before = archive.read_bytes()
+        receipt = native_ui_fixture.corrupt_artifact(self.metadata, run_id)
+        after = archive.read_bytes()
+        self.assertEqual(receipt, {'corrupted_fixture_artifact': run_id})
+        changed = [index for index, (left, right) in enumerate(zip(before, after)) if left != right]
+        self.assertEqual(changed, [len(before) // 2])
+        self.assertEqual(before[changed[0]] ^ after[changed[0]], 1)
         self.execution.assert_not_called()
 
     def test_corruption_refuses_foreign_journal_and_keeps_archive(self):

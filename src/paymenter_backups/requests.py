@@ -206,7 +206,7 @@ def due_slots(settings, now=None, since=None, window_seconds=None, kind=None):
         if since is not None and minute * 60 <= since:
             continue
         local = datetime.datetime.fromtimestamp(minute * 60, zone)
-        if settings.get("settings_version", 1) == 2 and local.fold:
+        if local.fold:
             continue
         if not slot_matches(settings, local):
             continue
@@ -227,10 +227,10 @@ def next_slot(settings, now=None, horizon=8 * 86400, kind=None):
     now = time.time() if now is None else now
     zone = configured_timezone(settings.get("schedule_timezone"))
     start = int(now // 60) + 1
-    seen = {slot for slot, _ in due_slots(settings, now, window_seconds=86400)} if settings.get("settings_version", 1) == 2 else set()
+    seen = {slot for slot, _ in due_slots(settings, now, window_seconds=86400)}
     for minute in range(start, start + horizon // 60):
         local = datetime.datetime.fromtimestamp(minute * 60, zone)
-        if settings.get("settings_version", 1) == 2 and local.fold:
+        if local.fold:
             continue
         if not slot_matches(settings, local):
             continue
@@ -255,26 +255,6 @@ def schedule_fingerprint(settings):
     if settings["schedule_frequency"] == "hourly":
         values.update(database_every_hours=settings["database_every_hours"], database_minute=settings["database_minute"])
     return hashlib.sha256(json.dumps(values, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-def _sync_schedule(state, settings, now):
-    if settings.get("settings_version", 1) == 2:
-        return _sync_schedules_v2(state, settings, now)
-    target = state.root / "schedule.json"
-    fingerprint = schedule_fingerprint(settings)
-    previous = None
-    if target.exists() or target.is_symlink():
-        private_file(target)
-        previous = read_json(target)
-        if (not isinstance(previous, dict) or previous.get("schema_version") != 1
-                or not isinstance(previous.get("fingerprint"), str)
-                or type(previous.get("since")) not in (int, float)
-                or not math.isfinite(previous["since"])):
-            raise BackupError("private-state-permissions")
-    if previous is None or previous["fingerprint"] != fingerprint or previous["since"] > now:
-        previous = {"schema_version": 1, "fingerprint": fingerprint, "since": now}
-        atomic_json(target, previous)
-    return previous
 
 
 def sync_schedule(state, settings, now=None, settings_loader=None):
@@ -305,24 +285,18 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
         from .discovery import refresh_cache
         refresh_cache(state, envelope, now)
         epoch = _sync_schedule(state, settings, now)
-        v2 = settings.get("settings_version", 1) == 2
-        kinds = ("full", "database") if v2 else (None,)
         dues = {}
-        for kind in kinds:
-            view = schedule_settings(settings, kind) if v2 else settings
-            current = epoch["kinds"][kind] if v2 else epoch
+        for kind, mode in (("full", "full-quiesced"), ("database", "database-online")):
+            view = schedule_settings(settings, kind)
+            current = epoch["kinds"][kind]
             due = []
             if view["enabled"]:
                 lower = max(current["since"], now - 8 * 86400)
                 due = list(due_slots(view, now, since=lower, window_seconds=8 * 86400))
                 if due:
                     slot, instant = due[-1]
-                    slot += ":" + current["fingerprint"][:16] + ":" + str(current["since"])
-                    metadata = {"slot_at": instant, "schedule_fingerprint": current["fingerprint"], "schedule_since": current["since"]}
-                    if v2:
-                        slot = kind + ":" + slot
-                        metadata["schedule_kind"] = kind
-                    mode = ("full-quiesced" if kind == "full" else "database-online") if v2 else settings["mode"]
+                    slot = kind + ":" + slot + ":" + current["fingerprint"][:16] + ":" + str(current["since"])
+                    metadata = {"slot_at": instant, "schedule_fingerprint": current["fingerprint"], "schedule_since": current["since"], "schedule_kind": kind}
                     create(state, arguments={"mode": mode}, slot=slot, scheduled_metadata=metadata)
             dues[kind] = due
         reconcile_coverage(state, envelope, cheap_only=True)
@@ -351,11 +325,11 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
                         item.update(status="failed", error="worker-interrupted")
                         atomic_json(path(state, item["request_id"]), item)
                         continue
-                kind = item.get("schedule_kind") if v2 else None
-                current = epoch["kinds"].get(kind) if v2 else epoch
-                view = schedule_settings(settings, kind) if v2 and kind in kinds else settings
+                kind = item.get("schedule_kind")
+                current = epoch["kinds"].get(kind)
                 due = dues.get(kind, [])
-                if item["action"] == "run" and item.get("slot") and (current is None or not view["enabled"]
+                # A slot without a type is from version 0.3, whose schedule no longer exists.
+                if item["action"] == "run" and item.get("slot") and (current is None or settings[kind + "_schedule"] == "off"
                         or item.get("schedule_fingerprint") != current["fingerprint"]
                         or item.get("schedule_since") != current["since"]
                         or (due and item.get("slot_at", 0) < due[-1][1])):
@@ -369,7 +343,7 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
                     item.setdefault("finished_at", now)
                     atomic_json(path(state, item["request_id"]), item)
                     continue
-                # Freeze old mode-less pending requests before any later edit.
+                # A request queued without a type is a full backup.
                 if item["action"] == "run" and not item["arguments"].get("mode"):
                     item["arguments"]["mode"] = settings["mode"]
                 atomic_json(path(state, item["request_id"]), item)
@@ -399,7 +373,7 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
             return {"launched": launched}
 
 
-def _sync_schedules_v2(state, settings, now):
+def _sync_schedule(state, settings, now):
     target = state.root / "schedule.json"
     previous = None
     if target.exists() or target.is_symlink():
@@ -421,15 +395,6 @@ def _sync_schedules_v2(state, settings, now):
     if result != previous:
         atomic_json(target, result)
     return result
-
-
-def freeze_legacy_requests(state, mode):
-    """Freeze pre-0.4 mode-less obligations before changing legacy defaults."""
-    with state.lock('requests.lock'):
-        for item in list_requests(state, history=False):
-            if item.get('status') in ('pending', 'deferred') and item.get('action') == 'run' and not item.get('arguments', {}).get('mode'):
-                item['arguments']['mode'] = mode
-                atomic_json(path(state, item['request_id']), item)
 
 
 def reconcile_coverage(state, envelope=None, locked=False, cheap_only=False):

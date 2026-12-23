@@ -33,6 +33,9 @@ class InstallReadinessTests(PrivateFixture):
 
     def test_prepare_repairs_local_storage_but_never_enables_schedules(self):
         self.assertFalse((self.state.root / 'backups').exists())
+        self.assertEqual(self.check(False)['checks']['local_storage']['code'], 'backup-folder-not-created')
+        chosen = dict(self.envelope, settings=dict(self.settings, local_path=str(self.base / 'unmounted')))
+        self.assertEqual(commissioning.check(self.state, chosen, now=self.now)['checks']['local_storage']['code'], 'local-storage-not-ready')
         before = copy.deepcopy(self.settings)
         result = self.check()
         self.assertEqual(result['checks']['local_storage']['state'], 'ready')
@@ -218,66 +221,6 @@ class InstallReadinessTests(PrivateFixture):
             self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(unlocked) + ')')
             self.assertTrue(self.check()['schedules']['database']['ready'])
 
-    def test_legacy_enabled_mode_switch_refuses_before_native_publication(self):
-        from types import SimpleNamespace
-        self.settings.update(settings_version=1, enabled=True, mode='database-online')
-        original = copy.deepcopy(self.envelope)
-        (self.state.root / 'incidents.json').unlink()
-        with patch.object(cli, 'bridge', return_value=original), patch.object(cli, 'validate'), \
-                patch.object(cli, 'native_settings') as native:
-            with self.assertRaisesRegex(BackupError, 'observer-not-run'):
-                cli.set_config(SimpleNamespace(php=self.envelope['tools']['php']), self.state,
-                               {'settings': {'mode': 'full-quiesced'}})
-            native.assert_not_called()
-        self.assertEqual(original['settings']['mode'], 'database-online')
-        self.assertEqual(commissioning.chosen_schedules(original['settings'],
-            dict(original['settings'], enabled=False, mode='full-quiesced'), {'enabled': False, 'mode': 'full-quiesced'}), [])
-
-    def test_removed_legacy_launcher_lock_is_a_readiness_blocker(self):
-        lock = self.state.root / 'scheduler.lock'
-        self.settings.update(settings_version=1, job_lock_paths=[str(lock)])
-        line = f'* * * * * /usr/bin/flock {lock} {self.envelope["tools"]["php"]} {self.app}/artisan schedule:run'
-        self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(line) + ')')
-        lock.unlink()
-        result = self.check()['schedules']['database']
-        self.assertFalse(result['ready'])
-        self.assertIn('job-locks-unverified', result['blockers'])
-
-    def legacy_full_launcher(self):
-        lock = self.base / 'custom-launcher.lock'
-        self.settings.update(settings_version=1, enabled=False, mode='full-quiesced',
-            job_lock_paths=[str(lock)], cooperative_writers_acknowledged=True, external_state_acknowledged=True)
-        self.envelope['framework'].update(cache_driver='file', session_driver='file',
-            queue_driver='database', filesystem_driver='local')
-        line = f'* * * * * /usr/bin/flock {lock} {self.envelope["tools"]["php"]} {self.app}/artisan schedule:run'
-        self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(line) + ')')
-        return lock
-
-    def test_legacy_full_readiness_refuses_absent_custom_lock_without_taking_locks(self):
-        lock = self.legacy_full_launcher()
-        with patch('fcntl.flock', side_effect=AssertionError('readiness took a lock')):
-            result = self.check()['schedules']['full']
-            self.assertFalse(result['ready'])
-            self.assertEqual(result['blockers'], ['job-locks-unverified'])
-            lock.write_bytes(b'')
-            lock.chmod(0o600)
-            self.assertTrue(self.check()['schedules']['full']['ready'])
-
-    def test_legacy_full_activation_refuses_absent_custom_lock_before_native_publication(self):
-        from types import SimpleNamespace
-        self.legacy_full_launcher()
-        original = copy.deepcopy(self.envelope)
-        with patch.object(cli, 'bridge', return_value=original), \
-                patch.object(cli, 'native_settings', side_effect=AssertionError('activation reached native publication')) as native:
-            with self.assertRaises(BackupError) as raised:
-                cli.set_config(SimpleNamespace(php=self.envelope['tools']['php']), self.state,
-                    {'settings': {'enabled': True}})
-            self.assertEqual(raised.exception.code, 'job-locks-unverified')
-            native.assert_not_called()
-        self.assertFalse(original['settings']['enabled'])
-        self.assertFalse((self.state.root / 'config-save.json').exists())
-        self.assertFalse((self.state.root / 'schedule.json').exists())
-
     def test_real_cli_prepares_private_state_and_refuses_unready_schedule_without_native_write(self):
         envelope = copy.deepcopy(self.envelope)
         envelope.pop('tool_checks')
@@ -384,5 +327,5 @@ namespace {
         self.assertEqual(result.returncode, 0, result.stderr)
         output = json.loads(result.stdout)
         self.assertEqual(output['status'], 1)
-        self.assertIn('host cron', output['error'])
+        self.assertIn('backups:observe', output['error'])
         self.assertNotIn('observer-not-run', output['error'])

@@ -447,8 +447,7 @@ def admission(envelope, inventory, *, database_only=False):
         elif (not any(word in shlex.split(job['command']) for word in KINDS)
               and (not guarded_command(job['command']) or not guarded_script_safe())):
             add('job-command-unsupported', detail={'job': job['id']})
-        # Legacy database locks retain their descriptor checks at acquisition.
-        elif (not database_only or envelope['settings'].get('settings_version', 1) == 2) and not lock_safe(job['lock']):
+        elif not lock_safe(job['lock']):
             add('job-lock-unsafe', 'job_lock_paths', {'job': job['id'], 'lock': job['lock']})
     derived = {item['lock'] for item in jobs if item['coordination'] == 'coordinated'}
     override = envelope['settings']['job_lock_paths']

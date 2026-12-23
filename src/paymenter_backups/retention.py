@@ -36,7 +36,7 @@ def staging_removal(state, envelope, item, remote_proven=False):
     Caller holds run.lock; checked_remote is the encryption proof seam.
     """
     settings = envelope['settings']
-    if settings.get('settings_version', 1) != 2 or settings['keep_local'] or not settings['upload_s3']:
+    if settings['keep_local'] or not settings['upload_s3']:
         return False
     if item.get('local_download_until', 0) > time.time():
         return False
@@ -354,7 +354,7 @@ def _retention(state, envelope, execute, local_only, mode=None):
                          and item is not remote[0] and storage.scope_matches(state, envelope, item)] if remote else []
     if local_only:
         remote_candidates = []
-    if settings.get("settings_version", 1) == 2 and not settings["keep_local"]:
+    if not settings["keep_local"]:
         local_candidates = []
     result = {"keep": [item["run_id"] for item in local[:keep]],
               "local_delete": [item["run_id"] for item in local_candidates],
@@ -469,8 +469,6 @@ def retention(state, envelope, execute=False, locked=False, local_only=False, en
 
 
 def _apply(state, envelope, execute, local_only):
-    if envelope['settings'].get('settings_version', 1) == 1:
-        return _retention(state, envelope, execute, local_only)
     results = {}
     staging = []
     skipped = []
@@ -514,10 +512,9 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
         raise BackupError("delete-location-invalid")
     item = artifacts.journal(state, run_id)
     items = available_runs(state)
-    if envelope["settings"].get("settings_version", 1) == 2:
-        if recorded_mode(state, item) is None:
-            return {"run_id": run_id, "refusal": "delete-mode-unknown", "execute_required": True}
-        items = [other for other in items if recorded_mode(state, other) == item["mode"]]
+    if recorded_mode(state, item) is None:
+        return {"run_id": run_id, "refusal": "delete-mode-unknown", "execute_required": True}
+    items = [other for other in items if recorded_mode(state, other) == item["mode"]]
     target_local = location in ("local", "all") and bool(item.get("local_complete") or item.get("local_delete_intent"))
     target_remote = location in ("s3", "all") and bool(item.get("remote_delivered") or item.get("remote_delete_intent") or item.get("delivery_intent"))
     refusal = "artifact-deleted" if item.get("retained_deleted") else None
@@ -572,7 +569,7 @@ def _delete_run(state, envelope, run_id, request_id, location):
     if preview["refusal"]:
         raise BackupError(preview["refusal"])
     survivor = None
-    mode = item.get("mode") if envelope["settings"].get("settings_version", 1) == 2 else None
+    mode = item.get("mode")
     if preview["local_copy"]:
         try:
             survivor = local_survivor(state, available_runs(state), {run_id}, mode=mode)

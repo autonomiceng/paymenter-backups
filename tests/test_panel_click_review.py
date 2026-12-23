@@ -8,9 +8,11 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from paymenter_backups import discovery
-from paymenter_backups.common import State
+from paymenter_backups import artifacts, commissioning, config, discovery, presentation, tools
+from paymenter_backups.common import State, atomic_json
+from test_engine_schedules import VERSION_03_ROWS, PrivateFixture, tool_reports
 
 ROOT = Path(__file__).resolve().parents[1]
 PHP = r'''
@@ -54,15 +56,13 @@ $page = new class extends Paymenter\Extensions\Others\Backups\Admin\Pages\Backup
 };
 $overview = ['initialized' => true, 'scheduler' => ['last_tick_at' => time(), 'scheduled_tick_at' => time()], 'runs' => $input['runs'] ?? [],
     'requests' => $input['requests'] ?? [],
-    'configuration' => ['available' => true, 'valid' => true, 'settings_version' => $input['settings_version'] ?? 2, 'checks' => $input['checks'] ?? [], 'installation' => ['storage_test' => ['state' => 'passed', 'waiting' => false, 'at' => 1, 'error' => null]], 'storage' => $input['storage'] ?? [],
+    'configuration' => ['available' => true, 'valid' => true, 'checks' => $input['checks'] ?? [], 'installation' => ['storage_test' => ['state' => 'passed', 'waiting' => false, 'at' => 1, 'error' => null]], 'storage' => $input['storage'] ?? [],
         'readiness' => ['full-quiesced' => ['state' => 'waiting', 'items' => [['code' => 'job-lock-busy']]],
                         'database-online' => ['state' => 'ready', 'items' => []]],
         'admission' => ['full-quiesced' => ['job-lock-busy'], 'database-online' => []]]];
 $overview = array_replace_recursive($overview, $input['overview'] ?? []);
 (new ReflectionProperty($class, 'overviewCache'))->setValue($page, $overview);
-$values = ($input['settings_version'] ?? 2) < 2
-    ? Paymenter\Extensions\Others\Backups\Settings::fromLegacy($input['settings'] ?? [])
-    : array_replace(Paymenter\Extensions\Others\Backups\Settings::DEFAULTS, $input['settings'] ?? []);
+$values = array_replace(Paymenter\Extensions\Others\Backups\Settings::DEFAULTS, $input['settings'] ?? []);
 (new ReflectionProperty($class, 'storedForm'))->setValue($page, $values);
 $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($page, ...$args);
 // Panel rows and traces keep their parts private; read them as the Blade view does.
@@ -110,10 +110,12 @@ if ($input['case'] === 'health') {
             'remote' => 'none', 'remote_checked_at' => null, 'local' => true, 'size' => 128];
     $record = ['__key' => $run['run_id'], 'kind' => 'run', 'run_id' => $run['run_id'], 'run' => $run, 'origin' => 'Staff'];
     $rows = [];
+    $kept = null;
     foreach (flatten(Filament\Schemas\Schema::make($page)->components($call('detailsSchema', $record))->getComponents()) as $component) {
         // Each row is its entry, then the actions beside it.
         if ($component instanceof Filament\Schemas\Components\Section) $entry = 'section ' . $component->getHeading();
         if ($component instanceof Filament\Infolists\Components\TextEntry) $entry = $component->getName();
+        if ($component instanceof Filament\Infolists\Components\TextEntry && $entry === 'd_keep_local') $kept = $component->getState();
         if ($component instanceof Filament\Actions\Action && $component->isVisible()) {
             $rows[$entry][] = ['name' => $component->getName(), 'label' => $component->getLabel(), 'url' => $component->getUrl()];
         }
@@ -127,10 +129,14 @@ if ($input['case'] === 'health') {
             if (in_array($item->getName(), ['verifyFirst', 'verify'], true)) $verify[$item->getName()] = $item->isVisible();
         }
     }
-    echo json_encode(['rows' => $rows, 'verify' => $verify]);
+    echo json_encode(['rows' => $rows, 'verify' => $verify, 'kept' => $kept]);
 } elseif ($input['case'] === 'head') {
     $head = $call('head');
     echo json_encode([$part($head, 'state')?->value, $part($head, 'link')['url'] ?? null]);
+} elseif ($input['case'] === 'warning') {
+    echo json_encode($call('cleanupWarning'));
+} elseif ($input['case'] === 'run-cleanup') {
+    echo json_encode(['places' => $call('keepPlaces'), 'text' => (string) $page->applyRetentionAction()->livewire($page)->getModalDescription()]);
 } elseif ($input['case'] === 'rows') {
     // Each section's rows: the notice key, each row's state and the actions it offers.
     $out = [];
@@ -151,7 +157,8 @@ if ($input['case'] === 'health') {
     }
     echo json_encode($out);
 } elseif ($input['case'] === 'keep') {
-    echo json_encode($part($panelRows([$call('storageSection')])['Keep'], 'rowValue')->word);
+    $value = $part($panelRows([$call('storageSection')])['Keep'], 'rowValue');
+    echo json_encode(trim($value->word."\n".$value->sub));
 } elseif ($input['case'] === 'hints') {
     $record = ['__key' => 'fixture-run', 'kind' => 'run', 'run_id' => 'fixture-run', 'origin' => 'Staff', 'run' => ['run_id' => 'fixture-run',
         'status' => 'ready', 'mode' => 'full-quiesced', 'created_at' => null, 'finished_at' => null, 'verified_at' => null, 'remote' => 'none', 'local' => true, 'size' => 1, 'download' => 'ready']];
@@ -323,12 +330,37 @@ class ClickReview(unittest.TestCase):
         self.assertEqual([item['label'] for item in rows['d_verified']], ['Verify'])
         self.assertEqual(rows['d_s3'], [{'name': 'detailsSetUpS3', 'label': 'Set up S3', 'url': '/admin/backups?tab=settings#s3'}])
 
-    def test_keep_summary_counts_follow_the_stored_settings_schema(self):
-        settings = dict(retention_keep=7, retention_keep_full=3, retention_keep_database=11)
-        for version, counts in ((1, ['7']), (2, ['3', '11'])):
-            with self.subTest(version=version):
-                summary = self.page('keep', settings_version=version, settings=settings)
-                self.assertEqual(re.findall(r'\d+', summary), counts)
+    def test_keep_summary_counts_each_backup_type(self):
+        summary = self.page('keep', settings=dict(retention_keep_full=3, retention_keep_database=11))
+        self.assertEqual(re.findall(r'\d+', summary), ['3', '11'])
+
+    def test_keep_summary_follows_the_s3_rules_when_only_s3_keeps_backups(self):
+        def rules(full, database):
+            settings = {'retention_keep_full': 3, 'retention_keep_database': 11, 's3_retention_days_full': 40, 's3_retention_keep_database': 12,
+                        's3_retention_policy_full': full, 's3_retention_policy_database': database, 'keep_local': False, 'upload_s3': True}
+            return {'case': 'keep', 'settings': settings, 'storage': {'keep_local': False, 'upload_s3': True}}
+        seen = pages(self, [rules(*policies) for policies in (('local-count', 'local-count'), ('keep-all', 'keep-all'), ('age', 'count'), ('age', 'keep-all'))])
+        numbers = [[re.findall(r'\b\d+', line) for line in text.split('\n')] for text in seen]
+        self.assertEqual(numbers, [[['3', '11']], [[]], [['40'], ['12']], [['40'], []]])
+
+    def test_details_say_when_a_copy_here_goes_by_what_cleanup_does_with_it(self):
+        def kept(automatic, keep_local=False, **run):
+            return {'case': 'detail-rows', 'run': dict(status='ready', download='ready', **run),
+                    'settings': {'keep_local': keep_local, 'upload_s3': True, 'automatic_retention': automatic, 'retention_keep_database': 11}}
+        later, past = time.time() + 3600, time.time() - 3600
+        cases = {
+            'limit': [kept(True, True), kept(False, True, remote='delivered', local_download_until=later)],
+            # Cleanup can't remove a copy without a proven S3 copy in the current bucket and folder.
+            'waits': [kept(True), kept(False), kept(False, remote='failed', delivery_error='s3-delivery-failed'), kept(False, remote='scope-changed'), kept(False, remote='missing'),
+                      kept(True, remote='delivered')],
+            'cleanup': [kept(False, remote='delivered'), kept(False, remote='present', local_download_until=past)],
+            'download': [kept(automatic, remote='present', local_download_until=later) for automatic in (True, False)],
+        }
+        shown = iter(pages(self, [case for group in cases.values() for case in group]))
+        seen = {name: {next(shown)['kept'] for _ in group} for name, group in cases.items()}
+        self.assertEqual({name: len(texts) for name, texts in seen.items()}, dict.fromkeys(cases, 1), seen)
+        self.assertEqual(len(set.union(*seen.values())), len(cases), seen)
+        self.assertEqual([name for name, texts in seen.items() if re.search(r'\b11\b', *texts)], ['limit'])
 
     def test_details_offer_verify_wherever_the_row_does(self):
         # A damaged copy shows Verify on its row; its Details must offer it too.
@@ -359,7 +391,7 @@ class ClickReview(unittest.TestCase):
                 self.assertEqual(bool((result['rows'] or {}).get('d_verified')), eligible)
 
     def test_question_hints_explain_types_and_keep_without_a_request(self):
-        hints = self.page('hints', settings_version=2)
+        hints = self.page('hints')
         self.assertEqual(set(hints), {'Full backups', 'Database backups', 'Keep', 'd_type'})
         # Each type's row and a backup of that type explain it the same way.
         self.assertEqual(hints['Full backups']['label'], hints['d_type']['label'])
@@ -377,9 +409,8 @@ class ClickReview(unittest.TestCase):
     def test_keep_hint_shows_only_when_some_place_keeps_copies(self):
         for storage, shown in (({'keep_local': True, 'upload_s3': False}, True), ({'keep_local': True, 'upload_s3': True}, True),
                                ({'keep_local': False, 'upload_s3': True}, True), ({'keep_local': False, 'upload_s3': False}, False)):
-            for version in (1, 2):
-                with self.subTest(settings_version=version, storage=storage):
-                    self.assertEqual('Keep' in self.page('hints', settings_version=version, storage=storage), shown)
+            with self.subTest(storage=storage):
+                self.assertEqual('Keep' in self.page('hints', storage=storage), shown)
 
     def rows(self, **input):
         return {name: {row['label'] or row['key']: row for row in rows} for name, rows in self.page('rows', **input).items()}
@@ -421,6 +452,35 @@ class ClickReview(unittest.TestCase):
         blocked['configuration']['installation'] = {'storage_test': {'state': 'failed', 'error': 'destination-test-failed'}}
         self.assertEqual(self.page('head', runs=runs, overview=blocked), ['failed', '#checks'])
 
+    def test_create_backup_warns_with_the_saved_limits_while_cleanup_is_on(self):
+        limits = {'retention_keep_full': 3, 'retention_keep_database': 11}
+        s3 = {**limits, 'upload_s3': True}
+        kept = {'s3_retention_policy_full': 'keep-all', 's3_retention_policy_database': 'keep-all'}
+        off, local, both, all_kept, remote = pages(self, [{'case': 'warning', 'settings': settings} for settings in (
+            {**limits, 'automatic_retention': False}, limits, s3, {**s3, **kept}, {**s3, 'keep_local': False})])
+        self.assertIsNone(off)
+        self.assertEqual(re.findall(r'\b\d+', local), ['3', '11'])
+        self.assertEqual(all_kept, local, 'S3 keeps every backup')
+        self.assertTrue('S3' in both and re.findall(r'\b\d+', both) == ['3', '11'])
+        self.assertTrue('S3' in remote and not re.findall(r'\b\d+', remote))
+
+    def test_copies_left_on_a_server_that_keeps_none_are_warned_about_and_never_promised(self):
+        def case(name, local, **settings):
+            settings = {'upload_s3': True, 'keep_local': False, **settings}
+            pending = {'full': {'local': 0, 's3': 0}, 'database': {'local': local, 's3': 0}}
+            return {'case': name, 'settings': settings, 'overview': {'configuration': {'retention': {'pending': pending}, 'storage': settings}}}
+        kept = {'s3_retention_policy_full': 'keep-all', 's3_retention_policy_database': 'keep-all'}
+        none, rules, copies, unread, both, off, s3_only, two_places = pages(self, [case('warning', 0, **kept), case('warning', 0), case('warning', 2, **kept),
+            case('warning', None, **kept), case('warning', 2), case('warning', 2, automatic_retention=False), case('run-cleanup', 0), case('run-cleanup', 0, keep_local=True)])
+        self.assertIsNone(none)
+        self.assertTrue(rules and copies)
+        self.assertEqual(unread, copies, 'Another task holds the lock, so the count is unknown and not zero')
+        self.assertTrue(both.startswith(rules) and both != rules)
+        self.assertIsNone(off)
+        self.assertEqual([list(modal['places']) for modal in (s3_only, two_places)], [['s3'], ['local', 's3']])
+        for modal in (s3_only, two_places):
+            self.assertEqual([place for place, words in two_places['places'].items() if words in modal['text']], list(modal['places']))
+
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None,
                'remote': 'none', 'local': True, 'size': 1, 'download': 'none'}
@@ -450,15 +510,13 @@ class ClickReview(unittest.TestCase):
         # Running it again is how the failure ends, even with nothing left to delete.
         self.assertEqual(self.page('blocked', runs=[run], overview=failed)['Keep'], {'reason': None, 'disabled': False})
 
-    def test_a_full_disk_never_hides_waiting_uploads_plain_s3_copies_or_skipped_cleanup(self):
-        storage = self.rows(settings_version=1, storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={
+    def test_a_full_disk_never_hides_waiting_uploads_or_skipped_cleanup(self):
+        storage = self.rows(storage={'keep_local': True, 'upload_s3': True, 's3_bucket': 'fixture-bucket'}, overview={
             's3_pending': {'count': 2}, 'configuration': {'space': {'state': 'full', 'used': 10, 'budget': 10}, 'encryption': {'enabled': False},
                                                          'retention': {'last_apply': {'skipped': ['one', 'two'], 'error': 'retention-pointer-update-failed'}}}})['storage']
         self.assertEqual(storage['notice-space']['state'], 'failed')
         self.assertEqual(storage['notice-space']['actions'], [{'name': 'alertSpace', 'url': '/admin/backups?tab=settings#storage'}])
         self.assertEqual(storage['This server']['state'], 'needs_review')
-        self.assertEqual(storage['S3']['state'], 'needs_review')
-        self.assertEqual(storage['S3']['actions'], [{'name': 'alertEncryption', 'url': '/admin/backups?tab=settings#s3'}])
         self.assertEqual((storage['Keep']['state'], storage['Keep']['link']), ('cleanup_failed', '/admin/backups?tab=backups&search=cleanup+skipped#history'))
         calm = self.rows(storage={'keep_local': True, 'upload_s3': False})['storage']
         self.assertFalse(any(key.startswith('notice-') for key in calm))
@@ -503,7 +561,7 @@ class ClickReview(unittest.TestCase):
         for row in blocked.values():
             self.assertTrue(row['reason'])
             self.assertTrue(row['disabled'])
-        ready = self.page('blocked', overview={'configuration': {'retention': {'pending': {'local': 1}}}})
+        ready = self.page('blocked', overview={'configuration': {'retention': {'pending': {'full': {'local': 0, 's3': 0}, 'database': {'local': 1, 's3': 0}}}}})
         for row in ready.values():
             self.assertIsNone(row['reason'])
             self.assertFalse(row['disabled'])
@@ -552,6 +610,19 @@ class ClickReview(unittest.TestCase):
         configuration['readiness'] = {'full-quiesced': {'state': 'needs-setup', 'items': [{'code': code}]}}
         self.assertEqual(failed(), [('#setup', False)])
 
+    def test_folders_that_the_first_save_creates_have_not_failed(self):
+        checks = {key: {'state': 'missing', 'code': 'installation-not-initialized'} for key in ('private_state', 'local_storage')}
+        steps = self.page('checks', overview={'configuration': {'installation': {'checks': checks}}})['backups']['why']
+        self.assertEqual([(step['state'], step['link']) for step in steps[-2:]], [('not_set', '/admin/backups?tab=settings')] * 2)
+
+    def test_a_health_check_that_never_ran_has_not_failed(self):
+        def seen(code):
+            overview = {'configuration': {'installation': {'checks': {'observer': {'state': 'missing', 'code': code}}}}}
+            checks, head = pages(self, [{'case': 'checks', 'overview': overview}, {'case': 'head', 'overview': overview}])
+            return checks['backups']['why'][-1]['state'], head
+        self.assertEqual(seen('observer-not-run'), ('not_running', ['not_running', '#checks']))
+        self.assertEqual(seen('observer-stale'), ('failed', ['failed', '#checks']))
+
     def test_a_missing_key_is_not_a_changed_setting(self):
         code = 'archive-key-required'
         def reason(error, *setup):
@@ -571,3 +642,35 @@ class ClickReview(unittest.TestCase):
                 result = self.page('checks', checks={'jobs': jobs})
                 html = ''.join(result['diagnostics'][0]['html'])
                 self.assertIn(expected, html)
+
+
+@unittest.skipUnless(os.environ.get('PHP_BINARY') and os.environ.get('PAYMENTER_TEST_APP'),
+                     'PHP_BINARY and PAYMENTER_TEST_APP required')
+class StoreFromVersion03(PrivateFixture):
+    def test_the_page_shows_no_schedule_and_still_offers_the_old_backup(self):
+        now = time.time()
+        self.backup('old', created_at=now - 86400, folder='artifacts')
+        rows = dict(VERSION_03_ROWS, no_concurrent_ddl_acknowledged='1')
+        config.normalize(rows)
+        self.envelope['settings'] = rows
+        # The cron job runs and everything else is in order.
+        atomic_json(self.state.root / 'incidents.json', {'schema_version': 1, 'installation_uuid': self.state.uuid, 'checked_at': now, 'active': {}})
+        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': now, 'scheduled_tick_at': now})
+        atomic_json(self.state.root / 'billing-guard.json', {'fingerprint': config.billing_fingerprint(self.envelope['billing']),
+                                                             'generated_at': now, 'instants': [now + 2 * 86400]})
+        cron = discovery.suggestions(self.state, self.envelope)['scheduler']
+        self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(cron) + ')')
+        (self.state.root / 'scheduler.lock').touch(0o600)
+        discovery.refresh_cache(self.state, self.envelope)
+        with patch.object(tools, 'checks', side_effect=tool_reports):
+            fresh = json.loads(json.dumps(presentation.overview(self.state, self.envelope)))
+            commissioning.local_storage(self.state, self.envelope, prepare=True)
+            overview = json.loads(json.dumps(presentation.overview(self.state, self.envelope)))
+        before, rows, head = pages(self, [{'case': 'head', 'overview': fresh}, {'case': 'rows', 'overview': overview}, {'case': 'head', 'overview': overview}])
+        self.assertEqual(before, ['needs_review', '/admin/backups?tab=settings'], 'The first Save makes the new backup folder')
+        schedule = {row['label']: row['kind'] for row in rows['schedule'] if row['label']}
+        self.assertEqual((schedule['Full backups'], schedule['Database backups']), ('plain', 'plain'))
+        self.assertEqual(head, ['no_schedule', '/admin/backups?tab=settings#schedule'])
+        self.assertEqual([(run['run_id'], run['download']) for run in overview['runs']], [('old', 'ready')])
+        with tempfile.TemporaryFile() as output:
+            self.assertEqual(artifacts.stream(self.state, 'old', output.fileno())['run_id'], 'old')

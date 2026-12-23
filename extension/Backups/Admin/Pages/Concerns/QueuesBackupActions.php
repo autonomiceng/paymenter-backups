@@ -90,6 +90,9 @@ trait QueuesBackupActions
                     ->description($blockedText)
                     ->actions([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
                     ->visible(fn () => $this->blockers('full-quiesced') !== [] || $this->blockers('database-online') !== []),
+                Callout::make(fn () => $this->cleanupWarning())->warning()
+                    ->actions([$this->link('createBackupLimits', 'Go to Settings', $this->settingsUrl('storage'))])
+                    ->visible(fn () => !$this->nothingCanStart() && $this->cleanupWarning() !== null),
                 Text::make(fn (Get $get) => ($this->createInfoLine($get('mode')) ?? $this->startLine()) . ' You can leave this page.')->color('gray')
                     ->visible(fn () => !$this->nothingCanStart()),
             ])
@@ -107,6 +110,22 @@ trait QueuesBackupActions
             });
     }
 
+    /** What automatic cleanup may delete when a new backup runs, by the saved limits. Null when it can delete nothing. */
+    private function cleanupWarning(): ?string
+    {
+        $saved = $this->formValues();
+        if (!$saved['automatic_retention']) { return null; }
+        $s3 = $saved['upload_s3'] && [$saved['s3_retention_policy_full'], $saved['s3_retention_policy_database']] !== ['keep-all', 'keep-all'];
+        if ($saved['keep_local']) {
+            return 'This run can delete older backups beyond the newest ' . $saved['retention_keep_full'] . ' full and ' . $saved['retention_keep_database'] . ' database backups'
+                . ($s3 ? ' on this server. It can also delete older backups in S3 under your S3 rules.' : '.');
+        }
+        // Copies from when this server kept backups go too, even the newest, once their S3 copy is proven. An unknown count warns.
+        $copies = $this->retentionPending()['local'] !== 0 ? 'delete copies on this server once they are verified in S3.' : null;
+        if (!$s3) { return $copies === null ? null : 'This run can ' . $copies; }
+        return 'This run can delete older backups under your S3 rules.' . ($copies === null ? '' : ' It can also ' . $copies);
+    }
+
     /** At most one line about when a new backup starts. */
     private function createInfoLine(?string $mode): ?string
     {
@@ -122,23 +141,21 @@ trait QueuesBackupActions
     {
         return Action::make('testStorage')->label('Test storage')->color('gray')
             ->disabled(fn () => $this->activeRequest('destination-test') !== null)
-            ->tooltip(fn () => $this->activeRequest('destination-test') ? null : 'Writes, reads and deletes a small test file in ' . ($this->uploadsToS3() ? 'the S3 bucket' . (filled($this->storage()['s3_bucket'] ?? null) ? ' ' . $this->storage()['s3_bucket'] : '') : 'the backup directory') . '.')
+            ->tooltip(fn () => $this->activeRequest('destination-test') ? null : 'Writes, reads and deletes a small test file in ' . ($this->uploadsToS3() ? 'the S3 bucket' . (filled($this->storage()['s3_bucket'] ?? null) ? ' ' . $this->storage()['s3_bucket'] : '') : 'the backup folder') . '.')
             ->action(fn () => $this->queue('destination-test', [], 'Storage test queued'));
     }
 
-    /** Backups that cleanup would delete now, per place, from the engine. */
+    /** Backups that cleanup would delete now, per place, from the engine. Null when it couldn't count them, such as while
+     * another task holds the lock.
+     * @return array{local: ?int, s3: ?int} */
     private function retentionPending(): array
     {
-        $pending = $this->configuration()['retention']['pending'] ?? null;
-        $local = 0;
-        $s3 = 0;
-        if (is_array($pending)) {
-            foreach (['full', 'database'] as $type) {
-                if (is_array($pending[$type] ?? null)) { $local += (int) ($pending[$type]['local'] ?? 0); $s3 += (int) ($pending[$type]['s3'] ?? 0); }
-            }
-            if (!isset($pending['full']) && !isset($pending['database'])) { $local = (int) ($pending['local'] ?? 0); $s3 = (int) ($pending['s3'] ?? 0); }
-        }
-        return ['local' => $local, 's3' => $s3];
+        $pending = $this->configuration()['retention']['pending'] ?? [];
+        $count = static function (string $place) use ($pending): ?int {
+            $counts = [$pending['full'][$place] ?? null, $pending['database'][$place] ?? null];
+            return in_array(null, $counts, true) ? null : (int) array_sum($counts);
+        };
+        return ['local' => $count('local'), 's3' => $count('s3')];
     }
 
     private function cleanupError(): ?string { return $this->configuration()['retention']['last_apply']['error'] ?? null; }
@@ -155,7 +172,7 @@ trait QueuesBackupActions
             ->modalDescription(function () use ($count) {
                 $pending = $this->retentionPending();
                 $places = array_filter([$pending['local'] ? $count($pending['local']) . ' on this server' : null, $pending['s3'] ? $count($pending['s3']) . ' in S3' : null]);
-                return ($places ? 'Deletes ' . implode(' and ', $places) . ' past Keep. ' : '') . 'The newest verified backup in each place is always kept.';
+                return ($places ? 'Deletes ' . implode(' and ', $places) . '. ' : '') . 'The newest verified backup of each type ' . implode(' and ', $this->keepPlaces()) . ' is always kept.';
             })
             ->modalSubmitActionLabel('Delete old backups')
             ->action(function () {

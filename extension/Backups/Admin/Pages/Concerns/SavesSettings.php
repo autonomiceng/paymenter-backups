@@ -30,12 +30,11 @@ trait SavesSettings
             $this->refuseSettings('document-roots-invalid');
             return;
         }
-        $v2 = Settings::v2Keys();
         $privacyRepair = in_array('extra_docroots', $this->malformedKeys, true);
         // What the administrator changed, against native rows read now.
         $userChanges = [];
         foreach ($state as $key => $value) {
-            if (!in_array($key, $v2, true) || !$this->changed($key, $value)) { continue; }
+            if (!isset(Settings::DEFAULTS[$key]) || !$this->changed($key, $value)) { continue; }
             $engineValue = $this->engineValue($key, $value);
             // Repair the privacy guard first. Other damaged rows' visible
             // defaults are implicit repairs, not a second user edit; defer them.
@@ -51,18 +50,7 @@ trait SavesSettings
         $changes = $userChanges;
         foreach ($this->malformedKeys as $key) {
             // Hidden optional fields still need their invalid native rows repaired.
-            if (in_array($key, $v2, true) && !array_key_exists($key, $changes)) { $changes[$key] = $this->engineValue($key, $stored[$key]); }
-        }
-        foreach ($this->malformedKeys as $key) {
-            // Malformed 0.3 rows are reset too; the CLI still reads mode as its default type.
-            if (in_array($key, Settings::LEGACY, true)) { $changes[$key] = Settings::DEFAULTS[$key]; }
-        }
-        if ($this->storedVersion !== 2) {
-            // The first save in this version writes every key explicitly.
-            foreach ($v2 as $key) {
-                if (!array_key_exists($key, $changes)) { $changes[$key] = $this->engineValue($key, $stored[$key]); }
-            }
-            $changes['settings_version'] = 2;
+            if (!array_key_exists($key, $changes)) { $changes[$key] = $this->engineValue($key, $stored[$key]); }
         }
         $repaired = array_values(array_filter($this->malformedKeys, static fn ($key) => $key !== 'extra_docroots'));
         $initialized = $this->initialized();

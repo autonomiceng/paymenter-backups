@@ -153,8 +153,7 @@ class State:
                     for path in entries:
                         private_file(path)
                     atomic_json(self.binding, {"schema_version": 1, "app": str(self.app),
-                                "owner_uid": os.getuid(), "installation_uuid": str(uuid.uuid4()),
-                                "default_local_directory": "backups"})
+                                "owner_uid": os.getuid(), "installation_uuid": str(uuid.uuid4())})
         if not self.binding.exists():
             return
         private_file(self.binding)
@@ -162,8 +161,6 @@ class State:
         if self.installation.get("app") != str(self.app) or self.installation.get("owner_uid") != os.getuid():
             raise BackupError("installation-mismatch")
         self.uuid = self.installation["installation_uuid"]
-        if self.installation.get("default_local_directory", "artifacts") not in ("backups", "artifacts"):
-            raise BackupError("installation-mismatch")
         self.initialized = True
         policy = self.root / "policy.json"
         if policy.exists():
@@ -197,9 +194,6 @@ class State:
         canonical = pathlib.Path(path).resolve()
         if any(canonical == root or root in canonical.parents for root in self.document_roots):
             raise BackupError(code)
-
-    def default_destination(self):
-        return self.root / (self.installation.get("default_local_directory", "artifacts") if self.installation else "backups")
 
     def apply_policy(self, settings, write=False):
         roots = [pathlib.Path(path).resolve() for path in settings.get("extra_docroots", [])]

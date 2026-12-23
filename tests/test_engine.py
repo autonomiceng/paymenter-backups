@@ -20,10 +20,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
+from paymenter_backups import discovery
 from paymenter_backups.common import BackupError, State, atomic_json, digest, identity
 from paymenter_backups.config import DEFAULTS, billing_fingerprint, normalize, redact, validate
 from paymenter_backups.engine import capture, changed_storage_files, check_archive, external_symlinks, inventory, verify
-from paymenter_backups.maintenance import MARKERS, _legacy_cron_lock, billing_admission, cleanup, job_lock_wait, recover, systemd_locks
+from paymenter_backups.maintenance import MARKERS, billing_admission, cleanup, job_lock_wait, recover
 from paymenter_backups.process import group_members, process_identity, run
 from paymenter_backups.requests import cancel, create, due_slots
 
@@ -33,6 +34,18 @@ def fixed_reply(path, output):
     path.write_text("#!/bin/sh\nprintf '%s\\n' " + shlex.quote(output) + "\n")
     path.chmod(0o700)
     return str(path)
+
+
+def engine_settings(**changes):
+    """Settings as the engine reads them, with a value for one backup type or for one run set as given."""
+    value = dict(DEFAULTS)
+    normalize(value)
+    return dict(value, **changes)
+
+
+def both(**changes):
+    """The same value for both backup types."""
+    return {key + "_" + kind: value for key, value in changes.items() for kind in ("full", "database")}
 
 
 class Fixture(unittest.TestCase):
@@ -49,22 +62,24 @@ class Fixture(unittest.TestCase):
         (self.app / ".env").write_text("APP_KEY=fixture-canary-key\nDB_PASSWORD=fixture-canary-password\n")
         (self.app / "artisan").write_text("fixture")
         self.state = State(self.app, self.base / "private")
-        self.settings = dict(DEFAULTS, minimum_free_bytes=0,
-                             capture_timeout=10, no_concurrent_ddl_acknowledged=True,
-                             cooperative_writers_acknowledged=True, external_state_acknowledged=True)
+        self.settings = engine_settings(minimum_free_bytes=0, capture_timeout=10, no_concurrent_ddl_acknowledged=True,
+                                        full_host_assumptions_acknowledged=True)
         self.envelope = {"app": str(self.app), "settings": self.settings,
                          "database": {"driver": "mysql", "name": "fixture", "user": "fixture", "password": "fake-canary-secret"},
                          "billing": {"daily_time": "00:00", "timezone": "UTC"},
-                         "framework": {"app_url": "https://fixture.invalid", "maintenance_driver": "file", "queue_driver": "database", "session_driver": "file", "cache_driver": "file", "filesystem_driver": "local"},
+                         "framework": {"app_url": "https://fixture.invalid", "maintenance_driver": "file", "queue_driver": "database", "session_driver": "file", "cache_driver": "file", "filesystem_driver": "local",
+                                       "stores": {kind: {"driver": driver, "supported": True} for kind, driver in
+                                                  (("maintenance", "file"), ("cache", "file"), ("session", "file"), ("queue", "database"), ("filesystem", "local"))}},
                          "tools": {"tar": "/usr/bin/tar", "gzip": "/usr/bin/gzip", "php": str(self.script("php", """import pathlib,json,sys
+if sys.argv[1] == '-r': sys.exit(print('cli 8.3.35'))
 app=pathlib.Path(sys.argv[1]).parent
 payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixture maintenance'}
 (app/'storage/framework/down').write_text(json.dumps(payload))
 (app/'storage/framework/maintenance.php').write_text('fixture early bootstrap')
-""")), "dump": str(self.script("dump", "import sys\nsys.stdout.write('-- stable dump\\nCREATE TABLE fixture(id INT);\\n')")),
-                                   "mysql": str(self.script("mysql", "import sys\nsys.stdin.read()\nprint('tables\\t0\\nroutines\\t0\\nevents\\t0\\ntriggers\\t0\\nGRANT SELECT ON fixture.* TO fixture')"))}}
+""")), "dump": str(self.script("dump", "import sys\nif '--version' in sys.argv: sys.exit(print('mariadb-dump'))\nsys.stdout.write('-- stable dump\\nCREATE TABLE fixture(id INT);\\n')")),
+                                   "mysql": str(self.script("mysql", "import sys\nif '--version' in sys.argv: sys.exit(print('mariadb'))\nsys.stdin.read()\nprint('tables\\t0\\nroutines\\t0\\nevents\\t0\\ntriggers\\t0\\nGRANT SELECT ON fixture.* TO fixture')"))}}
         lock = self.base / "job.lock"
-        lock.touch()
+        lock.touch(mode=0o600)
         self.settings["job_lock_paths"] = [str(lock)]
         cron = f"* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan schedule:run"
         self.envelope["tools"]["crontab"] = fixed_reply(self.base / "crontab", cron)
@@ -147,7 +162,8 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
         self.assertTrue(journal["local_complete"])
         self.assertEqual(count.read_text(), "dump\n")
         self.settings["job_lock_paths"] = []
-        with self.assertRaisesRegex(BackupError, "job-locks-unverified"):
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "no-lock", f"* * * * * /usr/bin/php {self.app}/artisan schedule:run")
+        with self.assertRaisesRegex(BackupError, "job-uncoordinated"):
             capture(self.state, self.envelope)
         self.assertEqual(count.read_text(), "dump\n")
 
@@ -399,9 +415,9 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
             return run(command, *args, **kwargs)
 
         with patch("pathlib.Path.is_file", autospec=True, side_effect=exists), \
-                patch("paymenter_backups.maintenance.run", side_effect=read):
-            with self.assertRaisesRegex(BackupError, "job-locks-unverified"):
-                systemd_locks(self.app, self.settings["job_lock_paths"], {})
+                patch("paymenter_backups.discovery.run", side_effect=read):
+            with self.assertRaisesRegex(BackupError, "job-discovery-incomplete"):
+                discovery.systemd(self.app, {})
             self.assertTrue(host_calls)
             host_calls.clear()
             journal = capture(self.state, self.envelope)
@@ -440,22 +456,20 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
         cron = (f"* * * * * /usr/bin/flock {scheduler} /usr/bin/php {self.app}/artisan schedule:run\n"
                 f"* * * * * /usr/bin/flock {queue} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty")
         self.envelope["tools"]["crontab"] = fixed_reply(self.base / "crontab", cron)
-        for version in (1, 2):
-            for lock in (scheduler, queue):
-                with self.subTest(version=version, job=lock.name):
-                    self.settings["settings_version"] = version
-                    before = self.state.journals()
-                    request = create(self.state, arguments={"mode": "database-online"})
-                    atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
-                    with lock.open("r+b") as held, patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
-                        fcntl.flock(held, fcntl.LOCK_EX)
-                        result = worker(self.state, self.envelope, request["request_id"])
-                        self.assertEqual(result["status"], "deferred")
-                        self.assertEqual(result["error"], "job-lock-busy")
-                        self.assertEqual(self.state.journals(), before)
-                    journal = capture(self.state, self.envelope)
-                    self.assertTrue(journal["local_complete"])
-                    self.assertFalse((self.app / MARKERS[0]).exists())
+        for lock in (scheduler, queue):
+            with self.subTest(job=lock.name):
+                before = self.state.journals()
+                request = create(self.state, arguments={"mode": "database-online"})
+                atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
+                with lock.open("r+b") as held, patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    result = worker(self.state, self.envelope, request["request_id"])
+                    self.assertEqual(result["status"], "deferred")
+                    self.assertEqual(result["error"], "job-lock-busy")
+                    self.assertEqual(self.state.journals(), before)
+                journal = capture(self.state, self.envelope)
+                self.assertTrue(journal["local_complete"])
+                self.assertFalse((self.app / MARKERS[0]).exists())
 
     def test_online_completes_with_coordinated_scheduler_and_continuous_systemd_queue(self):
         from paymenter_backups.process import app_workers, continuous_workers
@@ -466,19 +480,17 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
         queue = self.base / "continuous-queue.lock"
         queue.touch(mode=0o600)
         php = self.script("continuous-php", "import time; print('ready', flush=True); time.sleep(120)")
-        for version in (1, 2):
-            for locked in (False, True):
-                with self.subTest(version=version, locked=locked):
-                    self.settings.update(settings_version=version,
-                                         job_lock_paths=[str(scheduler)] + ([str(queue)] if locked else []))
-                    command = f"/usr/bin/php {self.app}/artisan --quiet -q --no-interaction -n queue:work"
-                    if locked:
-                        command = f"/usr/bin/flock {queue} " + command
-                    show = (f"Id=paymenter-worker.service\nUser={os.getuid()}\nWorkingDirectory={self.app}\n"
-                            f"DynamicUser=no\nLoadState=loaded\nRestart=always\n"
-                            f"ExecStart={{ path=/usr/bin/php ; argv[]={command} ; ignore_errors=no ; }}\n")
-                    self.envelope["tools"]["systemctl"] = str(self.base / "continuous-systemctl")
-                    pathlib.Path(self.envelope["tools"]["systemctl"]).write_text(f"""#!/bin/sh
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                self.settings.update(job_lock_paths=[str(scheduler)] + ([str(queue)] if locked else []))
+                command = f"/usr/bin/php {self.app}/artisan --quiet -q --no-interaction -n queue:work"
+                if locked:
+                    command = f"/usr/bin/flock {queue} " + command
+                show = (f"Id=paymenter-worker.service\nUser={os.getuid()}\nWorkingDirectory={self.app}\n"
+                        f"DynamicUser=no\nLoadState=loaded\nRestart=always\n"
+                        f"ExecStart={{ path=/usr/bin/php ; argv[]={command} ; ignore_errors=no ; }}\n")
+                self.envelope["tools"]["systemctl"] = str(self.base / "continuous-systemctl")
+                pathlib.Path(self.envelope["tools"]["systemctl"]).write_text(f"""#!/bin/sh
 case " $* " in
 *" --user "*|*" list-timers "*) echo '[]' ;;
 *" list-units "*) echo '[{{"unit": "paymenter-worker.service", "active": "active"}}]' ;;
@@ -486,44 +498,41 @@ case " $* " in
 *) printf '%s\\n' {shlex.quote(show)} ;;
 esac
 """)
-                    pathlib.Path(self.envelope["tools"]["systemctl"]).chmod(0o700)
-                    argv = [str(php), str(self.app / "artisan"), "--quiet", "-q", "--no-interaction", "-n", "queue:work"]
-                    if locked:
-                        argv = ["/usr/bin/flock", str(queue), *argv]
-                    proc = subprocess.Popen(argv, cwd=self.app, stdout=subprocess.PIPE, start_new_session=True)
-                    try:
-                        self.assertTrue(select.select([proc.stdout], [], [], 5)[0])
-                        self.assertEqual(proc.stdout.readline(), b"ready\n")
-                        request = create(self.state, arguments={"mode": "database-online"})
-                        atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
-                        with scheduler.open("r+b") as held, patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
-                            fcntl.flock(held, fcntl.LOCK_EX)
-                            waiting = worker(self.state, self.envelope, request["request_id"])
-                        self.assertEqual((waiting["status"], waiting["error"]), ("deferred", "job-lock-busy"))
-                        atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
-                        with patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
-                            result = worker(self.state, self.envelope, request["request_id"])
-                        self.assertEqual(result["status"], "complete", result)
-                        self.assertTrue(continuous_workers(self.app))
-                        self.assertTrue(app_workers(self.app), "full backups must still see the live writer")
-                        self.assertTrue(self.state.journals()[-1]["local_complete"])
-                        self.assertIsNone(proc.poll(), "database capture must leave the queue running")
-                        self.assertFalse((self.app / MARKERS[0]).exists())
-                    finally:
-                        if proc.poll() is None:
-                            os.killpg(proc.pid, signal.SIGTERM)
-                        proc.wait(timeout=5)
-                        proc.stdout.close()
+                pathlib.Path(self.envelope["tools"]["systemctl"]).chmod(0o700)
+                argv = [str(php), str(self.app / "artisan"), "--quiet", "-q", "--no-interaction", "-n", "queue:work"]
+                if locked:
+                    argv = ["/usr/bin/flock", str(queue), *argv]
+                proc = subprocess.Popen(argv, cwd=self.app, stdout=subprocess.PIPE, start_new_session=True)
+                try:
+                    self.assertTrue(select.select([proc.stdout], [], [], 5)[0])
+                    self.assertEqual(proc.stdout.readline(), b"ready\n")
+                    request = create(self.state, arguments={"mode": "database-online"})
+                    atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
+                    with scheduler.open("r+b") as held, patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
+                        fcntl.flock(held, fcntl.LOCK_EX)
+                        waiting = worker(self.state, self.envelope, request["request_id"])
+                    self.assertEqual((waiting["status"], waiting["error"]), ("deferred", "job-lock-busy"))
+                    atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
+                    with patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
+                        result = worker(self.state, self.envelope, request["request_id"])
+                    self.assertEqual(result["status"], "complete", result)
+                    self.assertTrue(continuous_workers(self.app))
+                    self.assertTrue(app_workers(self.app), "full backups must still see the live writer")
+                    self.assertTrue(self.state.journals()[-1]["local_complete"])
+                    self.assertIsNone(proc.poll(), "database capture must leave the queue running")
+                    self.assertFalse((self.app / MARKERS[0]).exists())
+                finally:
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(timeout=5)
+                    proc.stdout.close()
 
-    def test_online_preserves_v1_finite_queue_options_but_v2_refuses_them(self):
-        self.settings.update(mode="database-online", settings_version=1)
-        lock = pathlib.Path(self.settings["job_lock_paths"][0])
-        lock.chmod(0o600)
+    def test_online_refuses_finite_queue_options(self):
+        self.settings["mode"] = "database-online"
+        lock = self.settings["job_lock_paths"][0]
         cron = (f"* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan schedule:run\n"
                 f"* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty --queue=high")
-        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "legacy-options-crontab", cron)
-        self.assertTrue(capture(self.state, self.envelope)["local_complete"])
-        self.settings["settings_version"] = 2
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "queue-options-crontab", cron)
         with self.assertRaisesRegex(BackupError, "^job-coordination-unverified$"):
             capture(self.state, self.envelope)
         diagnostic = json.loads((self.state.root / "job-coordination.json").read_text())
@@ -531,7 +540,7 @@ esac
 
     def test_online_waits_for_finite_queue_named_horizon(self):
         from paymenter_backups.process import app_workers, continuous_workers
-        self.settings.update(mode="database-online", settings_version=1, lock_timeout=0)
+        self.settings.update(mode="database-online", lock_timeout=0)
         scheduler = pathlib.Path(self.settings["job_lock_paths"][0])
         scheduler.chmod(0o600)
         queue = self.base / "finite.lock"
@@ -557,7 +566,7 @@ esac
             for prefix, artisan in (("", str(self.app / "artisan")), (f"cd {self.app} && ", "artisan")):
                 with self.subTest(prefix=prefix):
                     cron = (f"* * * * * /usr/bin/flock {scheduler} /usr/bin/php {self.app}/artisan schedule:run\n"
-                            f"* * * * * {prefix}/usr/bin/flock {queue} /usr/bin/php {artisan} queue:work --stop-when-empty --queue horizon")
+                            f"* * * * * {prefix}/usr/bin/flock {queue} /usr/bin/php {artisan} queue:work --stop-when-empty")
                     self.envelope["tools"]["crontab"] = fixed_reply(self.base / "horizon-queue-crontab", cron)
                     with patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
                         with self.assertRaisesRegex(BackupError, "^job-lock-busy$"):
@@ -579,21 +588,19 @@ esac
         guard_path = self.state.root / "billing-guard.json"
         guard = json.loads(guard_path.read_text())
         guard["instants"] = [now + 20, now + 172800]
-        for version in (1, 2):
-            with self.subTest(version=version):
-                self.settings.update(settings_version=version, job_lock_paths=[str(lock)])
-                self.envelope["tools"]["crontab"] = crontab
-                atomic_json(guard_path, guard)
-                before = self.state.journals()
-                with self.assertRaisesRegex(BackupError, "billing-window-protected"):
-                    capture(self.state, self.envelope)
-                self.assertEqual(self.state.journals(), before)
-                self.settings["job_lock_paths"] = []
-                self.envelope["tools"]["crontab"] = fixed_reply(self.base / "no-jobs", "# no jobs")
-                guard_path.unlink()
-                self.assertTrue(capture(self.state, self.envelope)["local_complete"])
-                from paymenter_backups.presentation import overview
-                self.assertEqual(overview(self.state)["database_job_coordination"]["state"], "absent")
+        self.settings.update(job_lock_paths=[str(lock)])
+        self.envelope["tools"]["crontab"] = crontab
+        atomic_json(guard_path, guard)
+        before = self.state.journals()
+        with self.assertRaisesRegex(BackupError, "billing-window-protected"):
+            capture(self.state, self.envelope)
+        self.assertEqual(self.state.journals(), before)
+        self.settings["job_lock_paths"] = []
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "no-jobs", "# no jobs")
+        guard_path.unlink()
+        self.assertTrue(capture(self.state, self.envelope)["local_complete"])
+        from paymenter_backups.presentation import overview
+        self.assertEqual(overview(self.state)["database_job_coordination"]["state"], "absent")
 
     def test_online_discovery_and_verification_failures_never_bypass_known_locks(self):
         from paymenter_backups.requests import path as request_path, worker
@@ -601,21 +608,20 @@ esac
         lock = pathlib.Path(self.settings["job_lock_paths"][0])
         lock.chmod(0o600)
         original_crontab = self.envelope["tools"]["crontab"]
-        for version in (1, 2):
-            for failure in ("discovery", "unsafe-lock"):
-                with self.subTest(version=version, failure=failure):
-                    self.settings.update(settings_version=version, job_lock_paths=[str(lock)])
-                    self.envelope["tools"]["crontab"] = (str(self.script("broken-crontab", "raise SystemExit(2)"))
-                                                           if failure == "discovery" else original_crontab)
-                    lock.chmod(0o600 if failure == "discovery" else 0o400)
-                    request = create(self.state, arguments={"mode": "database-online"})
-                    atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
-                    with lock.open("rb") as held:
-                        fcntl.flock(held, fcntl.LOCK_EX)
-                        result = worker(self.state, self.envelope, request["request_id"])
-                    self.assertEqual((result["status"], result["error"]), ("deferred", "job-coordination-unverified"))
-                    self.assertEqual(self.state.journals(), [])
-                    self.assertIn("job_wait_since", json.loads(request_path(self.state, request["request_id"]).read_text()))
+        for failure in ("discovery", "unsafe-lock"):
+            with self.subTest(failure=failure):
+                self.settings.update(job_lock_paths=[str(lock)])
+                self.envelope["tools"]["crontab"] = (str(self.script("broken-crontab", "raise SystemExit(2)"))
+                                                       if failure == "discovery" else original_crontab)
+                lock.chmod(0o600 if failure == "discovery" else 0o400)
+                request = create(self.state, arguments={"mode": "database-online"})
+                atomic_json(request_path(self.state, request["request_id"]), dict(request, status="launching"))
+                with lock.open("rb") as held:
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    result = worker(self.state, self.envelope, request["request_id"])
+                self.assertEqual((result["status"], result["error"]), ("deferred", "job-coordination-unverified"))
+                self.assertEqual(self.state.journals(), [])
+                self.assertIn("job_wait_since", json.loads(request_path(self.state, request["request_id"]).read_text()))
         # An empty override cannot make failed discovery proof of absent setup.
         self.settings["job_lock_paths"] = []
         self.envelope["tools"]["crontab"] = str(self.script("broken-crontab", "raise SystemExit(2)"))
@@ -624,7 +630,7 @@ esac
 
     def test_online_outlasts_a_normal_fifty_second_queue_run(self):
         # The wait must be longer than a queue run; a real process and flock prove that capture waits for the lock.
-        self.settings.update(mode="database-online", settings_version=2)
+        self.settings["mode"] = "database-online"
         self.assertGreaterEqual(job_lock_wait(self.settings), 50 + 5)
         scheduler = pathlib.Path(self.settings["job_lock_paths"][0])
         scheduler.chmod(0o600)
@@ -665,7 +671,7 @@ esac
 
     def test_waiting_flock_launcher_is_not_a_writer_but_uncoordinated_php_is(self):
         from paymenter_backups.maintenance import coordination
-        self.settings.update(mode="database-online", settings_version=2)
+        self.settings["mode"] = "database-online"
         lock = pathlib.Path(self.settings["job_lock_paths"][0])
         lock.chmod(0o600)
         php = self.script("sleeping-php", "import time; print('ready', flush=True); time.sleep(20)")
@@ -810,14 +816,6 @@ esac
         self.assertNotIn("canary-authentication-hash", json.dumps(result))
         self.assertIn("GRANT SELECT ON fixture.*", result["current_user_grants"][0])
 
-    def test_cron_exact_paths_and_actual_command(self):
-        lock = self.settings["job_lock_paths"][0]
-        good = f"* * * * * flock {lock} php {self.app}/artisan schedule:run"
-        self.assertEqual(_legacy_cron_lock(good, self.app, [lock]), lock)
-        for bad in (good.replace(lock, lock + "-other"), good.replace("flock", "echo flock"), good.replace("php", "true ; php"), good + " ; true"):
-            with self.assertRaisesRegex(BackupError, "job-locks-unverified"):
-                _legacy_cron_lock(bad, self.app, [lock])
-
     def test_atime_change_does_not_change_marker_ownership(self):
         path = self.app / "marker"
         path.write_text("value")
@@ -886,19 +884,19 @@ esac
 class PureTests(unittest.TestCase):
     def test_dst_gap_skips_and_repeat_runs_once(self):
         import datetime
-        settings = dict(DEFAULTS, schedule_timezone="America/New_York", schedule_time="02:30", request_max_age=86400)
+        settings = engine_settings(schedule_timezone="America/New_York", database_schedule="daily", database_time="02:30", request_max_age=86400)
         gap_end = datetime.datetime(2026, 3, 9, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.assertFalse(any("2026-03-08" in slot for slot, _ in due_slots(settings, gap_end)))
-        settings["schedule_time"] = "01:30"
+        self.assertFalse(any("2026-03-08" in slot for slot, _ in due_slots(settings, gap_end, kind="database")))
+        settings["database_time"] = "01:30"
         repeat_end = datetime.datetime(2026, 11, 2, 0, tzinfo=datetime.timezone.utc).timestamp()
-        self.assertEqual(sum("2026-11-01" in slot for slot, _ in due_slots(settings, repeat_end)), 1)
+        self.assertEqual(sum("2026-11-01" in slot for slot, _ in due_slots(settings, repeat_end, kind="database")), 1)
 
     def test_native_strings_are_normalized_and_secrets_redacted(self):
-        settings = dict(DEFAULTS, capture_timeout="90", enabled="0", schedule_weekdays="[0,3]")
+        settings = dict(DEFAULTS, capture_timeout="90", upload_s3="0", full_weekdays="[0,3]")
         normalize(settings)
         self.assertEqual(settings["capture_timeout"], 90)
-        self.assertFalse(settings["enabled"])
-        self.assertEqual(settings["schedule_weekdays"], [0, 3])
+        self.assertFalse(settings["upload_s3"])
+        self.assertEqual(settings["full_weekdays"], [0, 3])
         self.assertNotIn("canary", json.dumps(redact({"credentials": {"secret_key": "canary"}, "database": {"password": "canary"}})))
         with self.assertRaisesRegex(BackupError, "tool-path-invalid"):
             validate({"settings": settings, "tools": {"python": "python3"}})

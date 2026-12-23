@@ -30,8 +30,9 @@ acknowledgement activates the replacement under the short run lock and retains
 the old key as retired. Prepared deliveries keep their original key. Keep every
 exported recovery key:
 older copies, bucket versions and offline exports still need their original
-keys. APP_KEY rewrapping preserves all archive keys and the S3
-credentials; complete it before removing a previous APP_KEY.
+keys. APP_KEY rewrapping preserves all archive keys and the S3 credentials and
+drops a site password saved by an earlier version; complete it before removing a
+previous APP_KEY.
 
 The standalone CLI provides `encryption-key generate|import|acknowledge|
 discard-pending|status`, `recovery-key export --output /absolute/private/file`
@@ -280,11 +281,11 @@ Full restore into an isolated new host/path:
    provider identities and detach the copied webhook identity. Update the
    native global `app_url`, which overrides the environment value.
 6. Prepare the document-root symlink to app/public and the PHP runtime.
-   Separately record `settings_version` and the original values of every
+   Separately record the original values of every
    setting you change below. Keep this record apart from the step 5 checks.
-   For version 1, set `enabled` to
-   false and `destination` to `local`. For version 2, set `full_schedule` and
-   `database_schedule` to `off`, `keep_local` to true and `upload_s3` to false.
+   Set `full_schedule` and `database_schedule` to `off`, `keep_local` to true
+   and `upload_s3` to false. A backup of a site with Backups 0.3 has no such
+   settings: set `enabled` to false and `destination` to `local` instead.
    Point `private_root` and `local_path` at
    new private directories outside web roots. Correct any copied lock path
    overrides. The archive excludes host configuration, cron, Redis, remote

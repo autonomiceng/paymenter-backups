@@ -345,9 +345,6 @@ def set_config(args, state, changes):
         local_storage_error = None
         from .requests import _sync_schedule
         try:
-            if settings:
-                from .requests import freeze_legacy_requests
-                freeze_legacy_requests(state, original.get("settings", {}).get("mode", "full-quiesced"))
             values = {key: json.dumps(value) if isinstance(value, list) else value for key, value in settings.items()}
             native = native_settings(args, state, values, descriptors, actor)
             receipt, snapshot = native.get("receipt"), native.get("snapshot")
@@ -598,41 +595,31 @@ def dispatch(args):
         return {"valid": True}
     if command == "schedule":
         settings = load(args, credential_free=True)["settings"]
-        if settings["settings_version"] == 1:
-            selected = "full" if settings["mode"] == "full-quiesced" else "database"
-            if args.kind and args.kind != selected:
+        from .requests import next_slot
+        if args.verb == "show":
+            return {"timezone": settings["schedule_timezone"],
+                    "schedules": {kind: {key.removeprefix(kind + "_"): value for key, value in settings.items() if key.startswith(kind + "_") and key in (kind + "_schedule", kind + "_time", kind + "_weekdays", "database_every_hours", "database_minute")}
+                                  | {"next_at": next_slot(settings, kind=kind)} for kind in ((args.kind,) if args.kind else ("full", "database"))}}
+        kind = args.kind
+        if kind is None and args.verb != "disable":
+            enabled = [kind for kind in ("full", "database") if settings[kind + "_schedule"] != "off"]
+            if len(enabled) != 1:
                 raise BackupError("schedule-kind-required")
-            if args.verb == "show":
-                return {key: value for key, value in settings.items() if key.startswith("schedule_") or key == "enabled"}
-            changes = (args.command_input if args.command_input is not None else stdin_json()) if args.verb == "set" else {"enabled": args.verb == "enable"}
-            if set(changes) - {key for key in DEFAULTS if key.startswith("schedule_")} - {"enabled"}:
-                raise BackupError("schedule-field-invalid")
+            kind = enabled[0]
+        if args.verb == "disable":
+            changes = {key + "_schedule": "off" for key in ((kind,) if kind else ("full", "database"))}
+        elif args.verb == "enable":
+            changes = {kind + "_schedule": settings[kind + "_schedule"] if settings[kind + "_schedule"] != "off" else ("daily" if kind == "full" else "hourly")}
         else:
-            from .requests import next_slot
-            if args.verb == "show":
-                return {"settings_version": 2, "timezone": settings["schedule_timezone"],
-                        "schedules": {kind: {key.removeprefix(kind + "_"): value for key, value in settings.items() if key.startswith(kind + "_") and key in (kind + "_schedule", kind + "_time", kind + "_weekdays", "database_every_hours", "database_minute")}
-                                      | {"next_at": next_slot(settings, kind=kind)} for kind in ((args.kind,) if args.kind else ("full", "database"))}}
-            kind = args.kind
-            if kind is None and args.verb != "disable":
-                enabled = [kind for kind in ("full", "database") if settings[kind + "_schedule"] != "off"]
-                if len(enabled) != 1:
-                    raise BackupError("schedule-kind-required")
-                kind = enabled[0]
-            if args.verb == "disable":
-                changes = {key + "_schedule": "off" for key in ((kind,) if kind else ("full", "database"))}
-            elif args.verb == "enable":
-                changes = {kind + "_schedule": settings[kind + "_schedule"] if settings[kind + "_schedule"] != "off" else ("daily" if kind == "full" else "hourly")}
-            else:
-                values = args.command_input if args.command_input is not None else stdin_json()
-                mapping = {"frequency": kind + "_schedule", "time": kind + "_time", "weekdays": kind + "_weekdays",
-                           "timezone": "schedule_timezone"}
-                if kind == "database":
-                    mapping.update(every_hours="database_every_hours", minute="database_minute")
-                allowed = set(mapping.values())
-                changes = {mapping.get(key, key): value for key, value in values.items()}
-                if set(changes) - allowed:
-                    raise BackupError("schedule-field-invalid")
+            values = args.command_input if args.command_input is not None else stdin_json()
+            mapping = {"frequency": kind + "_schedule", "time": kind + "_time", "weekdays": kind + "_weekdays",
+                       "timezone": "schedule_timezone"}
+            if kind == "database":
+                mapping.update(every_hours="database_every_hours", minute="database_minute")
+            allowed = set(mapping.values())
+            changes = {mapping.get(key, key): value for key, value in values.items()}
+            if set(changes) - allowed:
+                raise BackupError("schedule-field-invalid")
         return set_config(args, state, {"settings": changes})
     if command == "tick":
         if not args.execute:
@@ -703,15 +690,12 @@ def override_tools(envelope, changes, php):
 
 
 def require_fresh_plaintext_ack(previous, changes):
-    # Check only encryption/storage scalars, so repairing an unrelated invalid
-    # legacy JSON row does not require successfully normalizing the old row.
+    # Check only this scalar, so repairing an unrelated invalid JSON row does not
+    # require successfully normalizing the old row.
     off = changes.get('s3_encryption') in (False, 0, '0', 'false', '')
     if not off:
         return
-    if previous.get('settings_version', 1) in (1, '1'):
-        encrypted = not (previous.get('destination') == 's3' and previous.get('plaintext_offsite_acknowledged') in (True, 1, '1', 'true'))
-    else:
-        encrypted = previous.get('s3_encryption', True) not in (False, 0, '0', 'false', '')
+    encrypted = previous.get('s3_encryption', True) not in (False, 0, '0', 'false', '')
     if encrypted and changes.get('plaintext_offsite_acknowledged') not in (True, 1, '1', 'true'):
         raise BackupError('plaintext-offsite-acknowledgement-required', 'plaintext_offsite_acknowledged')
 

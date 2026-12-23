@@ -122,7 +122,7 @@ def run_output_tool(state, settings, name, command, timeout, target, *, stdout=F
 
 def destination(state, envelope):
     value = envelope["settings"].get("local_path")
-    path = pathlib.Path(value).absolute() if value else (state.root / "backups" if envelope["settings"].get("settings_version", 1) == 2 else state.default_destination())
+    path = pathlib.Path(value).absolute() if value else state.root / "backups"
     if path.is_symlink():
         raise BackupError("destination-unsafe")
     path = path.resolve()
@@ -165,42 +165,35 @@ def plan(state, envelope, discovery_inventory=None, probe_locks=True, encryption
         except BackupError as error:
             add(error.code)
         from .readiness import stores
-        detected = stores(envelope, legacy_policy=settings.get("settings_version", 1) == 1)
+        detected = stores(envelope)
         unsupported = [item for item in detected[1:] if item['supported'] is not True]
         if unsupported:
             add('external-durable-state-unsupported', detail={'stores': unsupported})
-        if settings.get('settings_version', 1) == 2:
-            from .discovery import admission, cached
-            inventory = discovery_inventory if discovery_inventory is not None else cached(state)
-            refusals, _ = admission(envelope, inventory)
-            for item in refusals:
-                add(item['code'], item['field'], item['detail'])
-            from .process import continuous_workers
-            if continuous_workers(state.app):
-                add('continuous-worker-present')
-            if probe_locks:
-                for job in inventory['items']:
-                    if job['coordination'] != 'coordinated':
-                        continue
-                    descriptor = None
-                    try:
-                        descriptor = os.open(job['lock'], os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
-                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        add('job-lock-busy', detail={'job': job['id']})
-                    except OSError:
-                        pass  # The lock-safety admission item already identifies it.
-                    finally:
-                        if descriptor is not None:
-                            os.close(descriptor)
-            if not settings['full_host_assumptions_acknowledged']:
-                add('full-host-assumptions-acknowledgement-required', 'full_host_assumptions_acknowledged')
-        else:
-            if not settings['job_lock_paths']:
-                add('job-locks-unverified')
-            for key in ('cooperative_writers_acknowledged', 'external_state_acknowledged'):
-                if not settings[key]:
-                    add(key.replace('_', '-'), key)
+        from .discovery import admission, cached
+        inventory = discovery_inventory if discovery_inventory is not None else cached(state)
+        refusals, _ = admission(envelope, inventory)
+        for item in refusals:
+            add(item['code'], item['field'], item['detail'])
+        from .process import continuous_workers
+        if continuous_workers(state.app):
+            add('continuous-worker-present')
+        if probe_locks:
+            for job in inventory['items']:
+                if job['coordination'] != 'coordinated':
+                    continue
+                descriptor = None
+                try:
+                    descriptor = os.open(job['lock'], os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    add('job-lock-busy', detail={'job': job['id']})
+                except OSError:
+                    pass  # The lock-safety admission item already identifies it.
+                finally:
+                    if descriptor is not None:
+                        os.close(descriptor)
+        if not settings['full_host_assumptions_acknowledged']:
+            add('full-host-assumptions-acknowledgement-required', 'full_host_assumptions_acknowledged')
     if probe_locks and state.initialized:
         try:
             space(state, settings)
@@ -467,7 +460,7 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
             envelope['settings']['mode'] = requested_mode
         settings = envelope["settings"]
         fresh_discovery = None
-        if settings.get("settings_version", 1) == 2 and settings["mode"] == "full-quiesced":
+        if settings["mode"] == "full-quiesced":
             from .discovery import discover
             fresh_discovery = discover(state, envelope)
         proposed = plan(state, envelope, fresh_discovery, probe_locks=False)

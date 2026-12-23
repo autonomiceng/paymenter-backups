@@ -3,14 +3,6 @@ namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 trait BuildsHelp
 {
-    private function encryptionHelp(): string
-    {
-        if ($this->settingsVersion() < 2 && $this->uploadsToS3() && !($this->encryption()['enabled'] ?? true)) {
-            return 'Backups in S3 aren\'t encrypted yet. After you save, uploads wait until you save the recovery key.';
-        }
-        return 'Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.';
-    }
-
     private function recoveryKeySentence(): string|\Illuminate\Support\HtmlString
     {
         $key = $this->keyInfo();

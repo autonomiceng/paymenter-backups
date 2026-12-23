@@ -222,7 +222,7 @@ class MergedRuntimeTests(unittest.TestCase):
     ]);
     $result['combined'] = array_values(array_filter(\Symfony\Component\Process\Process::$calls,
         static fn ($entry) => array_slice($entry[0], -2) === ['config', 'set']));
-    \Symfony\Component\Process\Process::$response = ['settings_version' => 2];
+    \Symfony\Component\Process\Process::$response = ['timezone' => 'UTC'];
     $result['schedule'] = \Paymenter\Extensions\Others\Backups\Runtime::command(['schedule', 'show']);
     $result['schedule-call'] = end(\Symfony\Component\Process\Process::$calls);
 '''
@@ -242,14 +242,14 @@ class MergedRuntimeTests(unittest.TestCase):
             self.assertEqual(combined_input['credentials'], {'access_key': 'fake', 'secret_key': ' fake secret '})
             self.assertEqual(combined_input['_actor'], 42)
             self.assertEqual(combined_input['_database_connection']['connection']['driver'], 'mysql')
-            self.assertEqual(result['schedule'], {'settings_version': 2})
+            self.assertEqual(result['schedule'], {'timezone': 'UTC'})
             self.assertIn('--database-connection-stdin', result['schedule-call'][0])
             self.assertEqual(json.loads(result['schedule-call'][1])['_database_connection']['connection']['driver'], 'mysql')
 
 
 class MergedConfigurationTests(unittest.TestCase):
     def test_encrypted_upload_without_bucket_needs_configuration_not_plaintext_consent(self):
-        value = dict(config.DEFAULTS, settings_version=2, upload_s3=True,
+        value = dict(config.DEFAULTS, upload_s3=True,
                      s3_encryption=True, plaintext_offsite_acknowledged=False)
         config.normalize(value)
         with self.assertRaises(BackupError) as refused:
@@ -257,19 +257,12 @@ class MergedConfigurationTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, 'remote-configuration-required')
         self.assertEqual(refused.exception.field, 's3_bucket')
 
-    def test_legacy_encryption_projection_depends_on_destination_and_prior_consent(self):
-        for destination in ('local', 's3'):
-            for consent in (False, True):
-                with self.subTest(destination=destination, consent=consent):
-                    result = config.from_legacy({'destination': destination, 'plaintext_offsite_acknowledged': consent})
-                    self.assertEqual(result['s3_encryption'], not (destination == 's3' and consent))
-
-    def test_v2_plaintext_consent_is_required_only_for_plaintext_uploads(self):
+    def test_plaintext_consent_is_required_only_for_plaintext_uploads(self):
         reports = {name: {'configured': '', 'resolved': '/fixture/' + name, 'ok': True, 'code': None}
                    for name in tools.CANDIDATES}
         for upload, encryption, consent in ((False, False, False), (True, True, False),
                                             (True, False, True), (True, False, False)):
-            value = dict(config.DEFAULTS, settings_version=2, upload_s3=upload,
+            value = dict(config.DEFAULTS, upload_s3=upload,
                          s3_encryption=encryption, plaintext_offsite_acknowledged=consent, s3_bucket='fixture')
             config.normalize(value)
             with self.subTest(upload=upload, encryption=encryption, consent=consent), patch.object(tools, 'checks', return_value=reports):

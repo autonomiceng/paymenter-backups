@@ -123,7 +123,6 @@ trait BuildsSettingsForm
                         ->validationMessages(['accepted' => 'Keep backups on this server, upload them to S3, or both.']),
                     $path('local_path', 'In a private folder outside Paymenter. Leave empty to use the default. Changing it affects new backups only.',
                         fn () => $this->storage()['default_local_path'] ?? (($root = $this->safePrivateRoot()) ? $root . '/backups' : null)),
-                    Text::make(fn () => $this->legacyDirectorySentence())->visible(fn () => $this->legacyDirectorySentence() !== null),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         $gib('local_byte_budget', 'New backups stop at this size.', true),
                         $gib('minimum_free_bytes', 'Backups stop if free disk space would drop below this.', false),
@@ -161,7 +160,7 @@ trait BuildsSettingsForm
                         Group::make()->id('encryption')->columns(1)->schema([
                             Text::make('Encryption')->weight(FontWeight::SemiBold)->columnSpanFull(),
                             Toggle::make('s3_encryption')->label($label('s3_encryption'))
-                                ->helperText(fn () => $this->encryptionHelp()),
+                                ->helperText('Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.'),
                             EmbeddedSchema::make('encryptionForm')
                                 ->visible(fn () => $this->keyState() === 'none')->visibleJs("\$get('s3_encryption')"),
                             Group::make([
@@ -232,15 +231,6 @@ trait BuildsSettingsForm
         $checked = $this->checks()['tools'][$tool] ?? null;
         if (!is_array($checked)) { return null; }
         return is_string($checked['resolved'] ?? null) && $checked['resolved'] !== '' ? $checked['resolved'] : 'Not found';
-    }
-
-    private function legacyDirectorySentence(): ?string
-    {
-        $legacy = $this->storage()['legacy_default_path'] ?? null;
-        if (!is_string($legacy) || $legacy === '') { return null; }
-        $stored = (string) ($this->formValues()['local_path'] ?? '');
-        if ($stored === $legacy) { return 'This is the old default folder. Clear the field to use the new default for new backups.'; }
-        return $stored === '' ? 'Earlier backups stay in ' . $legacy . '.' : null;
     }
 
     /** Detected jobs and stores, each with its fix. */
