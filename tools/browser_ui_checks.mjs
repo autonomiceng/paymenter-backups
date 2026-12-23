@@ -239,7 +239,7 @@ try {
       const text = await setup.innerText();
       assert.doesNotMatch(text, /need \d+ (items|changes)/, 'Setup counts items instead of naming them');
       assert.match(text, /schedule:run|\/usr\/local\/bin\/php \/opt\/paymenter\/scheduler\.php/, 'Setup does not give the cron line');
-      const full = setup.locator('.backups-group-title').filter({hasText: /^Full backups only$/});
+      const full = setup.getByText('Full backups only', {exact: true});
       assert.equal(await full.count(), 1);
       // Only blocked types get Setup groups; a ready database type lives in Checks.
       const checks = page.locator('[id="checks"] li.domains-panel-step');
@@ -349,10 +349,11 @@ try {
         await client.context().close();
       }
     });
-    await check('settings and create-backup mode explanations', async () => {
+    await check('named schedule controls and create-backup mode explanations', async () => {
       await load(page, 'Settings');
-      assert.match(await page.locator('main').innerText(), /maintenance page|site pauses/i);
-      assert.match(await page.locator('main').innerText(), /stays online/i);
+      for (const key of ['full_schedule', 'database_schedule']) {
+        await visible(field(page, key).and(page.getByRole('combobox', {name: /\S/})), true);
+      }
       for (const tab of ['Backups', 'Settings', 'Help']) {
         await load(page, tab); await livewire(page, () => page.getByRole('button', {name: 'Create backup', exact: true}).first().click());
         const dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name: 'Create backup', exact: true}).waitFor();
