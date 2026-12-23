@@ -124,7 +124,7 @@ def _stop(proc):
 
 @contextlib.contextmanager
 def owned_home(agent, deadline):
-    """A foreground agent has parent-death SIGKILL; GPG cannot autostart helpers."""
+    """One agent for one home; GPG cannot autostart helpers. The started process exits 0 once its daemon runs."""
     parent = os.getpid()
     with tempfile.TemporaryDirectory(prefix='pb-gpg-') as directory:
         os.chmod(directory, 0o700)
@@ -150,7 +150,7 @@ def owned_home(agent, deadline):
                                 preexec_fn=lambda: child_setup(parent), env=safe_environment())
         try:
             while not socket.is_socket():
-                if proc.poll() is not None or time.monotonic() >= deadline:
+                if proc.poll() or time.monotonic() >= deadline:
                     raise BackupError('archive-encryption-tool-unusable')
                 time.sleep(0.01)
             yield directory

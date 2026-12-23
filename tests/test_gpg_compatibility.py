@@ -26,6 +26,25 @@ class GnuPGCompatibility(unittest.TestCase):
             self.assertTrue((pathlib.Path(home) / 'agent.socket').is_socket())
             self.assertFalse((pathlib.Path(home) / 'S.gpg-agent').exists())
 
+    def test_agent_may_hand_over_to_its_daemon_before_the_socket_is_seen(self):
+        agent = self.root / 'gpg-agent'
+        config = self.root / 'gpgconf'
+        config.write_text("#!/usr/bin/python3\nimport pathlib,sys\np=pathlib.Path(sys.argv[sys.argv.index('--homedir')+1])/'agent.socket'\nif '--list-dirs' in sys.argv: print(p)\n")
+        config.chmod(0o700)
+        for status in (0, 2):
+            with self.subTest(status=status):
+                agent.write_text("#!/usr/bin/python3\nimport os,pathlib,socket,sys,time\np=pathlib.Path(sys.argv[sys.argv.index('--homedir')+1])/'agent.socket'\n"
+                                 f"if os.fork(): os._exit({status})\ntime.sleep(0.3);s=socket.socket(socket.AF_UNIX)\nif p.parent.exists(): s.bind(str(p));time.sleep(1)\n")
+                agent.chmod(0o700)
+                started = time.monotonic()
+                if status:
+                    with self.assertRaises(BackupError), encryption.owned_home(str(agent), started + 5):
+                        pass
+                    self.assertLess(time.monotonic() - started, 2)
+                else:
+                    with encryption.owned_home(str(agent), started + 5) as home:
+                        self.assertTrue((pathlib.Path(home) / 'agent.socket').is_socket())
+
     def test_encrypt_status_allows_only_absent_or_zero_aead_field(self):
         (self.root / 'gpg-agent').symlink_to('/usr/bin/gpg-agent')
         (self.root / 'gpgconf').symlink_to('/usr/bin/gpgconf')
