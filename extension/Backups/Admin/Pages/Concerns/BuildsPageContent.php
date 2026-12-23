@@ -121,6 +121,8 @@ trait BuildsPageContent
         if (($worst = $this->worstState()) !== null) {
             $head->state($worst, 'backups');
             if ($worst === State::NeedsReview && $this->backupFolderMissing()) { $head->link('Go to Settings', $this->settingsUrl()); }
+            // Paymenter's cron job runs, so this is the health check's.
+            if ($worst === State::NotRunning) { $head->link('See the fix', '#checks'); }
             return $last === null ? $head : $head->fact('Last backup', $last);
         }
         // With both types off nothing runs on its own, so the head never reads OK.
@@ -359,13 +361,17 @@ trait BuildsPageContent
     /** What cleanup never deletes, named only for the places that keep copies. */
     private function keepHint(): string
     {
-        $local = (bool) ($this->storage()['keep_local'] ?? true);
-        $s3 = $this->uploadsToS3();
-        if (!$local && !$s3) { return ''; }
-        $places = implode(' and ', array_filter([$local ? 'on this server' : null, $s3 ? 'in S3' : null]));
+        $places = $this->keepPlaces();
+        if ($places === '') { return ''; }
         // With S3 on, every upload is required, and cleanup keeps a backup until its S3 copy is made.
         return 'Cleanup keeps the newest verified backup of each type ' . $places . '. It also skips backups that failed a check'
-            . ($s3 ? ' and those waiting for upload to S3.' : '.');
+            . ($this->uploadsToS3() ? ' and those waiting for upload to S3.' : '.');
+    }
+
+    /** The places set to keep backups. */
+    private function keepPlaces(): string
+    {
+        return implode(' and ', array_filter([($this->storage()['keep_local'] ?? true) ? 'on this server' : null, $this->uploadsToS3() ? 'in S3' : null]));
     }
 
     /** What the S3 copy needs, or when it was last made. */
@@ -420,7 +426,8 @@ trait BuildsPageContent
         foreach (['observer', 'tools', 'private_state', 'local_storage', 'offsite'] as $key) {
             if (!isset($checks[$key]) || ($key === 'offsite' && !$this->uploadsToS3())) { continue; }
             $next = $checks[$key]['code'] ? Messages::error($checks[$key]['code']) : null;
-            $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet), default => State::Failed };
+            $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet),
+                default => ($checks[$key]['code'] ?? null) === 'observer-not-run' ? State::NotRunning : State::Failed };
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
             // The next Save creates these, so nothing has failed.
             $unsaved = match ($checks[$key]['code'] ?? null) { 'installation-not-initialized' => State::NotSet, 'backup-folder-not-created' => State::NeedsReview, default => null };

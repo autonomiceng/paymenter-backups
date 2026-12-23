@@ -97,9 +97,11 @@ creating a backup on this server; uploads wait for them instead. Billing
 clock times displayed by the page, including windows crossing midnight.
 
 While automatic cleanup is on, the dialog says before submission what the run can
-delete, from the saved limits. If only the default backup folder is missing, the
-head and Checks ask for a Save, which creates it. A chosen folder that is missing
-stays a failure, because its disk may be gone.
+delete, from the saved limits. With Keep backups here off, it also names the
+copies still on this server that cleanup can remove once S3 has them. If only the
+default backup folder is missing, the head and Checks ask for a Save, which
+creates it. A chosen folder that is missing stays a failure, because its disk may
+be gone. A health check that never ran reads Not running; one that stopped fails.
 
 ### Recovery key
 

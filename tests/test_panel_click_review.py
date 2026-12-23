@@ -133,6 +133,8 @@ if ($input['case'] === 'health') {
     echo json_encode([$part($head, 'state')?->value, $part($head, 'link')['url'] ?? null]);
 } elseif ($input['case'] === 'warning') {
     echo json_encode($call('cleanupWarning'));
+} elseif ($input['case'] === 'run-cleanup') {
+    echo json_encode((string) $page->applyRetentionAction()->livewire($page)->getModalDescription());
 } elseif ($input['case'] === 'rows') {
     // Each section's rows: the notice key, each row's state and the actions it offers.
     $out = [];
@@ -432,6 +434,19 @@ class ClickReview(unittest.TestCase):
         self.assertTrue('S3' in remote and not re.findall(r'\b\d+', remote))
         self.assertIsNone(nothing)
 
+    def test_copies_left_on_a_server_that_keeps_none_are_warned_about_and_never_promised(self):
+        def case(name, local, **settings):
+            settings = {'upload_s3': True, 'keep_local': False, **settings}
+            pending = {'full': {'local': 0, 's3': 0}, 'database': {'local': local, 's3': 0}}
+            return {'case': name, 'settings': settings, 'overview': {'configuration': {'retention': {'pending': pending}, 'storage': settings}}}
+        kept = {'s3_retention_policy_full': 'keep-all', 's3_retention_policy_database': 'keep-all'}
+        rules, copies, both, off, s3_only, two_places = pages(self, [case('warning', 0), case('warning', 2, **kept), case('warning', 2),
+            case('warning', 2, automatic_retention=False), case('run-cleanup', 0), case('run-cleanup', 0, keep_local=True)])
+        self.assertTrue(rules and copies)
+        self.assertEqual(both, rules + ' ' + copies)
+        self.assertIsNone(off)
+        self.assertEqual(['on this server' in text for text in (s3_only, two_places)], [False, True])
+
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None,
                'remote': 'none', 'local': True, 'size': 1, 'download': 'none'}
@@ -565,6 +580,14 @@ class ClickReview(unittest.TestCase):
         checks = {key: {'state': 'missing', 'code': 'installation-not-initialized'} for key in ('private_state', 'local_storage')}
         steps = self.page('checks', overview={'configuration': {'installation': {'checks': checks}}})['backups']['why']
         self.assertEqual([(step['state'], step['link']) for step in steps[-2:]], [('not_set', '/admin/backups?tab=settings')] * 2)
+
+    def test_a_health_check_that_never_ran_has_not_failed(self):
+        def seen(code):
+            overview = {'configuration': {'installation': {'checks': {'observer': {'state': 'missing', 'code': code}}}}}
+            checks, head = pages(self, [{'case': 'checks', 'overview': overview}, {'case': 'head', 'overview': overview}])
+            return checks['backups']['why'][-1]['state'], head
+        self.assertEqual(seen('observer-not-run'), ('not_running', ['not_running', '#checks']))
+        self.assertEqual(seen('observer-stale'), ('failed', ['failed', '#checks']))
 
     def test_a_missing_key_is_not_a_changed_setting(self):
         code = 'archive-key-required'

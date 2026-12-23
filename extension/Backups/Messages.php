@@ -42,9 +42,9 @@ final class Messages
 
     private const ERRORS = [
         'scheduler-not-running' => 'No scheduled check-in from Paymenter\'s cron job or timer in the last five minutes. Start the cron job or timer, then wait for the next minute.',
-        'observer-not-run' => 'The health check hasn\'t run. Add the separate host cron job from INSTALL.md, then run php artisan backups:observe as the site user.',
+        'observer-not-run' => 'Add the separate health check cron job from INSTALL.md, then run php artisan backups:observe as the site user.',
         'observer-stale' => 'The independent backup observer has not completed a healthy check within 15 minutes. Check its separate host cron job and logs, then run artisan backups:observe again.',
-        'local-storage-not-ready' => 'Local backup storage is not ready. Save Settings to create the backup folder, or run artisan backups:readiness --prepare. If it still fails, check the site user\'s storage permissions and quota.',
+        'local-storage-not-ready' => 'Local backup storage isn\'t ready. Save your settings to create the backup folder or run php artisan backups:readiness --prepare. If that fails, check the site user\'s storage permissions and quota.',
         'backup-folder-not-created' => 'Save settings to create the backup folder.',
         'observer-result-invalid' => 'The backup incident check returned an invalid result. Check the installed Backups files and run backups:observe again.',
         'staff-mail-not-configured' => 'Backup alert email pending. Check Paymenter\'s system email address, enable system mail and rerun backups:observe.',

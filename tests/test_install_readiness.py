@@ -327,5 +327,5 @@ namespace {
         self.assertEqual(result.returncode, 0, result.stderr)
         output = json.loads(result.stdout)
         self.assertEqual(output['status'], 1)
-        self.assertIn('host cron', output['error'])
+        self.assertIn('backups:observe', output['error'])
         self.assertNotIn('observer-not-run', output['error'])

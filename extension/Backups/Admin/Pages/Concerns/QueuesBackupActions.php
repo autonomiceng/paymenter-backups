@@ -114,14 +114,15 @@ trait QueuesBackupActions
     private function cleanupWarning(): ?string
     {
         $saved = $this->formValues();
-        $here = $saved['keep_local'] ? 'beyond the newest ' . $saved['retention_keep_full'] . ' full and ' . $saved['retention_keep_database'] . ' database backups' : null;
+        if (!$saved['automatic_retention']) { return null; }
         $s3 = $saved['upload_s3'] && [$saved['s3_retention_policy_full'], $saved['s3_retention_policy_database']] !== ['keep-all', 'keep-all'];
-        return match (true) {
-            !$saved['automatic_retention'] || ($here === null && !$s3) => null,
-            $here === null => 'This run can delete older backups under your S3 rules.',
-            $s3 => 'This run can delete older backups ' . $here . ' on this server. It can also delete older backups in S3 under your S3 rules.',
-            default => 'This run can delete older backups ' . $here . '.',
-        };
+        if ($saved['keep_local']) {
+            return 'This run can delete older backups beyond the newest ' . $saved['retention_keep_full'] . ' full and ' . $saved['retention_keep_database'] . ' database backups'
+                . ($s3 ? ' on this server. It can also delete older backups in S3 under your S3 rules.' : '.');
+        }
+        // Copies from when this server kept backups go too, even the newest, once their S3 copy is proven.
+        return implode(' ', array_filter([$s3 ? 'This run can delete older backups under your S3 rules.' : null,
+            $this->retentionPending()['local'] > 0 ? 'This run can delete copies on this server once they are verified in S3.' : null])) ?: null;
     }
 
     /** At most one line about when a new backup starts. */
@@ -172,7 +173,7 @@ trait QueuesBackupActions
             ->modalDescription(function () use ($count) {
                 $pending = $this->retentionPending();
                 $places = array_filter([$pending['local'] ? $count($pending['local']) . ' on this server' : null, $pending['s3'] ? $count($pending['s3']) . ' in S3' : null]);
-                return ($places ? 'Deletes ' . implode(' and ', $places) . ' past Keep. ' : '') . 'The newest verified backup of each type in each place is always kept.';
+                return ($places ? 'Deletes ' . implode(' and ', $places) . '. ' : '') . 'The newest verified backup of each type ' . $this->keepPlaces() . ' is always kept.';
             })
             ->modalSubmitActionLabel('Delete old backups')
             ->action(function () {

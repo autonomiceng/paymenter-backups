@@ -49,7 +49,7 @@ enum State: string implements HasLabel
     case NotSet = 'not_set';
     #[Entry([State::NotSet, State::Failed], 'A check found something staff must fix before backups can run, and nothing broke.', 'Not ready and Not saved merged into it. Nov 12, 2026.')]
     case NeedsReview = 'needs_review';
-    #[Entry([State::NeedsReview, State::Failed], 'Paymenter\'s cron job has not run lately, so nothing scheduled starts.', 'Nov 12, 2026.')]
+    #[Entry([State::NeedsReview, State::Failed], 'A cron job has not run: Paymenter\'s own, so nothing scheduled starts, or the separate health check\'s.', 'Nov 12, 2026.')]
     case NotRunning = 'not_running';
     #[Entry([State::NotSet, State::NotRunning], 'Both backup types are off, so no backup runs on its own. Not set would read as a missing value, and the cron job is fine.', 'Dec 16, 2026.')]
     case NoSchedule = 'no_schedule';
