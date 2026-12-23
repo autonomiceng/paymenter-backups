@@ -85,9 +85,9 @@ epochs and waiting requests. A partial response reports confirmed outcomes;
 `outcome_unknown:true` means a child may have committed without returning its
 receipt. The private save intent then blocks credential-bearing backup work with
 `config-save-outcome-unknown`. Check the current settings and repeat `config set`
-with the intended settings and every requested uncertain S3/site credential
-group, or explicit `{ "clear": true }` for that group. A settings-only save or
-`init` cannot resolve an uncertain credential group. Secret material remains on
+with the intended settings. Only if the uncertain save included S3 credentials,
+enter them again too, or send explicit `{ "clear": true }` to remove them: a
+settings-only save or `init` cannot resolve those. Secret material remains on
 stdin and never appears in the intent or public response.
 
 Examples use a private stdin pipe; substitute real paths and use your secret
@@ -172,8 +172,8 @@ does not establish the identity of the existing installation.
 Full backups never contact the web server, so they need no site password. One
 saved by an earlier version is ignored, and the next credential write drops it.
 Capture stops with `credentials-unreadable` when the credential file cannot be
-read. Piping `{"credentials":{"clear":true}}` into `config set` removes only the
-S3 keys.
+read. Piping `{"credentials":{"clear":true}}` into `config set` removes the S3
+keys and keeps the archive keys.
 
 Defaults and prerequisites:
 

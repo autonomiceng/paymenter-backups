@@ -30,8 +30,9 @@ acknowledgement activates the replacement under the short run lock and retains
 the old key as retired. Prepared deliveries keep their original key. Keep every
 exported recovery key:
 older copies, bucket versions and offline exports still need their original
-keys. APP_KEY rewrapping preserves all archive keys and the S3
-credentials; complete it before removing a previous APP_KEY.
+keys. APP_KEY rewrapping preserves all archive keys and the S3 credentials and
+drops a site password saved by an earlier version; complete it before removing a
+previous APP_KEY.
 
 The standalone CLI provides `encryption-key generate|import|acknowledge|
 discard-pending|status`, `recovery-key export --output /absolute/private/file`

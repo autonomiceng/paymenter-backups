@@ -243,8 +243,9 @@ Unix-socket and ordinary native MySQL/MariaDB connections are supported; do not
 remove an existing database TLS requirement to bypass this refusal.
 
 Before going back to an older release, copy the encrypted credential file to a
-private place. Releases from before archive encryption replace the whole file when
-S3 settings are saved, which erases the archive keys. Save no S3 settings there.
+private place. Some releases from before archive encryption replace the whole file
+when S3 settings are saved, which erases the archive keys. Save no S3 settings
+there.
 
 
 Use exactly the scheduler/queue replacement lines in overview's
