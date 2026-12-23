@@ -323,8 +323,13 @@ class RetentionLifecycle(unittest.TestCase):
         self.backup("only", time.time())
         def saved():
             return overview(self.state, self.envelope)["configuration"]["retention"]["last_apply"]
+        def write(path, value):
+            with self.assertRaisesRegex(BackupError, "busy", msg="a later cleanup could save its result first"), self.state.lock():
+                pass
+            atomic_json(path, value)
         def fails(code):
-            with patch.object(retention, "available_runs", side_effect=BackupError(code)):
+            with patch.object(retention, "available_runs", side_effect=BackupError(code)), \
+                    patch.object(retention, "atomic_json", side_effect=write):
                 with self.assertRaisesRegex(BackupError, code):
                     retention.retention(self.state, self.envelope, execute=True)
         fails("state-unreadable")
@@ -347,6 +352,8 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertIn(self.object("older"), self.store.objects)
         self.assertIn("retention-pointer-update-failed", [item["code"] for item in result["skipped"]])
         self.assertEqual(saved(), ("retention-pointer-update-failed", []), "no backup's own row has this reason")
+        retention.retention(self.state, self.envelope, execute=True, local_only=True)
+        self.assertEqual(saved(), ("retention-pointer-update-failed", []), "making room here never tried S3")
         retention.retention(self.state, self.envelope, execute=True)
         self.assertNotIn(self.object("older"), self.store.objects)
         self.assertEqual(saved(), (None, []))

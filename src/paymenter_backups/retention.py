@@ -439,7 +439,6 @@ def _retention(state, envelope, execute=False, locked=False, local_only=False, m
                     storage.publish_pointer(state, s3, refreshed[0])
             except Exception:
                 skipped.append({"run_id": None, "location": "s3", "code": "retention-pointer-update-failed"})
-        save_summary(state, result)
         return result
 
 
@@ -454,61 +453,61 @@ def save_summary(state, result):
 
 
 def retention(state, envelope, execute=False, locked=False, local_only=False, envelope_loader=None):
-    try:
-        return _apply(state, envelope, execute, locked, local_only, envelope_loader)
-    except BackupError as error:
-        if execute and error.code not in TRANSIENT_ERRORS:
-            atomic_json(state.root / "retention.json", {"at": time.time(), "error": error.code})
-        raise
-
-
-def _apply(state, envelope, execute, locked, local_only, envelope_loader):
-    if envelope_loader is not None:
-        with contextlib.nullcontext() if locked else state.lock(create=execute):
-            current = envelope_loader()
-            state.apply_policy(current['settings'])
-            return _apply(state, current, execute, True, local_only, None)
-    if envelope['settings'].get('settings_version', 1) == 1:
-        return _retention(state, envelope, execute, locked, local_only)
+    """One lock covers cleanup and its summary. A local_only pass never tries S3, so it leaves the last summary alone."""
     with contextlib.nullcontext() if locked else state.lock(create=execute):
-        results = {}
-        staging = []
-        skipped = []
-        if not envelope['settings']['keep_local'] and envelope['settings']['upload_s3']:
-            for item in available_runs(state):
-                if not item.get('local_complete') or not item.get('remote_delivered') or item.get('local_download_until', 0) > time.time():
-                    continue
-                if recorded_mode(state, item) is None:
-                    continue
-                if execute:
-                    try:
-                        if staging_removal(state, envelope, item):
-                            staging.append(item['run_id'])
-                    except BackupError as error:
-                        skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': error.code})
-                elif storage.scope_matches(state, envelope, item) and not artifacts.deleting(item):
-                    staging.append(item['run_id'])
-        for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
-            settings = dict(envelope['settings'], retention_keep=envelope['settings']['retention_keep_' + kind])
-            for suffix in ('policy', 'keep', 'days'):
-                settings['s3_retention_' + suffix] = settings['s3_retention_' + suffix + '_' + kind]
-            results[kind] = _retention(state, dict(envelope, settings=settings), execute, True, local_only, mode)
-        result = {key: list(dict.fromkeys(value for part in results.values() for value in part[key]))
-                  for key in ('keep', 'local_delete', 'remote_delete', 'delete')}
-        result['local_delete'] = list(dict.fromkeys(staging + result['local_delete']))
-        result['delete'] = list(dict.fromkeys(staging + result['delete']))
-        result.update(by_kind=results, staging_removal=staging,
-                      damaged=[item for part in results.values() for item in part['damaged']],
-                      skipped=skipped + [item for part in results.values() for item in part['skipped']],
-                      protected=[item for part in results.values() for item in part['protected']],
-                      removed={location: list(dict.fromkeys((staging if execute and location == 'local' else []) + [run for part in results.values() for run in part['removed'][location]])) for location in ('local', 's3')},
-                      execute_required=not execute)
-        for item in available_runs(state):
-            if recorded_mode(state, item) is None:
-                result['skipped'].append({'run_id': item['run_id'], 'location': None, 'code': 'retention-mode-unknown'})
-        if execute:
+        try:
+            if envelope_loader is not None:
+                envelope = envelope_loader()
+                state.apply_policy(envelope['settings'])
+            result = _apply(state, envelope, execute, local_only)
+        except BackupError as error:
+            if execute and not local_only and error.code not in TRANSIENT_ERRORS:
+                atomic_json(state.root / "retention.json", {"at": time.time(), "error": error.code})
+            raise
+        if execute and not local_only:
             save_summary(state, result)
         return result
+
+
+def _apply(state, envelope, execute, local_only):
+    if envelope['settings'].get('settings_version', 1) == 1:
+        return _retention(state, envelope, execute, True, local_only)
+    results = {}
+    staging = []
+    skipped = []
+    if not envelope['settings']['keep_local'] and envelope['settings']['upload_s3']:
+        for item in available_runs(state):
+            if not item.get('local_complete') or not item.get('remote_delivered') or item.get('local_download_until', 0) > time.time():
+                continue
+            if recorded_mode(state, item) is None:
+                continue
+            if execute:
+                try:
+                    if staging_removal(state, envelope, item):
+                        staging.append(item['run_id'])
+                except BackupError as error:
+                    skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': error.code})
+            elif storage.scope_matches(state, envelope, item) and not artifacts.deleting(item):
+                staging.append(item['run_id'])
+    for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
+        settings = dict(envelope['settings'], retention_keep=envelope['settings']['retention_keep_' + kind])
+        for suffix in ('policy', 'keep', 'days'):
+            settings['s3_retention_' + suffix] = settings['s3_retention_' + suffix + '_' + kind]
+        results[kind] = _retention(state, dict(envelope, settings=settings), execute, True, local_only, mode)
+    result = {key: list(dict.fromkeys(value for part in results.values() for value in part[key]))
+              for key in ('keep', 'local_delete', 'remote_delete', 'delete')}
+    result['local_delete'] = list(dict.fromkeys(staging + result['local_delete']))
+    result['delete'] = list(dict.fromkeys(staging + result['delete']))
+    result.update(by_kind=results, staging_removal=staging,
+                  damaged=[item for part in results.values() for item in part['damaged']],
+                  skipped=skipped + [item for part in results.values() for item in part['skipped']],
+                  protected=[item for part in results.values() for item in part['protected']],
+                  removed={location: list(dict.fromkeys((staging if execute and location == 'local' else []) + [run for part in results.values() for run in part['removed'][location]])) for location in ('local', 's3')},
+                  execute_required=not execute)
+    for item in available_runs(state):
+        if recorded_mode(state, item) is None:
+            result['skipped'].append({'run_id': item['run_id'], 'location': None, 'code': 'retention-mode-unknown'})
+    return result
 
 
 def delete_plan(state, envelope, run_id, request_id=None, location="all"):
