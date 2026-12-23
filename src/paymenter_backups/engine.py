@@ -155,7 +155,7 @@ def plan(state, envelope, discovery_inventory=None, probe_locks=True, encryption
     if not state.initialized:
         add("installation-not-initialized")
     if settings["mode"] == "full-quiesced":
-        if envelope["framework"].get("keys_in_file") is False:
+        if envelope.get("framework", {}).get("keys_in_file") is False:
             add("app-key-not-in-backup")
         try:
             billing_admission(state, envelope)
