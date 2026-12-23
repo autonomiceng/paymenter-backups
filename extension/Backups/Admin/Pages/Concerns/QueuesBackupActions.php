@@ -90,6 +90,9 @@ trait QueuesBackupActions
                     ->description($blockedText)
                     ->actions([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
                     ->visible(fn () => $this->blockers('full-quiesced') !== [] || $this->blockers('database-online') !== []),
+                Callout::make(fn () => $this->cleanupWarning())->warning()
+                    ->actions([$this->link('createBackupLimits', 'Go to Settings', $this->settingsUrl('storage'))])
+                    ->visible(fn () => !$this->nothingCanStart() && $this->cleanupWarning() !== null),
                 Text::make(fn (Get $get) => ($this->createInfoLine($get('mode')) ?? $this->startLine()) . ' You can leave this page.')->color('gray')
                     ->visible(fn () => !$this->nothingCanStart()),
             ])
@@ -107,6 +110,20 @@ trait QueuesBackupActions
             });
     }
 
+    /** What automatic cleanup may delete when a new backup runs, by the saved limits. Null when it can delete nothing. */
+    private function cleanupWarning(): ?string
+    {
+        $saved = $this->formValues();
+        $here = $saved['keep_local'] ? 'beyond the newest ' . $saved['retention_keep_full'] . ' full and ' . $saved['retention_keep_database'] . ' database backups' : null;
+        $s3 = $saved['upload_s3'] && [$saved['s3_retention_policy_full'], $saved['s3_retention_policy_database']] !== ['keep-all', 'keep-all'];
+        return match (true) {
+            !$saved['automatic_retention'] || ($here === null && !$s3) => null,
+            $here === null => 'This run can delete older backups under your S3 rules.',
+            $s3 => 'This run can delete older backups ' . $here . ' on this server. It can also delete older backups in S3 under your S3 rules.',
+            default => 'This run can delete older backups ' . $here . '.',
+        };
+    }
+
     /** At most one line about when a new backup starts. */
     private function createInfoLine(?string $mode): ?string
     {
@@ -122,7 +139,7 @@ trait QueuesBackupActions
     {
         return Action::make('testStorage')->label('Test storage')->color('gray')
             ->disabled(fn () => $this->activeRequest('destination-test') !== null)
-            ->tooltip(fn () => $this->activeRequest('destination-test') ? null : 'Writes, reads and deletes a small test file in ' . ($this->uploadsToS3() ? 'the S3 bucket' . (filled($this->storage()['s3_bucket'] ?? null) ? ' ' . $this->storage()['s3_bucket'] : '') : 'the backup directory') . '.')
+            ->tooltip(fn () => $this->activeRequest('destination-test') ? null : 'Writes, reads and deletes a small test file in ' . ($this->uploadsToS3() ? 'the S3 bucket' . (filled($this->storage()['s3_bucket'] ?? null) ? ' ' . $this->storage()['s3_bucket'] : '') : 'the backup folder') . '.')
             ->action(fn () => $this->queue('destination-test', [], 'Storage test queued'));
     }
 
@@ -155,7 +172,7 @@ trait QueuesBackupActions
             ->modalDescription(function () use ($count) {
                 $pending = $this->retentionPending();
                 $places = array_filter([$pending['local'] ? $count($pending['local']) . ' on this server' : null, $pending['s3'] ? $count($pending['s3']) . ' in S3' : null]);
-                return ($places ? 'Deletes ' . implode(' and ', $places) . ' past Keep. ' : '') . 'The newest verified backup in each place is always kept.';
+                return ($places ? 'Deletes ' . implode(' and ', $places) . ' past Keep. ' : '') . 'The newest verified backup of each type in each place is always kept.';
             })
             ->modalSubmitActionLabel('Delete old backups')
             ->action(function () {

@@ -59,7 +59,8 @@ def local_storage(state, envelope, prepare=False):
             raise BackupError('destination-unsafe')
         state.guard_location(path)
         if not path.exists():
-            raise BackupError('local-storage-not-ready')
+            # Save makes the default folder. A chosen folder that is gone may be a lost disk.
+            raise BackupError('local-storage-not-ready' if value else 'backup-folder-not-created')
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise BackupError('destination-unsafe')

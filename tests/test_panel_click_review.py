@@ -131,6 +131,8 @@ if ($input['case'] === 'health') {
 } elseif ($input['case'] === 'head') {
     $head = $call('head');
     echo json_encode([$part($head, 'state')?->value, $part($head, 'link')['url'] ?? null]);
+} elseif ($input['case'] === 'warning') {
+    echo json_encode($call('cleanupWarning'));
 } elseif ($input['case'] === 'rows') {
     // Each section's rows: the notice key, each row's state and the actions it offers.
     $out = [];
@@ -417,6 +419,19 @@ class ClickReview(unittest.TestCase):
         blocked['configuration']['installation'] = {'storage_test': {'state': 'failed', 'error': 'destination-test-failed'}}
         self.assertEqual(self.page('head', runs=runs, overview=blocked), ['failed', '#checks'])
 
+    def test_create_backup_warns_with_the_saved_limits_while_cleanup_is_on(self):
+        limits = {'retention_keep_full': 3, 'retention_keep_database': 11}
+        s3 = {**limits, 'upload_s3': True}
+        kept = {'s3_retention_policy_full': 'keep-all', 's3_retention_policy_database': 'keep-all'}
+        off, local, both, all_kept, remote, nothing = pages(self, [{'case': 'warning', 'settings': settings} for settings in (
+            {**limits, 'automatic_retention': False}, limits, s3, {**s3, **kept}, {**s3, 'keep_local': False}, {**s3, **kept, 'keep_local': False})])
+        self.assertIsNone(off)
+        self.assertEqual(re.findall(r'\b\d+', local), ['3', '11'])
+        self.assertEqual(all_kept, local, 'S3 keeps every backup')
+        self.assertTrue('S3' in both and re.findall(r'\b\d+', both) == ['3', '11'])
+        self.assertTrue('S3' in remote and not re.findall(r'\b\d+', remote))
+        self.assertIsNone(nothing)
+
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         run = {'request_id': None, 'mode': 'database-online', 'finished_at': None, 'verified_at': None,
                'remote': 'none', 'local': True, 'size': 1, 'download': 'none'}
@@ -546,6 +561,11 @@ class ClickReview(unittest.TestCase):
         configuration['readiness'] = {'full-quiesced': {'state': 'needs-setup', 'items': [{'code': code}]}}
         self.assertEqual(failed(), [('#setup', False)])
 
+    def test_folders_that_the_first_save_creates_have_not_failed(self):
+        checks = {key: {'state': 'missing', 'code': 'installation-not-initialized'} for key in ('private_state', 'local_storage')}
+        steps = self.page('checks', overview={'configuration': {'installation': {'checks': checks}}})['backups']['why']
+        self.assertEqual([(step['state'], step['link']) for step in steps[-2:]], [('not_set', '/admin/backups?tab=settings')] * 2)
+
     def test_a_missing_key_is_not_a_changed_setting(self):
         code = 'archive-key-required'
         def reason(error, *setup):
@@ -576,8 +596,7 @@ class StoreFromVersion03(PrivateFixture):
         rows = dict(VERSION_03_ROWS, no_concurrent_ddl_acknowledged='1')
         config.normalize(rows)
         self.envelope['settings'] = rows
-        # The cron job runs and everything else is in order, so only the schedule is left to say.
-        commissioning.local_storage(self.state, self.envelope, prepare=True)
+        # The cron job runs and everything else is in order.
         atomic_json(self.state.root / 'incidents.json', {'schema_version': 1, 'installation_uuid': self.state.uuid, 'checked_at': now, 'active': {}})
         atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': now, 'scheduled_tick_at': now})
         atomic_json(self.state.root / 'billing-guard.json', {'fingerprint': config.billing_fingerprint(self.envelope['billing']),
@@ -587,8 +606,11 @@ class StoreFromVersion03(PrivateFixture):
         (self.state.root / 'scheduler.lock').touch(0o600)
         discovery.refresh_cache(self.state, self.envelope)
         with patch.object(tools, 'checks', side_effect=tool_reports):
+            fresh = json.loads(json.dumps(presentation.overview(self.state, self.envelope)))
+            commissioning.local_storage(self.state, self.envelope, prepare=True)
             overview = json.loads(json.dumps(presentation.overview(self.state, self.envelope)))
-        rows, head = pages(self, [{'case': 'rows', 'overview': overview}, {'case': 'head', 'overview': overview}])
+        before, rows, head = pages(self, [{'case': 'head', 'overview': fresh}, {'case': 'rows', 'overview': overview}, {'case': 'head', 'overview': overview}])
+        self.assertEqual(before, ['needs_review', '/admin/backups?tab=settings'], 'The first Save makes the new backup folder')
         schedule = {row['label']: row['kind'] for row in rows['schedule'] if row['label']}
         self.assertEqual((schedule['Full backups'], schedule['Database backups']), ('plain', 'plain'))
         self.assertEqual(head, ['no_schedule', '/admin/backups?tab=settings#schedule'])

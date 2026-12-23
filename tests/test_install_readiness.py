@@ -33,6 +33,9 @@ class InstallReadinessTests(PrivateFixture):
 
     def test_prepare_repairs_local_storage_but_never_enables_schedules(self):
         self.assertFalse((self.state.root / 'backups').exists())
+        self.assertEqual(self.check(False)['checks']['local_storage']['code'], 'backup-folder-not-created')
+        chosen = dict(self.envelope, settings=dict(self.settings, local_path=str(self.base / 'unmounted')))
+        self.assertEqual(commissioning.check(self.state, chosen, now=self.now)['checks']['local_storage']['code'], 'local-storage-not-ready')
         before = copy.deepcopy(self.settings)
         result = self.check()
         self.assertEqual(result['checks']['local_storage']['state'], 'ready')

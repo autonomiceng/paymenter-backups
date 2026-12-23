@@ -120,6 +120,7 @@ trait BuildsPageContent
         if ($this->nothingCanStart()) { return $head->state(State::NeedsReview, 'backups')->link('See the fix', '#setup'); }
         if (($worst = $this->worstState()) !== null) {
             $head->state($worst, 'backups');
+            if ($worst === State::NeedsReview && $this->backupFolderMissing()) { $head->link('Go to Settings', $this->settingsUrl()); }
             return $last === null ? $head : $head->fact('Last backup', $last);
         }
         // With both types off nothing runs on its own, so the head never reads OK.
@@ -363,8 +364,8 @@ trait BuildsPageContent
         if (!$local && !$s3) { return ''; }
         $places = implode(' and ', array_filter([$local ? 'on this server' : null, $s3 ? 'in S3' : null]));
         // With S3 on, every upload is required, and cleanup keeps a backup until its S3 copy is made.
-        return 'The newest verified backup of each type ' . $places . ' is always kept. So are '
-            . ($s3 ? 'backups waiting for their S3 upload and ' : '') . 'backups that failed a check.';
+        return 'Cleanup keeps the newest verified backup of each type ' . $places . '. It also skips backups that failed a check'
+            . ($s3 ? ' and those waiting for upload to S3.' : '.');
     }
 
     /** What the S3 copy needs, or when it was last made. */
@@ -421,6 +422,12 @@ trait BuildsPageContent
             $next = $checks[$key]['code'] ? Messages::error($checks[$key]['code']) : null;
             $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet), default => State::Failed };
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
+            // The next Save creates these, so nothing has failed.
+            $unsaved = match ($checks[$key]['code'] ?? null) { 'installation-not-initialized' => State::NotSet, 'backup-folder-not-created' => State::NeedsReview, default => null };
+            if ($unsaved !== null) {
+                $steps[] = ['label' => Messages::INSTALLATION_CHECKS[$key], 'state' => $unsaved, 'reason' => $unsaved === State::NotSet ? null : $next, 'link' => $this->link('check_' . $key, 'Go to Settings', $this->settingsUrl())];
+                continue;
+            }
             if ($key === 'offsite' && $state === State::NotVerified) { $next = null; }
             if ($key === 'offsite' && $state === State::Ok && ($short = $this->keyInfo()['short'])) { $next = 'Uploads encrypted with recovery key ' . $short . '.'; }
             // Setup already says how to fix it, once.
@@ -435,6 +442,9 @@ trait BuildsPageContent
         }
         return $steps;
     }
+
+    /** The default backup folder doesn't exist yet. The next Save creates it, so nothing has failed. */
+    private function backupFolderMissing(): bool { return ($this->configuration()['installation']['checks']['local_storage']['code'] ?? null) === 'backup-folder-not-created'; }
 
     /** A scheduled backup type's state for the rail. */
     private function typeCheck(string $mode): array

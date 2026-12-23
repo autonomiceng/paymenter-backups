@@ -96,6 +96,11 @@ creating a backup on this server; uploads wait for them instead. Billing
 `checks.billing.window_before` and `window_after` are the authoritative HH:MM
 clock times displayed by the page, including windows crossing midnight.
 
+While automatic cleanup is on, the dialog says before submission what the run can
+delete, from the saved limits. If only the default backup folder is missing, the
+head and Checks ask for a Save, which creates it. A chosen folder that is missing
+stays a failure, because its disk may be gone.
+
 ### Recovery key
 
 When "Encrypt backups in S3" is on and no key exists, Save creates one: a
