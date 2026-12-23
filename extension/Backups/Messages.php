@@ -442,6 +442,79 @@ final class Messages
         'database-online' => 'Database backup',
     ];
 
+    public const CLEANUP_HELP = [
+        'Automatic cleanup can delete old backups from this server and S3.',
+        'Cleanup keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also skips backups awaiting upload, backups that failed verification, backups in an old S3 folder and copies downloaded from S3 in the last 24 hours.',
+    ];
+    public const RESTORE_SETTINGS = '5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data folder.';
+    public const S3_ENCRYPTION_HELP = 'Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.';
+    public const MANUAL_CLEANUP = 'The rules below apply only when you run cleanup.';
+    public const CLEANUP_AFTER_UPLOAD = 'Uploads still remove local copies after verification.';
+    public const DOWNLOADED_COPY = 'Kept here for at least 24 hours after download';
+    public const VERIFY_BEFORE_CLEANUP = 'Run cleanup to verify the S3 copy and delete this copy';
+    public const WAIT_FOR_S3 = 'Kept here until the S3 copy is verified';
+
+    public const CLEANUP_OFF = 'Automatic cleanup is off';
+    public const ON_SERVER = 'on this server';
+    public const IN_S3 = 'in S3';
+    public const GO_TO_SETTINGS = 'Go to Settings';
+    public const SEE_THE_FIX = 'See the fix';
+
+    public static function deletedAfter(int $count, string $type): string
+    {
+        return 'Deleted after ' . $count . ' newer ' . $type . ' backups';
+    }
+
+    /** @param array<string, array{string, int}> $rules
+     * @return array{string, ?string} */
+    public static function keepRules(array $rules, bool $s3Only): array
+    {
+        $place = $s3Only ? ' in S3' : '';
+        $both = array_unique(array_column($rules, 0));
+        if ($both === ['newest']) { return ['Newest ' . $rules['full'][1] . ' full and ' . $rules['database'][1] . ' database backups' . $place, null]; }
+        if ($both === ['keep-all']) { return ['All backups' . $place, null]; }
+        $line = static fn (string $kind) => match ($rules[$kind][0]) {
+            'newest' => 'Newest ' . $rules[$kind][1] . ' ' . $kind . ($rules[$kind][1] === 1 ? ' backup' : ' backups') . $place,
+            'age' => ucfirst($kind) . ' backups' . $place . ' for ' . $rules[$kind][1] . ($rules[$kind][1] === 1 ? ' day' : ' days'),
+            default => 'All ' . $kind . ' backups' . $place,
+        };
+        return [$line('full'), $line('database')];
+    }
+
+    public static function storageTestHint(bool $s3, ?string $bucket): string
+    {
+        $target = $s3 ? 'the S3 bucket' . (filled($bucket) ? ' ' . $bucket : '') : 'the backup folder';
+        return 'Writes, reads and deletes a small test file in ' . $target . '.';
+    }
+
+    public static function keepHint(array $places): string
+    {
+        if (!$places) { return ''; }
+        return 'Cleanup keeps the newest verified backup of each type ' . implode(' and ', $places) . '. It also skips backups that failed a check'
+            . (isset($places['s3']) ? ' and those waiting for upload to S3.' : '.');
+    }
+
+    public static function localCleanupWarning(int $full, int $database, bool $s3): string
+    {
+        return "This run can delete older backups beyond the newest $full full and $database database backups"
+            . ($s3 ? ' on this server. It can also delete older backups in S3 under your S3 rules.' : '.');
+    }
+
+    public static function s3CleanupWarning(bool $s3, bool $copies): string
+    {
+        $local = 'delete copies on this server once they are verified in S3.';
+        if (!$s3) { return 'This run can ' . $local; }
+        return 'This run can delete older backups under your S3 rules.' . ($copies ? ' It can also ' . $local : '');
+    }
+
+    public static function cleanupConfirmation(array $pending, array $keepPlaces): string
+    {
+        $count = static fn (int $n) => $n . ($n === 1 ? ' backup' : ' backups');
+        $places = array_filter([$pending['local'] ? $count($pending['local']) . ' ' . self::ON_SERVER : null,
+            $pending['s3'] ? $count($pending['s3']) . ' ' . self::IN_S3 : null]);
+        return ($places ? 'Deletes ' . implode(' and ', $places) . '. ' : '') . 'The newest verified backup of each type ' . implode(' and ', $keepPlaces) . ' is always kept.';
+    }
+
     public const JOB_COORDINATION_UNVERIFIED = 'Paymenter job locks need attention';
 
     /** Short type names for the history table. */

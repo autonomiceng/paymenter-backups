@@ -21,6 +21,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Paymenter\Extensions\Others\Backups\Http\DownloadController;
 use Paymenter\Extensions\Others\Backups\Http\RecoveryKeyController;
+use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Settings;
 
 class Backups extends Page implements HasTable
@@ -272,10 +273,7 @@ class Backups extends Page implements HasTable
                 ]),
             ])),
             Sheet::section('Cleanup')->id('cleanup')->collapsible()->collapsed()->schema(Sheet::contentRows([
-                $bullets([
-                    'Automatic cleanup can delete old backups from this server and S3.',
-                    'Cleanup keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also skips backups awaiting upload, backups that failed verification, backups in an old S3 folder and copies downloaded from S3 in the last 24 hours.',
-                ]),
+                $bullets(Messages::CLEANUP_HELP),
             ])),
             Sheet::section('Restoring')->id('restoring')->collapsible()->collapsed()->schema(Sheet::contentRows([
                 Text::make('Restore into a new folder and a new database, never over the running site.'),
@@ -284,7 +282,7 @@ class Backups extends Page implements HasTable
                     Text::make('2. Check the file against its manifest: the SHA-256 and size must match.'),
                     Text::make('3. Extract it into a private folder. It holds database.sql and, for a full backup, app.tar. Extract app.tar into a new application folder.'),
                     Text::make('4. Create an empty database and import database.sql.'),
-                    Text::make('5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data folder.'),
+                    Text::make(Messages::RESTORE_SETTINGS),
                     Text::make('6. Test the restored site, then switch the web server over.'),
                 ]),
                 Text::make('Full guide on this server:'),

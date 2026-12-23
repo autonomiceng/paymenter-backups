@@ -91,7 +91,7 @@ trait QueuesBackupActions
                     ->actions([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
                     ->visible(fn () => $this->blockers('full-quiesced') !== [] || $this->blockers('database-online') !== []),
                 Callout::make(fn () => $this->cleanupWarning())->warning()
-                    ->actions([$this->link('createBackupLimits', 'Go to Settings', $this->settingsUrl('storage'))])
+                    ->actions([$this->link('createBackupLimits', Messages::GO_TO_SETTINGS, $this->settingsUrl('storage'))])
                     ->visible(fn () => !$this->nothingCanStart() && $this->cleanupWarning() !== null),
                 Text::make(fn (Get $get) => ($this->createInfoLine($get('mode')) ?? $this->startLine()) . ' You can leave this page.')->color('gray')
                     ->visible(fn () => !$this->nothingCanStart()),
@@ -117,13 +117,11 @@ trait QueuesBackupActions
         if (!$saved['automatic_retention']) { return null; }
         $s3 = $saved['upload_s3'] && [$saved['s3_retention_policy_full'], $saved['s3_retention_policy_database']] !== ['keep-all', 'keep-all'];
         if ($saved['keep_local']) {
-            return 'This run can delete older backups beyond the newest ' . $saved['retention_keep_full'] . ' full and ' . $saved['retention_keep_database'] . ' database backups'
-                . ($s3 ? ' on this server. It can also delete older backups in S3 under your S3 rules.' : '.');
+            return Messages::localCleanupWarning($saved['retention_keep_full'], $saved['retention_keep_database'], $s3);
         }
-        // Copies from when this server kept backups go too, even the newest, once their S3 copy is proven. An unknown count warns.
-        $copies = $this->retentionPending()['local'] !== 0 ? 'delete copies on this server once they are verified in S3.' : null;
-        if (!$s3) { return $copies === null ? null : 'This run can ' . $copies; }
-        return 'This run can delete older backups under your S3 rules.' . ($copies === null ? '' : ' It can also ' . $copies);
+        // An unknown count also warrants a warning about copies left on this server.
+        $copies = $this->retentionPending()['local'] !== 0;
+        return $s3 || $copies ? Messages::s3CleanupWarning($s3, $copies) : null;
     }
 
     /** At most one line about when a new backup starts. */
@@ -141,7 +139,8 @@ trait QueuesBackupActions
     {
         return Action::make('testStorage')->label('Test storage')->color('gray')
             ->disabled(fn () => $this->activeRequest('destination-test') !== null)
-            ->tooltip(fn () => $this->activeRequest('destination-test') ? null : 'Writes, reads and deletes a small test file in ' . ($this->uploadsToS3() ? 'the S3 bucket' . (filled($this->storage()['s3_bucket'] ?? null) ? ' ' . $this->storage()['s3_bucket'] : '') : 'the backup folder') . '.')
+            ->tooltip(fn () => $this->activeRequest('destination-test') ? null :
+                Messages::storageTestHint($this->uploadsToS3(), $this->storage()['s3_bucket'] ?? null))
             ->action(fn () => $this->queue('destination-test', [], 'Storage test queued'));
     }
 
@@ -165,15 +164,10 @@ trait QueuesBackupActions
 
     public function applyRetentionAction(): Action
     {
-        $count = static fn (int $n) => $n . ($n === 1 ? ' backup' : ' backups');
         return Action::make('applyRetention')->label('Run cleanup')->color('gray')
             ->disabled(fn () => !$this->cleanupUseful())
             ->requiresConfirmation()->modalHeading('Run cleanup?')
-            ->modalDescription(function () use ($count) {
-                $pending = $this->retentionPending();
-                $places = array_filter([$pending['local'] ? $count($pending['local']) . ' on this server' : null, $pending['s3'] ? $count($pending['s3']) . ' in S3' : null]);
-                return ($places ? 'Deletes ' . implode(' and ', $places) . '. ' : '') . 'The newest verified backup of each type ' . implode(' and ', $this->keepPlaces()) . ' is always kept.';
-            })
+            ->modalDescription(fn () => Messages::cleanupConfirmation($this->retentionPending(), $this->keepPlaces()))
             ->modalSubmitActionLabel('Delete old backups')
             ->action(function () {
                 if (!$this->cleanupUseful()) { return; }
