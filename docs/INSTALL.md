@@ -196,9 +196,7 @@ old file outside active state with an explicit operator filesystem action,
 then save new credentials. Do not erase or overwrite unreadable data silently.
 Restore the old APP_KEY/previous-key config first when it is available.
 
-Full backups no longer contact the web server or enter maintenance. Previously
-saved probe credentials remain readable/clearable through the CLI for compatibility;
-they do not gate capture. Full backups require verified job locks. If the host
+Full backups never contact the web server or enter maintenance. Full backups require verified job locks. If the host
 cannot provide them, full capture refuses; database-only snapshots may run under
 the explicitly documented no-coordination fallback.
 
@@ -244,14 +242,6 @@ Configured native PDO database TLS options currently refuse with
 `database-tls-unsupported` because dump/client TLS parity is not implemented.
 Unix-socket and ordinary native MySQL/MariaDB connections are supported; do not
 remove an existing database TLS requirement to bypass this refusal.
-
-The legacy S3-only credential bridge reads the expanded encrypted file. Its S3
-credential save replaces the complete payload and erases the maintenance probe
-and archive-key namespaces.
-If rolling back, preserve the encrypted file privately first and avoid credential
-edits with that bridge. Restore a version supporting every saved namespace before
-editing credentials. Rollback does not provide authenticated maintenance probes
-or encrypted S3 delivery; full mode can refuse with 401.
 
 
 Use exactly the scheduler/queue replacement lines in overview's

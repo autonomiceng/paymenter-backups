@@ -141,12 +141,11 @@ Configuration and credentials are coordinated across separate atomic writes.
 A definite credential refusal restores unchanged native settings and preserves
 the existing store; concurrent editor updates survive. An ambiguous commit
 keeps the durable save intent and pauses credential-bearing backup work until a
-complete Save resubmits the uncertain groups. Inspect redacted config before
+complete Save resubmits the S3 keys. Inspect redacted config before
 retrying. The native Extensions lifecycle form exposes no Backups settings and
 preserves the external credential store.
-S3 writes preserve the separate maintenance probe and archive-key namespaces;
-probe and archive-key writes preserve S3. All credential paths share an
-owner-private file lock.
+S3 writes preserve the archive-key namespace and archive-key writes preserve S3.
+All credential paths share an owner-private file lock.
 
 If the saved data-directory path is relative, contains `..` or names a symlink,
 correct that native pin from the terminal. Use the existing canonical directory
@@ -170,15 +169,11 @@ no private files. If status cannot identify the known UUID, stop; do not run
 `config set`. That command can initialize a fresh directory, so a guessed path
 does not establish the identity of the existing installation.
 
-Full backups never contact the web server, so they need no site password
-(HTTP Basic) and new installations should not save one. Site credentials saved
-by an earlier version can stay in the private credential file. The file must
-still be readable. If it is unreadable, capture stops with
-`credentials-unreadable` even if it contains only old site credentials.
-`config show` redacts the complete namespace, including the username.
-Clear them by privately piping `{"maintenance_probe_credentials":{"clear":true}}`
-into `config set`; an unreadable store refuses clearing.
-`{"credentials":{"clear":true}}` removes only the S3 keys.
+Full backups never contact the web server, so they need no site password. One
+saved by an earlier version is ignored, and the next credential write drops it.
+Capture stops with `credentials-unreadable` when the credential file cannot be
+read. Piping `{"credentials":{"clear":true}}` into `config set` removes only the
+S3 keys.
 
 Defaults and prerequisites:
 
@@ -312,14 +307,6 @@ Download when it finishes. `verify ID --record` checks the local copy when one
 exists, or the recorded S3 copy when it does not. Old remote records without
 provider binding require an explicit verified delivery retry before destructive
 operations. Fully deleted historical records remain deleted.
-
-The legacy S3-only credential bridge reads the expanded encrypted file. Its S3
-credential save replaces the complete payload and erases the maintenance probe
-and archive-key namespaces.
-If rolling back, preserve the encrypted file privately first and avoid credential
-edits with that bridge. Restore a version supporting every saved namespace before
-editing credentials. Rollback does not provide authenticated maintenance probes
-or encrypted S3 delivery; full mode can refuse with 401.
 
 
 ## Settings v2 and independent schedules

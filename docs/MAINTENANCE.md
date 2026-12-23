@@ -178,8 +178,8 @@ malformed saved rows; public-directory validation remains strict.
 Page Save uses `Runtime::saveConfiguration` to coordinate settings and credential
 changes under the configuration/tick locks. It validates and initializes state
 before merging submitted credentials while native settings rows are locked.
-Blank secret groups keep saved keys and site password. Test PHP adapter parity,
-native Save rollback, and partial outcomes. `CredentialInput` validates combined groups
+Blank S3 fields keep the saved keys. Test PHP adapter parity,
+native Save rollback, and partial outcomes. `CredentialInput` validates the S3 keys
 before merging and preserves the archive-encryption namespace under the shared
 credential flock and atomic writer.
 

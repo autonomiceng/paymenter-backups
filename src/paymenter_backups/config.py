@@ -49,14 +49,12 @@ BRIDGE_ERROR_CODES = frozenset({
     "document-roots-invalid", "private-root-unavailable", "billing-settings-unreadable",
     "installation-mismatch", "installation-missing", "credentials-unreadable", "credentials-invalid",
     "bridge-command-invalid", "private-file-invalid", "private-write-failed",
-    "maintenance-probe-credentials-invalid", "maintenance-probe-origin-invalid",
-    "maintenance-probe-origin-mismatch", "archive-key-invalid", "archive-key-mismatch",
+    "archive-key-invalid", "archive-key-mismatch",
     "archive-key-required", "archive-key-change-busy", "archive-key-pending-exists",
     "archive-key-already-exists", "archive-key-limit", "archive-key-audit-failed",
     "bridge-unavailable", "config-invalid", "archive-key-save-required", "archive-key-unavailable",
     "archive-encryption-tool-missing", "archive-encryption-tool-unusable", "archive-encryption-failed",
     "archive-decryption-failed", "archive-integrity-failed", "private-root-inside-docroot",
-    "maintenance-probe-http-saved",
 })
 
 
@@ -85,7 +83,7 @@ def configured_timezone(value, field="schedule_timezone"):
 
 
 def redact(value):
-    sensitive = {"password", "app_key", "app_previous_keys", "access_key", "secret_key", "session_token", "credentials", "maintenance_probe_credentials", "archive_encryption", "archive_encryption_credentials", "secret", "passphrase", "recovery_secret", "recovery_key"}
+    sensitive = {"password", "app_key", "app_previous_keys", "access_key", "secret_key", "session_token", "credentials", "archive_encryption", "archive_encryption_credentials", "secret", "passphrase", "recovery_secret", "recovery_key"}
     if isinstance(value, dict):
         return {key: "[redacted]" if key in sensitive else redact(item) for key, item in value.items()}
     if isinstance(value, list):

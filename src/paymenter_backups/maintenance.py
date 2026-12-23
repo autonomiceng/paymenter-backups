@@ -1,10 +1,6 @@
-import base64
 import contextlib
 import ipaddress
-import http.client
 import re
-import signal
-import threading
 import urllib.parse
 import fcntl
 import json
@@ -13,11 +9,7 @@ import pathlib
 import pwd
 import stat
 import shlex
-import ssl
 import time
-import urllib.error
-import urllib.request
-import uuid
 
 from .scheduler import cron_environment_assignment, guarded_relevant
 from .common import BackupError, atomic_json, identity, read_json
@@ -34,8 +26,7 @@ def job_lock_wait(settings):
     return max(settings["lock_timeout"], DATABASE_LOCK_WAIT) if settings.get("mode") == "database-online" else settings["lock_timeout"]
 
 
-PROBE_TIMEOUT = 10
-PROBE_BODY_LIMIT = 65536
+TEMPLATE_LIMIT = 65536
 
 MARKERS = ("storage/framework/down", "storage/framework/maintenance.php")
 
@@ -50,26 +41,19 @@ def strict_payload(app):
         template_size = len(value.get("template", "").encode("utf-8"))
     except (AttributeError, UnicodeError):
         raise BackupError("maintenance-unsafe") from None
-    if value.get("status") != 503 or value.get("except") or value.get("secret") or value.get("redirect") or not isinstance(value.get("template"), str) or not value["template"] or template_size > PROBE_BODY_LIMIT:
+    if value.get("status") != 503 or value.get("except") or value.get("secret") or value.get("redirect") or not isinstance(value.get("template"), str) or not value["template"] or template_size > TEMPLATE_LIMIT:
         raise BackupError("maintenance-unsafe")
     return value
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, fp, code, message, headers, newurl):
-        return None
-
-
-def web_origin(url, origin_only=False, allow_http=False):
-    """Canonical web origin shared by admission, the probe and presentation."""
+def web_origin(url):
+    """Canonical http(s) origin, or None when the address isn't one."""
     try:
         if not isinstance(url, str) or not url or any(ord(char) <= 32 or ord(char) == 127 for char in url) or "\\" in url:
             raise ValueError()
         url.encode("utf-8")
         parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme not in (("http", "https") if allow_http else ("https",)) or not parsed.hostname or parsed.username is not None or parsed.password is not None or "?" in url or "#" in url or not re.fullmatch(r"(?:\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::[0-9]{1,5})?", parsed.netloc):
-            raise ValueError()
-        if origin_only and parsed.path not in ("", "/"):
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None or parsed.password is not None or "?" in url or "#" in url or not re.fullmatch(r"(?:\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::[0-9]{1,5})?", parsed.netloc):
             raise ValueError()
         host = parsed.hostname.lower()
         if ":" in host:
@@ -85,116 +69,7 @@ def web_origin(url, origin_only=False, allow_http=False):
         default_port = 443 if parsed.scheme == "https" else 80
         return parsed.scheme + "://" + host + (":" + str(port) if port not in (None, default_port) else "")
     except (ValueError, TypeError, UnicodeError):
-        raise BackupError("maintenance-probe-origin-invalid") from None
-
-
-def probe_origin(url, origin_only=False):
-    """Credentials are bound to a canonical HTTPS origin only."""
-    return web_origin(url, origin_only=origin_only)
-
-
-def probe_authorization(credentials, app_url):
-    if not isinstance(credentials, dict) or set(credentials) != {"origin", "username", "password"}:
-        raise BackupError("maintenance-probe-credentials-invalid")
-    for key in ("username", "password"):
-        value = credentials[key]
-        try:
-            valid = isinstance(value, str) and value and len(value.encode("utf-8")) <= 8192 and not any(ord(char) < 32 or ord(char) == 127 for char in value)
-        except UnicodeError:
-            valid = False
-        if not valid:
-            raise BackupError("maintenance-probe-credentials-invalid")
-    if ":" in credentials["username"]:
-        raise BackupError("maintenance-probe-credentials-invalid")
-    current_origin = web_origin(app_url, allow_http=True)
-    if current_origin.startswith("http://"):
-        raise BackupError("maintenance-probe-http-saved")
-    if probe_origin(credentials["origin"], origin_only=True) != current_origin:
-        raise BackupError("maintenance-probe-origin-mismatch")
-    value = (credentials["username"] + ":" + credentials["password"]).encode("utf-8")
-    return "Basic " + base64.b64encode(value).decode("ascii")
-
-
-@contextlib.contextmanager
-def probe_deadline(seconds):
-    """Bound all header/body waits, including peers that continuously drip data."""
-    if seconds <= 0 or threading.current_thread() is not threading.main_thread():
-        raise BackupError("maintenance-probe-failed")
-    previous_handler = signal.getsignal(signal.SIGALRM)
-    previous_timer = signal.getitimer(signal.ITIMER_REAL)
-    # Do not replace another caller's active alarm or its handler. Refuse proof
-    # safely while preserving that timer; ordinary capture owns no SIGALRM.
-    if previous_timer[0] or previous_timer[1]:
-        raise BackupError("maintenance-probe-failed")
-    def expired(signum, frame):
-        raise BackupError("maintenance-probe-failed")
-    signal.signal(signal.SIGALRM, expired)
-    try:
-        signal.setitimer(signal.ITIMER_REAL, seconds)
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous_handler)
-
-
-def probe_read(response, limit=PROBE_BODY_LIMIT):
-    """Read at most limit bytes within the GET's original total deadline."""
-    if type(limit) is not int or not 0 <= limit <= PROBE_BODY_LIMIT + 1:
-        raise BackupError("maintenance-probe-failed")
-    try:
-        with probe_deadline(response._backup_probe_deadline - time.monotonic()):
-            return response.read(limit)
-    except (OSError, urllib.error.URLError, http.client.HTTPException):
-        raise BackupError("maintenance-probe-failed") from None
-
-
-def probe_request(envelope):
-    """One nonce GET using the capture proof's bound auth/TLS/redirect policy.
-
-    Returns the response for strict proof or private operator diagnostics. This
-    transport cannot claim maintenance success; probe() owns that decision.
-    """
-    app_url = envelope["framework"].get("app_url", "")
-    headers = {"Cache-Control": "no-cache"}
-    credentials = envelope.get("maintenance_probe_credentials")
-    if credentials:
-        headers["Authorization"] = probe_authorization(credentials, app_url)
-    try:
-        origin = web_origin(app_url, allow_http=True)
-        path = urllib.parse.urlsplit(app_url).path
-    except (BackupError, ValueError, TypeError):
-        raise BackupError("maintenance-probe-failed") from None
-    url = origin + path.rstrip("/") + "/__backup_probe_" + uuid.uuid4().hex
-    try:
-        from .storage import clean_environment
-        clean_environment()
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        trust = ssl.get_default_verify_paths()
-        # Compiled system trust paths exclude caller CA environment overrides.
-        context.load_verify_locations(cafile=trust.openssl_cafile if os.path.isfile(trust.openssl_cafile) else None,
-                                      capath=trust.openssl_capath if os.path.isdir(trust.openssl_capath) else None)
-        context.keylog_filename = None
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), NoRedirect)
-        deadline = time.monotonic() + PROBE_TIMEOUT
-        with probe_deadline(PROBE_TIMEOUT):
-            try:
-                response = opener.open(urllib.request.Request(url, headers=headers), timeout=PROBE_TIMEOUT)
-            except urllib.error.HTTPError as error:
-                response = error
-        response._backup_probe_deadline = deadline
-        return response
-    except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError, TypeError, UnicodeError):
-        raise BackupError("maintenance-probe-failed") from None
-
-
-def probe(envelope):
-    expected = strict_payload(pathlib.Path(envelope["app"]))["template"].encode()
-    try:
-        with probe_request(envelope) as response:
-            if response.status != 503 or probe_read(response, len(expected) + 1) != expected:
-                raise BackupError("maintenance-probe-failed")
-    except (OSError, urllib.error.URLError, http.client.HTTPException):
-        raise BackupError("maintenance-probe-failed") from None
+        return None
 
 
 def billing_admission(state, envelope, now=None):

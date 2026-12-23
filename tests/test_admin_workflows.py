@@ -329,12 +329,10 @@ class AdminWorkflowTests(unittest.TestCase):
         self.assertFalse(offline["configuration"]["available"])
         # Configuration readiness adds booleans and nonsecret settings only.
         self.envelope["credentials"] = {"access_key": "ACCESS-CANARY", "secret_key": "SECRET-CANARY"}
-        self.envelope["maintenance_probe_credentials"] = {"origin": "https://billing.example.invalid", "username": "USER-CANARY", "password": "PASSWORD-CANARY"}
         configured = overview(self.state, self.envelope)
         text = json.dumps(configured)
         self.assertNotIn("CANARY", text)
         self.assertTrue(configured["configuration"]["saved_keys"]["s3"])
-        self.assertEqual(configured["configuration"]["saved_keys"]["site_origin"], "https://billing.example.invalid")
         # The CLI redacts sensitive key names in all output; the overview must survive it intact.
         self.assertEqual(redact(configured), configured)
         self.assertIn("database-online", configured["configuration"]["admission"])

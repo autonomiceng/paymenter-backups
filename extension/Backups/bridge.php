@@ -10,7 +10,6 @@ use Paymenter\Extensions\Others\Backups\PrivateStore;
 umask(0077);
 require_once __DIR__ . '/PrivateStore.php';
 require_once __DIR__ . '/Settings.php';
-require_once __DIR__ . '/ProbeCredentials.php';
 require_once __DIR__ . '/ArchiveEncryption.php';
 require_once __DIR__ . '/CredentialInput.php';
 require_once __DIR__ . '/FrameworkStores.php';
@@ -100,7 +99,7 @@ try {
     $query->execute([$extension['id'], (new App\Models\Extension)->getMorphClass()]);
     $settings = [];
     foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        if ($row['encrypted'] || preg_match('/access_key|secret_key|session_token|password|maintenance_probe|archive_encryption|passphrase|recovery_key|recovery_secret/i', $row['key'])) { throw new RuntimeException('native-secret-row-refused'); }
+        if ($row['encrypted'] || preg_match('/access_key|secret_key|session_token|password|archive_encryption|passphrase|recovery_key|recovery_secret/i', $row['key'])) { throw new RuntimeException('native-secret-row-refused'); }
         $settings[$row['key']] = $row['value'];
     }
     // Inspect the persisted marker before defaults can mask an existing install.
@@ -137,7 +136,7 @@ try {
         return [
             'schema_version' => 1, 'app' => $base, 'owner_uid' => posix_geteuid(), 'private_root' => $root, 'installation_uuid' => $identity['installation_uuid'], 'docroots' => array_values(array_unique([$base . '/public', ...array_map('realpath', $settings['extra_docroots'])])),
             'database' => ['driver' => $db['driver'], 'host' => $db['host'] ?? 'localhost', 'port' => $db['port'] ?? 3306, 'socket' => $db['unix_socket'] ?? '', 'name' => $db['database'], 'user' => $db['username'], 'password' => $db['password']],
-            'settings' => array_replace($settings, ['extension_enabled' => (bool) $extension['enabled']]), 'credentials' => array_intersect_key($credentials, array_flip(['access_key', 'secret_key', 'session_token'])), 'maintenance_probe_credentials' => $credentials['maintenance_probe'] ?? [], 'archive_encryption_credentials' => \Paymenter\Extensions\Others\Backups\ArchiveEncryption::wire($credentials['archive_encryption'] ?? []),
+            'settings' => array_replace($settings, ['extension_enabled' => (bool) $extension['enabled']]), 'credentials' => array_intersect_key($credentials, array_flip(['access_key', 'secret_key', 'session_token'])), 'archive_encryption_credentials' => \Paymenter\Extensions\Others\Backups\ArchiveEncryption::wire($credentials['archive_encryption'] ?? []),
             'framework' => ['stores' => \Paymenter\Extensions\Others\Backups\FrameworkStores::describe($base, $config), 'maintenance_driver' => $config->get('app.maintenance.driver', 'file'), 'cache_driver' => $config->get('cache.default'), 'session_driver' => $config->get('session.driver'), 'queue_driver' => $config->get('queue.default'), 'filesystem_driver' => $config->get('filesystems.default'), 'app_url' => $billingRows['app_url'] ?? $config->get('app.url'), 'timezone' => $billingRows['timezone'] ?? $config->get('app.timezone'), 'app_key' => $config->get('app.key'), 'cipher' => $config->get('app.cipher', 'AES-256-CBC')],
             'billing' => $billing, 'tools' => ['php' => $settings['php'] ?: PHP_BINARY, 'python' => $settings['python'] ?? '', 'dump' => $settings['dump'] ?? '', 'mysql' => $settings['mysql'] ?? '', 'tar' => $settings['tar'] ?? '', 'gzip' => $settings['gzip'] ?? '', 'gpg' => $settings['gpg'] ?? ''],
         ];
@@ -148,7 +147,7 @@ try {
     }
     if ($verb === 'credentials-check') {
         $input = $readPayload('credentials-invalid');
-        \Paymenter\Extensions\Others\Backups\CredentialInput::merge([], $input, $billingRows['app_url'] ?? $config->get('app.url', ''));
+        \Paymenter\Extensions\Others\Backups\CredentialInput::merge([], $input);
         echo json_encode(['valid' => true]) . "\n"; exit;
     }
     $decodeKey = static fn ($key) => str_starts_with($key, 'base64:') ? base64_decode(substr($key, 7), true) : $key;
@@ -167,7 +166,7 @@ try {
         $archiveRunLock = \Paymenter\Extensions\Others\Backups\ArchiveEncryption::lock($root . '/run.lock', false);
     }
     // Serialize read/merge/write across all web and CLI credential namespaces.
-    if ($archiveAction !== null || $verb === 'credentials-rewrap' || in_array($verb, ['credentials-write', 'maintenance-probe-credentials-write', 'credentials-merge'], true)) {
+    if ($archiveAction !== null || $verb === 'credentials-rewrap' || $verb === 'credentials-write') {
         if (!$identity['installation_uuid']) { throw new RuntimeException('installation-missing'); }
         $credentialLock = \Paymenter\Extensions\Others\Backups\ArchiveEncryption::lock($root . '/credentials.lock');
     }
@@ -181,6 +180,8 @@ try {
             }
             $credentials = json_decode($encrypter->decryptString($stored['payload']), true, 8, JSON_THROW_ON_ERROR);
             if (!is_array($credentials)) { throw new RuntimeException('credentials-unreadable'); }
+            // Older versions stored a site password. Nothing uses it, so the next write drops it.
+            unset($credentials['maintenance_probe']);
             if (array_key_exists('archive_encryption', $credentials)) {
                 if (!is_array($credentials['archive_encryption'])) { throw new RuntimeException('credentials-unreadable'); }
                 \Paymenter\Extensions\Others\Backups\ArchiveEncryption::namespace($credentials['archive_encryption']);
@@ -218,31 +219,15 @@ try {
         }
         echo json_encode($result, JSON_THROW_ON_ERROR) . "\n"; exit;
     }
-    if (in_array($verb, ['credentials-write', 'maintenance-probe-credentials-write', 'credentials-merge'], true)) {
-        if (!$identity['installation_uuid']) { throw new RuntimeException('installation-missing'); }
-        $new = $readPayload('credentials-invalid');
-        if ($verb === 'credentials-merge') {
-            $credentials = \Paymenter\Extensions\Others\Backups\CredentialInput::merge($credentials, $new, $billingRows['app_url'] ?? $config->get('app.url', ''));
-        } elseif ($verb === 'credentials-write' && $new === ['clear' => true]) {
-            // Explicit S3 removal keeps the independent probe namespace.
-            $credentials = array_diff_key($credentials, array_flip(['access_key', 'secret_key', 'session_token']));
-        } elseif ($verb === 'credentials-write') {
-            if (array_diff(array_keys($new), ['access_key', 'secret_key', 'session_token']) || empty($new['access_key']) || empty($new['secret_key'])) { throw new RuntimeException('credentials-invalid'); }
-            foreach ($new as $value) { if (!is_string($value) || strlen($value) > 8192) { throw new RuntimeException('credentials-invalid'); } }
-            // Preserve the independent probe namespace and the existing S3 API.
-            $credentials = array_replace(array_diff_key($credentials, array_flip(['access_key', 'secret_key', 'session_token'])), $new);
-        } elseif ($new === ['clear' => true]) {
-            unset($credentials['maintenance_probe']);
-        } else {
-            $credentials['maintenance_probe'] = \Paymenter\Extensions\Others\Backups\ProbeCredentials::validate($new, $billingRows['app_url'] ?? $config->get('app.url', ''));
-        }
+    if ($verb === 'credentials-write') {
+        $credentials = \Paymenter\Extensions\Others\Backups\CredentialInput::merge($credentials, $readPayload('credentials-invalid'));
         PrivateStore::atomic($credentialPath, ['schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'cipher' => $cipher, 'key_fingerprint' => $fingerprint($key), 'payload' => $encrypter->encryptString(\Paymenter\Extensions\Others\Backups\ArchiveEncryption::payload($credentials))]);
         echo json_encode(['ok' => true]) . "\n"; exit;
     }
     if ($verb !== 'read') { throw new RuntimeException('bridge-command-invalid'); }
     echo json_encode($readEnvelope($credentials), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
 } catch (Throwable $error) {
-    $safe = ['private-pipe-required', 'application-unavailable', 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed', 'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported', 'unsupported-database', 'extension-uninstalled', 'native-secret-row-refused', 'private-root-invalid', 'document-roots-invalid', 'private-root-unavailable', 'billing-settings-unreadable', 'installation-mismatch', 'installation-missing', 'credentials-unreadable', 'credentials-invalid', 'bridge-command-invalid', 'private-file-invalid', 'private-write-failed', 'maintenance-probe-credentials-invalid', 'maintenance-probe-origin-invalid', 'maintenance-probe-origin-mismatch', 'archive-key-invalid', 'archive-key-mismatch', 'archive-key-required', 'archive-key-change-busy', 'archive-key-pending-exists', 'archive-key-already-exists', 'archive-key-limit', 'archive-key-audit-failed'];
+    $safe = ['private-pipe-required', 'application-unavailable', 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed', 'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported', 'unsupported-database', 'extension-uninstalled', 'native-secret-row-refused', 'private-root-invalid', 'document-roots-invalid', 'private-root-unavailable', 'billing-settings-unreadable', 'installation-mismatch', 'installation-missing', 'credentials-unreadable', 'credentials-invalid', 'bridge-command-invalid', 'private-file-invalid', 'private-write-failed', 'archive-key-invalid', 'archive-key-mismatch', 'archive-key-required', 'archive-key-change-busy', 'archive-key-pending-exists', 'archive-key-already-exists', 'archive-key-limit', 'archive-key-audit-failed'];
     $code = in_array($error->getMessage(), $safe, true) ? $error->getMessage() : 'bridge-unavailable';
     fwrite(STDERR, json_encode(['error' => $code]) . "\n"); exit(1);
 }

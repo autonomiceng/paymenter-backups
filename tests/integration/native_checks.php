@@ -88,7 +88,7 @@ if ($mode === 'upload') {
         && ($bridgeEnvelope['database']['name'] ?? null) === 'paymenter_fixture',
         'active database context did not reach the bridge envelope');
     $oldCredentials = $bridgeEnvelope['credentials'] ?? [];
-    $credentials = ['s3' => ['access_key' => 'ENV-ONLY-FIXTURE-ACCESS', 'secret_key' => 'ENV-ONLY-FIXTURE-SECRET'], 'site' => null];
+    $credentials = ['access_key' => 'ENV-ONLY-FIXTURE-ACCESS', 'secret_key' => 'ENV-ONLY-FIXTURE-SECRET'];
     $nativeSave = static function (array $settings, ?array $secrets = null) use ($runtime) {
         try {
             $result = $runtime::saveConfiguration($settings, $secrets);
@@ -155,7 +155,7 @@ if ($mode === 'upload') {
         return json_decode(json_decode('"' . $match[1] . '"'), true, 8, JSON_THROW_ON_ERROR);
     };
     $digest = fn () => is_file($root . "/credentials.json") ? hash_file("sha256", $root . "/credentials.json") : null;
-    $secretFields = fn ($livewire) => array_filter([...array_values($livewire->get('s3Keys') ?? []), ...array_values($livewire->get('siteAccess') ?? []), $livewire->get('encryptionInput.passphrase')], fn ($value) => $value !== null && $value !== '');
+    $secretFields = fn ($livewire) => array_filter([...array_values($livewire->get('s3Keys') ?? []), $livewire->get('encryptionInput.passphrase')], fn ($value) => $value !== null && $value !== '');
 
     $save = function (array $updates, bool $refreshGuard = true) use ($page, $record) {
         $livewire = Livewire\Livewire::test($page);
@@ -393,67 +393,28 @@ if ($mode === 'upload') {
     check($secretFields($livewire) === [] && !str_contains($livewire->html(), 'CREDENTIAL-CANARY'), 'unrelated response returned S3 input');
     $notices();
 
-    // Historical site-password compatibility: the online capture UI no longer
-    // renders these inputs, but old credentials still need safe validation/removal.
-    $originalUrl = App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->value('value');
-    App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => 'https://fixture.example.invalid']);
-    App\Providers\SettingsProvider::flushCache();
-    try {
-        $probe = Livewire\Livewire::test($page);
-        check(!str_contains($text($probe), 'asks for a username and password'), 'obsolete site password section still rendered');
-        // The browser cannot choose the address; a sent origin is ignored.
-        $probeSecrets = ['siteAccess.origin' => 'https://other.invalid', 'siteAccess.username' => 'PROBE-USER-CREDENTIAL-CANARY', 'siteAccess.password' => 'PROBE-PASSWORD-CREDENTIAL-CANARY'];
-        $probe = $save($probeSecrets);
-        check($probe->instance()->getErrorBag()->isEmpty() && $secretFields($probe) === [], 'site password save failed or kept input');
-        $bound = $bridgeRead();
-        check($bound['maintenance_probe_credentials'] === ['origin' => 'https://fixture.example.invalid', 'username' => 'PROBE-USER-CREDENTIAL-CANARY', 'password' => 'PROBE-PASSWORD-CREDENTIAL-CANARY'], 'probe namespace not bound');
-        check($bound['credentials']['access_key'] === 'ACCESS-CREDENTIAL-CANARY', 'probe save lost S3 keys');
-        $credentialDigest = $digest();
-        // Paymenter on plain http: no site password is sent or saved.
-        App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => 'http://fixture.example.invalid']);
-        App\Providers\SettingsProvider::flushCache();
-        $plain = $save($probeSecrets);
-        check($plain->instance()->getErrorBag()->has('siteAccess.username') && $digest() === $credentialDigest && $secretFields($plain) === [], 'http address saved a site password or kept input');
-        $httpRemoval = Livewire\Livewire::test($page);
-        $httpRemoval->call('mountAction', 'removeSitePassword')->call('callMountedAction');
-        $httpCleared = $bridgeRead();
-        check($httpCleared['maintenance_probe_credentials'] === [] && $httpCleared['credentials']['access_key'] === 'ACCESS-CREDENTIAL-CANARY', 'HTTP removal failed or lost S3 keys');
-        App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => 'https://fixture.example.invalid']);
-        App\Providers\SettingsProvider::flushCache();
-        $save($probeSecrets);
-        $encryptedBackup = json_decode(file_get_contents($root . '/credentials.json'), true);
-        Paymenter\Extensions\Others\Backups\PrivateStore::atomic($root . '/credentials.json', array_replace($encryptedBackup, ['payload' => 'unreadable-fixture-ciphertext']));
-        $unreadable = $digest();
-        $beforeRefusal = $nativeRows();
-        check(!is_file($root . '/config-save.json'), 'unreadable-store scenario started with an earlier save guard');
-        $notices();
-        // S3 replacements remain valid when the unreadable overview cannot
-        // supply the site form's HTTPS origin. Reach the real Save coordinator,
-        // rather than stopping at unrelated site-field validation.
-        $refused = $save([...$secrets, 'settings.retention_keep_full' => ((int) $beforeRefusal['retention_keep_full']) + 1]);
-        check($digest() === $unreadable && $secretFields($refused) === [], 'unreadable store overwritten or input kept');
-        check($refused->instance()->getErrorBag()->isEmpty(), 'unreadable-store scenario stopped at form validation');
-        $refusalNotices = $notices();
-        check(array_filter($refusalNotices, static fn ($n) => $n['status'] === 'danger' && $n['title'] === 'Settings not saved'
-            && $n['body'] === Paymenter\Extensions\Others\Backups\Messages::error('credentials-unreadable')) !== [],
-            'unreadable store did not report its complete cause-free Save refusal');
-        check(array_filter($refusalNotices, static fn ($n) => $n['status'] === 'success') === [], 'unreadable-store refusal reported success');
-        check($nativeRows() === $beforeRefusal, 'unreadable-store refusal changed native settings');
-        check(!is_file($root . '/config-save.json'), 'definite unreadable-store refusal left its new save guard');
-        Paymenter\Extensions\Others\Backups\PrivateStore::atomic($root . '/credentials.json', $encryptedBackup);
-        $removal = Livewire\Livewire::test($page);
-        $removal->call('mountAction', 'removeSitePassword')->call('callMountedAction');
-        $cleared = $bridgeRead();
-        check($cleared['maintenance_probe_credentials'] === [] && $cleared['credentials']['secret_key'] === 'SECRET-CREDENTIAL-CANARY', 'site password removal lost S3 keys');
-        $save($probeSecrets);
-    } finally {
-        App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => $originalUrl]);
-        App\Providers\SettingsProvider::flushCache();
-    }
+    // An unreadable store refuses replacement keys and stays as it is.
+    $encryptedBackup = json_decode(file_get_contents($root . '/credentials.json'), true);
+    Paymenter\Extensions\Others\Backups\PrivateStore::atomic($root . '/credentials.json', array_replace($encryptedBackup, ['payload' => 'unreadable-fixture-ciphertext']));
+    $unreadable = $digest();
+    $beforeRefusal = $nativeRows();
+    check(!is_file($root . '/config-save.json'), 'unreadable-store scenario started with an earlier save guard');
+    $notices();
+    $refused = $save([...$secrets, 'settings.retention_keep_full' => ((int) $beforeRefusal['retention_keep_full']) + 1]);
+    check($digest() === $unreadable && $secretFields($refused) === [], 'unreadable store overwritten or input kept');
+    check($refused->instance()->getErrorBag()->isEmpty(), 'unreadable-store scenario stopped at form validation');
+    $refusalNotices = $notices();
+    check(array_filter($refusalNotices, static fn ($n) => $n['status'] === 'danger' && $n['title'] === 'Settings not saved'
+        && $n['body'] === Paymenter\Extensions\Others\Backups\Messages::error('credentials-unreadable')) !== [],
+        'unreadable store did not report its complete cause-free Save refusal');
+    check(array_filter($refusalNotices, static fn ($n) => $n['status'] === 'success') === [], 'unreadable-store refusal reported success');
+    check($nativeRows() === $beforeRefusal, 'unreadable-store refusal changed native settings');
+    check(!is_file($root . '/config-save.json'), 'definite unreadable-store refusal left its new save guard');
+    Paymenter\Extensions\Others\Backups\PrivateStore::atomic($root . '/credentials.json', $encryptedBackup);
     $removal = Livewire\Livewire::test($page);
     $removal->call('mountAction', 'removeS3Keys', [], $schemaAction($removal, 'removeS3Keys'))->call('callMountedAction');
     $removed = $bridgeRead();
-    check($removed['credentials'] === [] && $removed['maintenance_probe_credentials']['username'] === 'PROBE-USER-CREDENTIAL-CANARY', 'S3 key removal lost the probe namespace');
+    check($removed['credentials'] === [], 'S3 key removal left keys');
 
     // Encrypted uploads: Save creates a recovery key, shows it only inside its dialog, and confirmation activates it.
     $encrypted = $save([...$s3Settings, 'settings.s3_encryption' => true, 'settings.plaintext_offsite_acknowledged' => false, ...$secrets]);
@@ -677,11 +638,10 @@ if ($mode === 'upload') {
     foreach ($spooled as $request) {
         Paymenter\Extensions\Others\Backups\Runtime::command(['requests', 'cancel', $request['request_id']]);
     }
-    $credentialCanaries = ['PROBE-USER-CREDENTIAL-CANARY', 'PROBE-PASSWORD-CREDENTIAL-CANARY', base64_encode('PROBE-USER-CREDENTIAL-CANARY:PROBE-PASSWORD-CREDENTIAL-CANARY'), 'SECRET-CREDENTIAL-CANARY'];
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base . '/storage', FilesystemIterator::SKIP_DOTS)) as $file) {
         if (!$file->isFile()) { continue; }
         $bytes = file_get_contents($file->getPathname());
-        foreach ($credentialCanaries as $canary) { check(!str_contains($bytes, $canary), 'credential persisted in native storage'); }
+        check(!str_contains($bytes, 'SECRET-CREDENTIAL-CANARY'), 'credential persisted in native storage');
     }
     check(config('app.debug') === false, 'native credential fixture debug must be disabled');
     $limited = App\Models\Role::create(['name' => 'no-backups-permission', 'permissions' => ['admin.extensions.viewAny']]);
@@ -701,7 +661,7 @@ if ($mode === 'upload') {
     $admin->role_id = App\Models\Role::where('name', 'integration-admin')->value('id'); $admin->save();
     echo json_encode(['native_settings' => true, 'cold_matches' => true, 'page_settings_validated_before_persist' => true, 'engine_refusal_mapped' => true,
         'livewire_secrets_clear' => true, 'one_save_with_secrets' => true, 'recovery_key_flow' => true, 'permission_denied' => true, 'fpm_actions_spooled' => true, 'gui_docroot_policy' => true,
-        'relative_python_refused' => true, 'probe_credentials_bound' => true, 'create_dialog_guided' => true, 'probe_namespace_preserved' => true, 'native_lifecycle_preserved' => true,
+        'relative_python_refused' => true, 'create_dialog_guided' => true, 'native_lifecycle_preserved' => true,
         'canonical_cli_repairs_unusable_saved_private_root' => true,
         'download_route_authenticated' => true, 'sheet_rows' => 'installed']) . "\n";
 } elseif ($mode === 'ui-history') {
@@ -793,10 +753,6 @@ if ($mode === 'upload') {
     }
     echo json_encode(['open_basedir_status' => true, 'open_basedir_native_admin' => true,
         'canonical_php_alias' => true, 'invalid_executables_refused' => true]) . "\n";
-} elseif ($mode === 'app-url') {
-    App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => $argv[3]]);
-    App\Providers\SettingsProvider::flushCache();
-    echo json_encode(['app_url_changed' => true]) . "\n";
 } elseif ($mode === 'billing') {
     App\Models\Setting::whereNull('settingable_type')->where('key', 'cronjob_time')->update(['value' => $argv[3]]);
     App\Providers\SettingsProvider::flushCache();

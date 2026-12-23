@@ -137,7 +137,7 @@ words keep the native appearance. Colors alone never set a mark:
 Write for a hosting administrator who knows backups but not this engine. Use
 the industry words: cron job, binary, data directory, retention, maintenance
 mode, access key ID, secret access key, endpoint, path-style addressing, folder
-in bucket, recovery key, site password (HTTP Basic). Fixed action names: Upload
+in bucket, recovery key. Fixed action names: Upload
 to S3, Get from S3, Run cleanup, Verify, Create backup.
 
 Each sentence does one job. Never repeat an explanation in a description,
@@ -206,19 +206,16 @@ These rules bind the page to the engine. The engine stays authoritative.
    standalone CLI bound to the existing canonical directory and identity.
    When the engine itself cannot start, Save writes only changed binary paths,
    the data directory and public web folders ("Setup settings saved").
-6. **Secrets are write-only.** `$s3Keys`, `$siteAccess` and the passphrase in
+6. **Secrets are write-only.** `$s3Keys` and the passphrase in
    `$encryptionInput` are reset by `dehydrate()` on every response, including
    validation failures and unrelated actions. They render inside the one form
-   through embedded schemas, without nested `<form>` elements. The site
-   password's address is Paymenter's own https origin, taken on the server; an
-   http address offers no site password field. Saving secrets never creates
+   through embedded schemas, without nested `<form>` elements. Saving secrets never creates
    private storage. Show and hide inside the form run in the browser
    (`visibleJs`), so choosing options never makes a round trip that clears
    typed secrets. If a response does clear typed secrets unsaved (for example
    a validation error), an inline note asks for them again, and a later Save
-   says the saved keys weren't changed. The browser cannot send the site
-   password's address. Explicit removal of either the S3 keys or the site
-   password preserves the other under the shared credential flock.
+   says the saved keys weren't changed. Removing the S3 keys preserves the
+   recovery keys under the shared credential flock.
 7. **The recovery key never enters Livewire state.** `Runtime::revealRecoveryKey($fingerprint)`
    is called only while rendering the confirmed "Recovery key" dialog and is
    cached for that request only. The key is in that dialog's HTML and nowhere
@@ -333,7 +330,7 @@ and privacy-policy publication remain beneath the same locks, including a first 
 
 Before publishing entered secrets, a second native transaction locks every
 extension settings row, verifies the full snapshot, then invokes the cold
-`credentials-merge` bridge while the row locks remain held. A concurrent native
+`credentials-write` bridge while the row locks remain held. A concurrent native
 editor therefore either precedes the snapshot comparison (`config-changed`) or
 waits until credential publication has finished. Schedule synchronization follows
 successful credential publication; rejected initialization/credential saves do
@@ -360,12 +357,12 @@ across a possible commit, the engine keeps this intent and returns
 `outcome_unknown`; it never restores destination rows across an ambiguous
 credential commit. Credential-bearing loads refuse
 `config-save-outcome-unknown`, including already-locked tick reloads, and overview
-shows setup required. A subsequent complete Save must resubmit each credential
-group requested by that intent (or explicitly clear it), then removes/fsyncs the
+shows setup required. A subsequent complete Save must resubmit the S3 keys (or
+explicitly clear them), then removes/fsyncs the
 intent. Settings-only Save and `init` cannot clear an uncertain secret outcome.
 A rejected retry preserves the earlier intent even when the retry's own native
-rows roll back successfully. Only confirmed publication of every requested
-credential group, including explicit clearing, resolves that earlier uncertainty.
+rows roll back successfully. Only confirmed publication of the S3 keys,
+including explicit clearing, resolves that earlier uncertainty.
 Intent-removal fsync failure republishes the guard before reporting uncertainty;
 workers remain paused if rollback or repeated cleanup also fails.
 A successful credential commit followed by a setup/advisory failure keeps the
@@ -380,11 +377,9 @@ still commit. Public output remains fixed codes and confirmed outcome flags.
 
 Settings-only `config check`, `init`, CLI settings updates and schedule updates
 use bridge `read-settings`, which never opens credentials.json or constructs an
-encrypter. The pure `credentials-check` validates submitted groups before any
-native publication. `credentials-merge` accepts `{s3: object|null, site: object|null}`;
-null/omitted groups preserve saved values, `{clear:true}` removes only that
-namespace, and missing session_token clears the previous token when replacing
-S3 keys. One credential flock covers decrypt/merge/encrypt/fsynced publication
+encrypter. The pure `credentials-check` validates submitted S3 keys before any
+native publication. `credentials-write` accepts those keys or `{clear:true}`,
+which removes only them; a missing session_token clears the previous token. One credential flock covers decrypt/merge/encrypt/fsynced publication
 and preserves archive keys and other namespaces. Recovery-key creation remains
 a separately reported operation after the coordinated configuration save.
 The page refuses to change an initialized private root, because a new root

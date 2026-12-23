@@ -571,85 +571,55 @@ def main():
             results['env_only_mariadb_save'] = True
             # Exercise public JSON-stdin credentials and concurrent direct bridge
             # writers on one encrypted file, without touching host TLS/services.
-            probe_url = 'https://fixture.example.invalid/billing'
-            execute([args.php, checker, app, 'app-url', probe_url])
-            probe_creds = {'origin': 'https://fixture.example.invalid:443', 'username': 'CLI-PROBE-CREDENTIAL-CANARY', 'password': 'CLI-PASSWORD-CREDENTIAL-CANARY'}
+            public = guarded_write(cli, ['config', 'set'], input=json.dumps({'credentials': creds}).encode())
+            if b'CREDENTIAL-CANARY' in public:
+                raise RuntimeError('CLI credential mutation leaked input')
+            # A write after a native previous-key read must migrate the entire
+            # vault to the current key/fingerprint. Rotate back in this fixture
+            # before any normal app startup.
+            import hmac
+            original_env = (app / '.env').read_text()
+            rotated_key = 'base64:' + base64.b64encode(os.urandom(32)).decode()
+            (app / '.env').write_text(original_env.replace('APP_KEY=' + app_key + '\n', 'APP_KEY=' + rotated_key + '\n') + 'APP_PREVIOUS_KEYS=' + app_key + '\n')
             try:
-                public = guarded_write(cli, ['config', 'set'], input=json.dumps({'maintenance_probe_credentials': probe_creds}).encode())
-                if b'CREDENTIAL-CANARY' in public:
-                    raise RuntimeError('CLI credential mutation leaked input')
-                # Native previous-key read, then namespace write, must migrate
-                # the entire vault to the current key/fingerprint without losing
-                # S3. Rotate back in this fixture before any normal app startup.
-                import hmac
-                original_env = (app / '.env').read_text()
-                rotated_key = 'base64:' + base64.b64encode(os.urandom(32)).decode()
-                (app / '.env').write_text(original_env.replace('APP_KEY=' + app_key + '\n', 'APP_KEY=' + rotated_key + '\n') + 'APP_PREVIOUS_KEYS=' + app_key + '\n')
-                try:
-                    guarded_write(cli, ['config', 'set'], input=json.dumps({'maintenance_probe_credentials': probe_creds}).encode())
-                    rotated = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-                    stored = json.loads((private / 'credentials.json').read_text())
-                    expected_key_fp = hmac.new(base64.b64decode(rotated_key[7:]), ('paymenter-backups-key-v1:' + stored['installation_uuid']).encode(), hashlib.sha256).hexdigest()
-                    if rotated['credentials'] != creds or stored['key_fingerprint'] != expected_key_fp:
-                        raise RuntimeError('previous-key namespace write did not migrate whole vault')
-                finally:
-                    (app / '.env').write_text(original_env + 'APP_PREVIOUS_KEYS=' + rotated_key + '\n')
-                    execute([args.php, bridge, 'credentials-write', '--app', app, '--private-root', private], input=json.dumps(creds).encode())
-                    (app / '.env').write_text(original_env)
-                results['previous_key_write_migrates_vault'] = True
-                # Both subprocesses are blocked on the same native flock, then
-                # must reread after acquisition so independent updates survive.
-                concurrent_s3 = dict(creds, session_token='CONCURRENT-S3-CREDENTIAL-CANARY')
-                concurrent_probe = dict(probe_creds, username='CONCURRENT-PROBE-CREDENTIAL-CANARY')
-                import fcntl
-                with (private / 'credentials.lock').open('r+b') as credential_lock:
-                    fcntl.flock(credential_lock, fcntl.LOCK_EX)
-                    children = []
-                    for verb, values in [('credentials-write', concurrent_s3), ('maintenance-probe-credentials-write', concurrent_probe)]:
-                        child = subprocess.Popen([args.php, str(bridge), verb, '--app', str(app), '--private-root', str(private)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
-                        child.stdin.write(json.dumps(values).encode())
-                        child.stdin.close()
-                        child.stdin = None
-                        children.append(child)
-                    time.sleep(0.2)
-                    if any(child.poll() is not None for child in children):
-                        raise RuntimeError('credential writer bypasses shared lock')
-                    fcntl.flock(credential_lock, fcntl.LOCK_UN)
-                    for child in children:
-                        output, error = child.communicate(timeout=30)
-                        if child.returncode or b'CREDENTIAL-CANARY' in output + error:
-                            raise RuntimeError('concurrent credential writer failed')
-                merged = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-                if merged['credentials'] != concurrent_s3 or merged['maintenance_probe_credentials']['username'] != concurrent_probe['username']:
-                    raise RuntimeError('concurrent writer lost credential namespace')
-                public = execute(cli + ['config', 'show'])
-                if b'CREDENTIAL-CANARY' in public:
-                    raise RuntimeError('CLI credential display leaked input')
-                guarded_write(cli, ['config', 'set'], input=json.dumps({'maintenance_probe_credentials': {'clear': True}}).encode())
-                cleared = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-                if cleared['credentials'] != concurrent_s3 or cleared['maintenance_probe_credentials']:
-                    raise RuntimeError('CLI clear lost S3 credentials')
-                # Check legacy S3 reads and whole-payload writes with a probe namespace.
-                guarded_write(cli, ['config', 'set'], input=json.dumps({'maintenance_probe_credentials': probe_creds}).encode())
-                legacy_dir = work / 'legacy-s3-credentials-bridge'
-                legacy_dir.mkdir(mode=0o700)
-                shutil.copy2(ROOT / 'tests/integration/fixtures/legacy-s3-credentials-bridge.php', legacy_dir / 'bridge.php')
-                for dependency in ['PrivateStore.php', 'Settings.php']:
-                    shutil.copy2(app / 'extensions/Others/Backups' / dependency, legacy_dir / dependency)
-                legacy_command = [args.php, legacy_dir / 'bridge.php']
-                legacy_read = json.loads(execute(legacy_command + ['read', '--app', app, '--private-root', private]))
-                if legacy_read['credentials']['access_key'] != concurrent_s3['access_key'] or not legacy_read['credentials'].get('maintenance_probe'):
-                    raise RuntimeError('Legacy S3 bridge cannot read credentials with additional namespaces')
-                execute(legacy_command + ['credentials-write', '--app', app, '--private-root', private], input=json.dumps(concurrent_s3).encode())
-                downgraded = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-                if downgraded['credentials'] != concurrent_s3 or downgraded['maintenance_probe_credentials']:
-                    raise RuntimeError('historical downgrade semantics changed')
-                results['legacy_s3_credentials_readable'] = True
-                results['legacy_s3_write_erases_probe'] = True
-                results['probe_cli_redacted'] = True
-                results['credential_writer_serialized'] = True
+                guarded_write(cli, ['config', 'set'], input=json.dumps({'credentials': creds}).encode())
+                rotated = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
+                stored = json.loads((private / 'credentials.json').read_text())
+                expected_key_fp = hmac.new(base64.b64decode(rotated_key[7:]), ('paymenter-backups-key-v1:' + stored['installation_uuid']).encode(), hashlib.sha256).hexdigest()
+                if rotated['credentials'] != creds or stored['key_fingerprint'] != expected_key_fp:
+                    raise RuntimeError('previous-key write did not migrate the vault')
             finally:
-                execute([args.php, checker, app, 'app-url', native_url])
+                (app / '.env').write_text(original_env + 'APP_PREVIOUS_KEYS=' + rotated_key + '\n')
+                execute([args.php, bridge, 'credentials-write', '--app', app, '--private-root', private], input=json.dumps(creds).encode())
+                (app / '.env').write_text(original_env)
+            results['previous_key_write_migrates_vault'] = True
+            # Both subprocesses are blocked on the same native flock.
+            concurrent_s3 = dict(creds, session_token='CONCURRENT-S3-CREDENTIAL-CANARY')
+            import fcntl
+            with (private / 'credentials.lock').open('r+b') as credential_lock:
+                fcntl.flock(credential_lock, fcntl.LOCK_EX)
+                children = []
+                for _ in range(2):
+                    child = subprocess.Popen([args.php, str(bridge), 'credentials-write', '--app', str(app), '--private-root', str(private)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
+                    child.stdin.write(json.dumps(concurrent_s3).encode())
+                    child.stdin.close()
+                    child.stdin = None
+                    children.append(child)
+                time.sleep(0.2)
+                if any(child.poll() is not None for child in children):
+                    raise RuntimeError('credential writer bypasses shared lock')
+                fcntl.flock(credential_lock, fcntl.LOCK_UN)
+                for child in children:
+                    output, error = child.communicate(timeout=30)
+                    if child.returncode or b'CREDENTIAL-CANARY' in output + error:
+                        raise RuntimeError('concurrent credential writer failed')
+            merged = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
+            if merged['credentials'] != concurrent_s3:
+                raise RuntimeError('concurrent writer lost the S3 keys')
+            public = execute(cli + ['config', 'show'])
+            if b'CREDENTIAL-CANARY' in public:
+                raise RuntimeError('CLI credential display leaked input')
+            results['credential_writer_serialized'] = True
             execute(cli + ['config', 'show'])
             execute(cli + ['schedule', 'show'])
             guarded_write(cli, ['config', 'set'], input=json.dumps({'settings': {'retention_keep_full': 5, 'retention_keep_database': 25}}).encode())

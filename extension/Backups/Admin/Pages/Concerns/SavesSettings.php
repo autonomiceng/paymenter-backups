@@ -14,7 +14,7 @@ trait SavesSettings
     public function saveSettings(): void
     {
         $this->authorizeAction();
-        [$state, $s3Keys, $siteAccess, $keySetup] = $this->validatedInput();
+        [$state, $s3Keys, $keySetup] = $this->validatedInput();
         $this->storedForm = null;
         $stored = $this->formValues();
         $repairBaseline = $this->storedRows;
@@ -66,10 +66,10 @@ trait SavesSettings
         }
         $repaired = array_values(array_filter($this->malformedKeys, static fn ($key) => $key !== 'extra_docroots'));
         $initialized = $this->initialized();
-        $secrets = $s3Keys !== null || $siteAccess !== null;
+        $secrets = $s3Keys !== null;
         // The first save creates private storage, even when every default is kept.
         if (!$changes && $initialized && !$secrets && $keySetup === null) {
-            $kept = array_intersect_key(['s3' => 'Saved S3 keys weren\'t changed.', 'site' => 'The saved site password wasn\'t changed.', 'passphrase' => 'No passphrase was saved.'], array_filter($this->secretsCleared));
+            $kept = array_intersect_key(['s3' => 'Saved S3 keys weren\'t changed.', 'passphrase' => 'No passphrase was saved.'], array_filter($this->secretsCleared));
             foreach (array_keys($kept) as $group) { $this->secretsSaved[$group] = true; }
             Notification::make()->title('No changes')->body($kept ? implode(' ', $kept) : null)->info()->send();
             return;
@@ -118,7 +118,7 @@ trait SavesSettings
         $record = $this->record();
         try {
             if ($checked) {
-                $saved = Runtime::saveConfiguration($changes, $secrets ? ['s3' => $s3Keys, 'site' => $siteAccess] : null);
+                $saved = Runtime::saveConfiguration($changes, $s3Keys);
             } else {
                 SettingsWriter::repairBinaries($record, $changes, $repairBaseline);
                 $saved = ['updated' => true];
@@ -149,7 +149,7 @@ trait SavesSettings
             }
             return;
         } finally {
-            unset($s3Keys, $siteAccess);
+            unset($s3Keys);
         }
         $this->storedForm = null;
         $this->overviewCache = null;
@@ -167,7 +167,6 @@ trait SavesSettings
             return;
         }
         if (($saved['credentials_updated'] ?? false) === true) { $this->secretsSaved['s3'] = true; }
-        if (($saved['maintenance_probe_credentials_updated'] ?? false) === true) { $this->secretsSaved['site'] = true; }
         if (($saved['updated'] ?? false) !== true) {
             $privateProblem = PrivateStore::problem(realpath(base_path()), $privateRoot, $docroots, $savedRoot);
             if ($privateProblem !== null) {
@@ -224,11 +223,9 @@ trait SavesSettings
         }
         if ($created) { $body[] = 'Save the recovery key outside this server now. Uploads to S3 start after you confirm it.'; }
         // Keys typed earlier were cleared before this Save; say plainly that the saved ones stay.
-        foreach (['s3' => 'Saved S3 keys weren\'t changed.', 'site' => 'The saved site password wasn\'t changed.'] as $group => $sentence) {
-            if (($this->secretsCleared[$group] ?? false) && !isset($this->secretsSaved[$group])) {
-                $body[] = $sentence;
-                $this->secretsSaved[$group] = true;
-            }
+        if (($this->secretsCleared['s3'] ?? false) && !isset($this->secretsSaved['s3'])) {
+            $body[] = 'Saved S3 keys weren\'t changed.';
+            $this->secretsSaved['s3'] = true;
         }
         array_push($body, ...$problems);
         Notification::make()->title($title)->body($body ? implode(' ', $body) : null)

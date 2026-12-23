@@ -33,7 +33,6 @@ class MergedBridgeTests(unittest.TestCase):
         harness = archive_keys.HARNESS.replace(
             "require $argv[1] . '/extension/Backups/ArchiveEncryption.php';",
             "require $argv[1] . '/extension/Backups/ArchiveEncryption.php';\n"
-            "require $argv[1] . '/extension/Backups/CredentialInput.php';\n"
             "require $argv[1] . '/extension/Backups/FrameworkStores.php';")
         harness = harness.replace('public function __construct(private string $key, string $cipher) {}',
                                   "public function __construct(private string $key, string $cipher) {\n"
@@ -142,40 +141,33 @@ class MergedBridgeTests(unittest.TestCase):
         before = credential_file.read_bytes()
         envelope = self.call('read-settings', env=dict(os.environ, FIXTURE_REFUSE_ENCRYPTER='1'))
         self.assertEqual(envelope['credentials'], [])  # Empty PHP array on the private pipe.
-        self.assertEqual(envelope['maintenance_probe_credentials'], [])
         self.assertEqual(envelope['archive_encryption_credentials'], [])
         self.assertIn('stores', envelope['framework'])
         self.assertEqual(envelope['tools']['gpg'], '')
         self.assertEqual(credential_file.read_bytes(), before)
-        refused = self.call('credentials-merge', {'s3': {'access_key': 'fake', 'secret_key': 'fake'}}, check=False)
+        refused = self.call('credentials-write', {'access_key': 'fake', 'secret_key': 'fake'}, check=False)
         self.assertEqual(json.loads(refused.stderr), {'error': 'credentials-unreadable'})
         self.assertEqual(credential_file.read_bytes(), before)
 
-    def test_combined_merge_preserves_archive_records_and_validates_before_publication(self):
+    def test_s3_write_preserves_archive_records_and_drops_a_site_password_from_an_older_version(self):
         self.call('archive-key-generate')
         namespace = self.saved()['archive_encryption']
         s3 = {'access_key': 'fake-new', 'secret_key': ' fake secret ', 'session_token': 'fake-token'}
-        site = {'origin': 'https://example.test', 'username': 'fixture', 'password': ' fake password '}
-        self.call('credentials-merge', {'s3': s3, 'site': site})
-        saved = self.saved()
-        self.assertEqual(saved['archive_encryption'], namespace)
-        self.assertEqual(saved['maintenance_probe'], site)
+        self.call('fixture-store', {'values': dict(s3, archive_encryption=namespace, maintenance_probe={
+            'origin': 'https://example.test', 'username': 'fixture', 'password': 'fake password'})})
+        self.assertEqual(self.call('read')['credentials'], s3)
         credential_file = self.private / 'credentials.json'
         before = credential_file.read_bytes()
-        failed = self.call('credentials-merge', {'s3': {'access_key': 'bad-new', 'secret_key': 'bad-new'},
-                                                'site': dict(site, origin='https://other.invalid')}, check=False)
-        self.assertEqual(failed.returncode, 1)
+        failed = self.call('credentials-write', {'access_key': 'bad-new', 'secret_key': ''}, check=False)
+        self.assertEqual(json.loads(failed.stderr), {'error': 'credentials-invalid'})
         self.assertEqual(credential_file.read_bytes(), before)
-        self.call('credentials-merge', {'s3': {'access_key': 'fake-next', 'secret_key': 'fake-next'}, 'site': None})
-        saved = self.saved()
-        self.assertNotIn('session_token', saved)
-        self.assertEqual(saved['maintenance_probe'], site)
-        self.assertEqual(saved['archive_encryption'], namespace)
+        self.call('credentials-write', {'access_key': 'fake-next', 'secret_key': 'fake-next'})
+        self.assertEqual(self.saved(), {'access_key': 'fake-next', 'secret_key': 'fake-next', 'archive_encryption': namespace})
 
     def test_empty_key_map_serialization_survives_combined_credential_write(self):
         self.call('archive-key-generate')
         self.call('archive-key-discard-pending')
-        self.call('credentials-merge', {'s3': {'access_key': 'fake', 'secret_key': 'fake'}})
+        self.call('credentials-write', {'access_key': 'fake', 'secret_key': 'fake'})
         self.assertEqual(self.saved()['archive_encryption']['keys'], {})
         self.call('archive-key-generate')
         self.assertEqual(self.call('archive-key-status')['state'], 'pending')
@@ -185,10 +177,10 @@ class MergedBridgeTests(unittest.TestCase):
         namespace = self.saved()['archive_encryption']
         with (self.private / 'credentials.lock').open('r+b') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            process = subprocess.Popen([PHP, str(self.runner), str(ROOT), str(self.private), 'credentials-merge'],
+            process = subprocess.Popen([PHP, str(self.runner), str(ROOT), str(self.private), 'credentials-write'],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
-                process.stdin.write(json.dumps({'s3': {'access_key': 'fake', 'secret_key': 'fake'}}).encode())
+                process.stdin.write(json.dumps({'access_key': 'fake', 'secret_key': 'fake'}).encode())
                 process.stdin.flush()
                 with self.assertRaises(subprocess.TimeoutExpired):
                     process.wait(timeout=0.15)
@@ -226,7 +218,7 @@ class MergedRuntimeTests(unittest.TestCase):
     \Symfony\Component\Process\Process::$success = true;
     \Symfony\Component\Process\Process::$response = ['updated' => true, 'credentials_updated' => true];
     $result['saved'] = \Paymenter\Extensions\Others\Backups\Runtime::saveConfiguration([], [
-        's3' => ['access_key' => 'fake', 'secret_key' => ' fake secret '], 'site' => null,
+        'access_key' => 'fake', 'secret_key' => ' fake secret ',
     ]);
     $result['combined'] = array_values(array_filter(\Symfony\Component\Process\Process::$calls,
         static fn ($entry) => array_slice($entry[0], -2) === ['config', 'set']));
@@ -248,7 +240,6 @@ class MergedRuntimeTests(unittest.TestCase):
             combined_input = json.loads(result['combined'][0][1])
             self.assertEqual(combined_input['settings'], {})
             self.assertEqual(combined_input['credentials'], {'access_key': 'fake', 'secret_key': ' fake secret '})
-            self.assertIsNone(combined_input['maintenance_probe_credentials'])
             self.assertEqual(combined_input['_actor'], 42)
             self.assertEqual(combined_input['_database_connection']['connection']['driver'], 'mysql')
             self.assertEqual(result['schedule'], {'settings_version': 2})

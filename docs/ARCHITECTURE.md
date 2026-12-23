@@ -116,7 +116,7 @@ decrypt-and-verify implementation. Missing
 encryption setup never permits a plaintext fallback.
 
 Native setting rows contain nonsecrets only. Store access key, secret and session
-token and optional maintenance probe Basic credentials in a private file encrypted with the native Illuminate Encrypter/APP_KEY.
+token in a private file encrypted with the native Illuminate Encrypter/APP_KEY.
 The default native extension edit loads all setting values into browser state,
 including undeclared rows, so secrets must never be stored there. Custom secret
 fields are blank/write-only and reset after save. The page runs the shared
@@ -539,7 +539,7 @@ Records hold secret, source (`generated` or `passphrase`), fingerprint parameter
 creation time, state and an optional acknowledgement bound to that fingerprint.
 The private bridge envelope exposes it only as
 `archive_encryption_credentials`; ordinary output redacts the entire namespace.
-All credential mutations preserve S3 and maintenance-probe namespaces under
+All credential mutations preserve the S3 keys under
 the existing shared flock. Unreadable credentials are never replaced. Generate
 creates 32 random bytes as 64 lowercase hex characters; supplied passphrases
 preserve exact UTF-8, require 20 characters, forbid controls and cap at 1024

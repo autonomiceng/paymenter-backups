@@ -40,25 +40,6 @@ trait ManagesCredentials
         ])->statePath('s3Keys');
     }
 
-    public function siteAccessForm(Schema $schema): Schema
-    {
-        $saved = fn () => (bool) ($this->configuration()['saved_keys']['site'] ?? false);
-        return $schema->components([
-            Grid::make(['default' => 1, 'md' => 2])->schema([
-                TextInput::make('username')->label('Username')->helperText('Not your Paymenter login.')->maxLength(8192)->autocomplete('off')
-                    ->placeholder(fn () => $saved() ? 'Saved. Leave empty to keep.' : null)
-                    ->required(fn () => $this->siteRequired())->markAsRequired(false)
-                    ->rule('not_regex:/[:\x00-\x1f\x7f]/')->validationMessages(['not_regex' => 'The username can\'t contain ":" or control characters.', 'required' => 'Enter the username too.']),
-                TextInput::make('password')->label('Password')->password()->revealable(false)->maxLength(8192)->autocomplete('new-password')
-                    ->placeholder(fn () => $saved() ? 'Saved. Leave empty to keep.' : null)
-                    ->required(fn () => $this->siteRequired())->markAsRequired(false)
-                    ->validationMessages(['required' => 'Enter the password too.']),
-                Text::make('Enter the username and password again. They were cleared for security when the form updated.')->color('warning')->columnSpanFull()
-                    ->visible(fn () => $this->secretsCleared['site'] ?? false),
-            ]),
-        ])->statePath('siteAccess');
-    }
-
     public function encryptionForm(Schema $schema): Schema
     {
         return $schema->components([
@@ -97,32 +78,6 @@ trait ManagesCredentials
                     Notification::make()->title('S3 keys removed')->success()->send();
                 } catch (\Throwable $error) {
                     Notification::make()->title('S3 keys not removed')->danger()->body(Messages::error($error->getMessage()))->send();
-                }
-            });
-    }
-
-    /** Paymenter's own https origin, or null when its address is not https. */
-    private function httpsOrigin(): ?string
-    {
-        $origin = $this->configuration()['app_origin'] ?? null;
-        return is_string($origin) && str_starts_with($origin, 'https://') ? $origin : null;
-    }
-
-    public function removeSitePasswordAction(): Action
-    {
-        return Action::make('removeSitePassword')->label('Remove saved password')->color('danger')->link()
-            ->visible(fn () => $this->configuration()['saved_keys']['site'] ?? false)
-            ->requiresConfirmation()->modalHeading('Remove the saved site password?')
-            ->modalDescription('Full backups will check the site without it. Your web server\'s password isn\'t changed.')
-            ->modalSubmitActionLabel('Remove password')
-            ->action(function () {
-                $this->authorizeAction();
-                try {
-                    Runtime::credentials(['clear' => true], true);
-                    $this->overviewCache = null;
-                    Notification::make()->title('Site password removed')->success()->send();
-                } catch (\Throwable $error) {
-                    Notification::make()->title('Site password not removed')->danger()->body(Messages::error($error->getMessage()))->send();
                 }
             });
     }

@@ -50,7 +50,7 @@ final class Messages
         // Scheduling and admission
         'busy' => 'Another backup task was running. This one will try again next minute.',
         'config-changed' => 'Settings changed while you were saving. Open Settings again and re-enter your changes.',
-        'config-save-outcome-unknown' => 'The save couldn\'t be confirmed, so backups are paused. Refresh this page, check the saved settings, then re-enter or remove the S3 keys or site password you tried to change and save.',
+        'config-save-outcome-unknown' => 'The save couldn\'t be confirmed, so backups are paused. Refresh this page, check the saved settings, then re-enter or remove the S3 keys you tried to change and save.',
         'config-save-failed' => 'Setup didn\'t finish. Open Settings again and check what was saved.',
         'config-coordination-required' => 'Save couldn\'t lock the settings. Run the normal Save command again.',
         'config-save-incomplete' => 'Save didn\'t finish. Open Settings again and check your settings and keys.',
@@ -148,11 +148,6 @@ final class Messages
         'credentials-unreadable' => 'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep credentials.json. Replacing it can lose keys for earlier S3 backups.',
         'credentials-invalid' => 'Enter both access key ID and secret access key.',
         'credentials-save-failed' => 'The encrypted keys file couldn\'t be written. Check that the site user can write the data directory.',
-        'maintenance-probe-credentials-invalid' => 'Enter both username and password. The username can\'t contain ":".',
-        'maintenance-probe-origin-mismatch' => 'The saved site password is for a different App URL. Enter it again or remove it.',
-        'maintenance-probe-https-required' => 'A site password needs an https:// App URL.',
-        'maintenance-probe-http-saved' => 'App URL now uses http://, so the saved site password can\'t be sent. Full backups can\'t start. Remove the password or change App URL to https://.',
-        'maintenance-probe-origin-invalid' => 'App URL isn\'t a valid web address. Fix it in Paymenter\'s settings.',
         's3-credentials-required' => 'Add S3 keys in Settings, S3, to upload backups.',
 
         // Encryption
@@ -186,7 +181,6 @@ final class Messages
         'legacy-plaintext-delivery-blocked' => 'This unfinished upload isn\'t encrypted, and your settings require encryption. Trying again can\'t change that. Ask your server administrator to resolve the upload, or allow unencrypted uploads in Settings, S3.',
 
         // Capture
-        'maintenance-probe-failed' => 'The site didn\'t show Paymenter\'s maintenance page (HTTP 503) at App URL, so the full backup stopped. If your web server asks for a username and password, add them as the site password. Otherwise check App URL and any redirect, proxy or CDN in front of the site.',
         'maintenance-unsafe' => 'Full backups need Paymenter\'s standard maintenance mode, with no secret bypass URL or redirect. Run php artisan up, then try again.',
         'maintenance-driver-unsupported' => 'Full backups need file-based maintenance mode. Set APP_MAINTENANCE_DRIVER=file in .env.',
         'extension-files-changed' => 'Extension files changed during the copy. Keep extension files unchanged during backup. Scheduled backups try again at the next full backup time.',
@@ -786,13 +780,6 @@ final class Messages
             case 'process-state-uncertain':
                 return $item('A full backup didn\'t finish cleanly', 'The site may still be in maintenance mode. As the site user, see what needs fixing (this changes nothing):',
                     [['lead' => null, 'code' => 'paymenter_backups recover']], ['kind' => 'help', 'label' => 'Recovery steps', 'target' => 'command-line'], 'danger');
-            case 'maintenance-probe-failed':
-                return $item('Add your site password', 'The last full backup couldn\'t see the maintenance page. If your web server asks for a username and password, full backups need them.', [], $settings('Go to Settings', 'site-password'));
-            case 'maintenance-probe-http-saved':
-            case 'maintenance-probe-origin-mismatch':
-            case 'maintenance-probe-origin-invalid':
-            case 'maintenance-probe-https-required':
-                return $item('Check the site password', self::error($code), [], $settings('Go to Settings', 'site-password'));
             case 'billing-window-protected':
                 return $item('Waiting for the billing run', self::error($code), [], null, 'info');
             case 'job-lock-busy':

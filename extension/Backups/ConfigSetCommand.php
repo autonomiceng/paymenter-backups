@@ -128,8 +128,8 @@ final class ConfigSetCommand extends Command
                 return self::FAILURE;
             }
             $code = in_array($error->getMessage(), ['busy', 'config-coordination-required', 'config-save-incomplete', 'config-changed',
-                'config-save-outcome-unknown', 'credentials-unreadable', 'credentials-invalid', 'maintenance-probe-credentials-invalid',
-                'maintenance-probe-origin-invalid', 'maintenance-probe-origin-mismatch', 'installation-missing', 'installation-mismatch',
+                'config-save-outcome-unknown', 'credentials-unreadable', 'credentials-invalid',
+                'installation-missing', 'installation-mismatch',
                 'private-file-invalid', 'private-root-invalid', 'billing-settings-unreadable', 'extension-uninstalled',
                 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed',
                 'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported',

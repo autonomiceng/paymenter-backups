@@ -182,22 +182,19 @@ namespace Paymenter\Extensions\Others\Backups {
     class Backups { public function getConfig() { return []; } }
     class Runtime {
         public static function publishCredentialsWhileLocked($input, $root) {
-            if (in_array($input['s3']['_fixture_fail'] ?? null,
+            if (in_array($input['_fixture_fail'] ?? null,
                     ['database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed',
                      'database-driver-unsupported', 'private-pipe-required', 'application-unavailable', 'database-tls-unsupported',
                      'database-prefix-unsupported', 'unsupported-database', 'native-secret-row-refused',
                      'private-file-invalid', 'private-root-invalid', 'private-root-unavailable', 'document-roots-invalid',
                      'billing-settings-unreadable', 'installation-missing', 'installation-mismatch',
                      'extension-uninstalled', 'credentials-unreadable', 'credentials-invalid',
-                     'maintenance-probe-credentials-invalid', 'maintenance-probe-origin-invalid',
-                     'maintenance-probe-origin-mismatch', 'archive-key-change-busy'], true)) {
-                throw new \RuntimeException($input['s3']['_fixture_fail']);
+                     'archive-key-change-busy'], true)) {
+                throw new \RuntimeException($input['_fixture_fail']);
             }
             $saved = json_decode(file_get_contents($root . '/native-credentials.json'), true);
             if (!is_array($saved)) { throw new \RuntimeException('credentials-unreadable'); }
-            if (($input['s3'] ?? null) !== null) {
-                $saved = ($input['s3']['clear'] ?? false) === true ? (object) [] : $input['s3'];
-            }
+            $saved = ($input['clear'] ?? false) === true ? (object) [] : $input;
             file_put_contents($root . '/native-credentials.json', json_encode($saved));
         }
     }
@@ -331,8 +328,8 @@ class CoordinatedSaveTests(PrivateFixture):
     def bridge(self, args, verb='read', value=None):
         if verb == 'credentials-check':
             return {'valid': True}
-        if verb == 'credentials-merge':
-            self.credentials = value['s3'] or self.credentials
+        if verb == 'credentials-write':
+            self.credentials = value
             return {'ok': True}
         envelope = copy.deepcopy(self.envelope)
         envelope.update(schema_version=1, owner_uid=os.getuid(), private_root=str(self.state.root))
@@ -646,8 +643,7 @@ class CoordinatedSaveTests(PrivateFixture):
                  'private-file-invalid', 'private-root-invalid', 'private-root-unavailable', 'document-roots-invalid',
                  'billing-settings-unreadable', 'installation-missing', 'installation-mismatch',
                  'extension-uninstalled', 'credentials-unreadable', 'credentials-invalid',
-                 'maintenance-probe-credentials-invalid', 'maintenance-probe-origin-invalid',
-                 'maintenance-probe-origin-mismatch', 'archive-key-change-busy')
+                 'archive-key-change-busy')
         for code in codes:
             with self.subTest(code=code):
                 self.rows_file.write_text(json.dumps({'rows': {
@@ -912,19 +908,17 @@ class CoordinatedSaveTests(PrivateFixture):
             with self.subTest(file=path.name):
                 self.assertEqual(after[path], before[path])
 
-    def test_explicit_clearing_requires_every_uncertain_credential_group(self):
+    def test_explicit_clearing_resolves_an_uncertain_credential_save(self):
         guard = self.state.root / 'config-save.json'
-        atomic_json(guard, {'schema_version': 1, 's3_requested': True, 'site_requested': True})
+        atomic_json(guard, {'schema_version': 1, 's3_requested': True})
         before_guard = guard.read_bytes()
         with self.assertRaisesRegex(BackupError, 'config-save-outcome-unknown'):
-            cli.set_config(self.args, self.state, {'settings': {}, 'credentials': {'clear': True}})
+            cli.set_config(self.args, self.state, {'settings': {}})
         self.assertEqual(guard.read_bytes(), before_guard)
         self.assertEqual(self.credentials['access_key'], 'fake-old')
         self.assertEqual(self.rows()['audits'], [])
-        result = cli.set_config(self.args, self.state, {'settings': {}, 'credentials': {'clear': True},
-            'maintenance_probe_credentials': {'clear': True}})
+        result = cli.set_config(self.args, self.state, {'settings': {}, 'credentials': {'clear': True}})
         self.assertTrue(result['credentials_updated'])
-        self.assertTrue(result['maintenance_probe_credentials_updated'])
         self.assertEqual(self.credentials, {})
         self.assertFalse(guard.exists())
 

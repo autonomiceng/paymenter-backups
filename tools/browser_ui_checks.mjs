@@ -340,13 +340,11 @@ try {
       assert(functionText && functionText.includes('"$@"'), 'Shell function argument quoting missing');
       return {commands: await commands.count(), clipboardVerified: true, actualKeyboardAndClickCopy: true};
     });
-    await check('help stays inline and the retired site password section stays absent', async () => {
+    await check('help stays inline', async () => {
       for (const viewport of [{width:1440,height:1000}, {width:390,height:844}]) {
         const client = await login(metadata.admin_email, viewport); await load(client, 'Settings');
         assert.equal(await client.getByRole('button', {name: /^Help for /}).count(), 0, 'A field still opens a help dialog');
         assert.equal(await client.getByLabel('Backup folder', {exact:true}).count(), 1);
-        const heading = client.getByRole('heading', {name:'Site password (HTTP Basic)',exact:true});
-        assert.equal(await heading.count(), 0, 'Obsolete Site password section rendered');
         await shot(client, viewport.width < 640 ? 'mobile-settings-inline-help' : 'desktop-settings-inline-help');
         await client.context().close();
       }
@@ -490,11 +488,6 @@ try {
       assert.equal(await page.getByText('Keys saved.', {exact: true}).isVisible(), false, 'Keys remain configured after removal');
       // Turn uploads off again so later phases start from local storage.
       await load(page, 'Settings'); await checked(page, field(page, 'upload_s3'), false); await visible(field(page, 's3_bucket'), false); await save(page);
-      // Online capture retired the Site password section for every application URL.
-      await load(page, 'Settings');
-      const heading = page.getByRole('heading', {name:'Site password (HTTP Basic)',exact:true});
-      assert.equal(await heading.count(), 0, 'Obsolete Site password section rendered');
-      assert.equal(await page.locator('[id="siteAccessForm.username"]').count(), 0, 'Obsolete Site password form rendered');
     });
   }
   if (phase === 'secrets' || phase === 'recovery' || phase === 'all') {

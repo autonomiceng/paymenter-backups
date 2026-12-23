@@ -141,9 +141,8 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
                         "    except BlockingIOError: pass\n"
                         "    else: raise AssertionError('backup lost its job lock')\n"
                         f"with open({str(count)!r},'a') as stream: stream.write('dump\\n')\n")
-        # Maintenance driver/probe settings are no longer capture prerequisites.
+        # The maintenance driver is no capture prerequisite.
         self.envelope["framework"]["maintenance_driver"] = "cache"
-        self.envelope["maintenance_probe_credentials"] = {"origin": "https://old.invalid"}
         journal = capture(self.state, self.envelope)
         self.assertTrue(journal["local_complete"])
         self.assertEqual(count.read_text(), "dump\n")
