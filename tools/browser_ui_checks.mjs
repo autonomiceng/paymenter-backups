@@ -344,7 +344,7 @@ try {
       for (const viewport of [{width:1440,height:1000}, {width:390,height:844}]) {
         const client = await login(metadata.admin_email, viewport); await load(client, 'Settings');
         assert.equal(await client.getByRole('button', {name: /^Help for /}).count(), 0, 'A field still opens a help dialog');
-        assert.equal(await client.getByLabel('Backup folder', {exact:true}).count(), 1);
+        assert.equal(await field(client, 'local_path').and(client.getByLabel(/\S/)).count(), 1);
         await shot(client, viewport.width < 640 ? 'mobile-settings-inline-help' : 'desktop-settings-inline-help');
         await client.context().close();
       }
@@ -401,7 +401,9 @@ try {
         await field(page, 's3_endpoint').fill(invalid === 'endpoint' ? 'http://fake.example.invalid?query=bad' : 'https://fake.example.invalid');
         await field(page, 's3_prefix').fill(invalid === 'prefix' ? '../wrong' : 'fixture');
         await setToggle(page, field(page, 's3_encryption'), false);
-        await page.getByRole('checkbox', {name: 'I understand backups in S3 won\'t be encrypted', exact: true}).setChecked(invalid !== 'acknowledgement');
+        await field(page, 'plaintext_offsite_acknowledged')
+          .and(page.getByRole('checkbox', {name: "I understand backups in S3 won't be encrypted", exact: true}))
+          .setChecked(invalid !== 'acknowledgement');
         await save(page); await unchanged(before);
         assert.match(await page.locator('main').innerText(), /https:\/\/ API URL|can't contain|Confirm this/i);
       }
@@ -426,7 +428,7 @@ try {
         await uploadToS3(page);
         await selectedOption(page, field(page,'s3_retention_policy_database'), policy);
         await field(page,'s3_bucket').fill('fake-browser-bucket'); await setToggle(page, field(page, 's3_encryption'), false);
-        await page.getByRole('checkbox',{name:'I understand backups in S3 won\'t be encrypted',exact:true}).check();
+        await field(page, 'plaintext_offsite_acknowledged').check();
         await field(page,key).fill('0'); await save(page); await unchanged(before);
         assert.match(await page.locator('main').innerText(),/at least 1|greater than zero/i);
       }
@@ -444,7 +446,7 @@ try {
       }
       await field(page, 's3_bucket').fill('fake-browser-bucket');
       await setToggle(page, field(page, 's3_encryption'), false);
-      await page.getByRole('checkbox', {name: 'I understand backups in S3 won\'t be encrypted', exact: true}).check();
+      await field(page, 'plaintext_offsite_acknowledged').check();
       const access = page.locator('[id="s3KeysForm.access_key"]'); const secret = page.locator('[id="s3KeysForm.secret_key"]');
       const canary = 'FAKE-BROWSER-SECRET-CANARY-42'; await access.fill(canary);
       await selectedOption(page, field(page, 's3_retention_policy_full'), 'count');
@@ -767,14 +769,17 @@ try {
       const retrieve = await newRequest(before, 'retrieve'); const runId = retrieve.arguments.run_id; assert.equal(runId, captureId);
       await assert.rejects(stat(await archivePath(runId)), {code:'ENOENT'});
       await control('worker', ['--request-id', retrieve.request_id]); await load(page);
-      assert.equal((await requests()).find(item => item.request_id === retrieve.request_id).status, 'complete');
+      const retrieved = (await requests()).find(item => item.request_id === retrieve.request_id);
+      assert.equal(retrieved.status, 'complete');
       const link = page.locator(`a[href$="/${runId}"]`); await link.waitFor();
       const downloading = page.waitForEvent('download'); void downloading.catch(() => {}); await link.click();
       const download = await downloading; assert.equal(await download.failure(), null);
       const file = path.join(output, 's3-retrieved.tar.gz'); await download.saveAs(file);
       assert.deepEqual(await readFile(file), await readFile(await archivePath(runId)));
       await menu(page, await findRow(page, runId), 'Details');
-      assert.match(await page.locator('.fi-modal.fi-modal-open').innerText(), /Downloaded copy kept until/);
+      const deadlines = await page.locator('.fi-modal.fi-modal-open time[datetime]:visible')
+        .evaluateAll(times => times.map(time => Date.parse(time.dateTime)));
+      assert(deadlines.includes(Math.floor(retrieved.result.download_available_until) * 1000), 'Details omit the retrieved copy expiry');
       await shot(page, 's3-retrieved-details'); await closeDialog(page);
       await load(page, 'Settings'); await field(page, 'retention_keep_database').fill('1');
       await selectedOption(page, field(page, 's3_retention_policy_database'), 'count');

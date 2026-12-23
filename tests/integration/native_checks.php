@@ -170,6 +170,8 @@ if ($mode === 'upload') {
         $items = takeFixtureNotifications();
         return array_map(static fn ($item) => ['status' => $item['status'] ?? null, 'title' => $item['title'] ?? '', 'body' => (string) ($item['body'] ?? '')], $items);
     };
+    $repairDisclosed = static fn (string $key) => array_filter($notices(), static fn ($n) =>
+        $n['status'] === 'warning' && str_contains($n['body'], Paymenter\Extensions\Others\Backups\Settings::name($key))) !== [];
     $partials = fn ($livewire) => html_entity_decode(implode("\n", $livewire->effects['partials'] ?? []));
     $text = fn ($livewire) => html_entity_decode($livewire->html());
     $bridgeRead = function () use ($process) { $process->mustRun(); return json_decode($process->getOutput(), true, 32, JSON_THROW_ON_ERROR); };
@@ -250,7 +252,7 @@ if ($mode === 'upload') {
     $record->settings()->where('key', 'retention_keep_full')->update(['value' => 'malformed-fixture']);
     $save([]);
     check((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === Paymenter\Extensions\Others\Backups\Settings::DEFAULTS['retention_keep_full'], 'Saving defaults did not repair malformed native row');
-    check(array_filter($notices(), static fn ($n) => $n['status'] === 'warning' && str_contains($n['body'], Paymenter\Extensions\Others\Backups\Settings::LABELS['retention_keep_full'][0])) !== [], 'Malformed row repair was not disclosed');
+    check($repairDisclosed('retention_keep_full'), 'Malformed row repair was not disclosed');
     $record->settings()->where('key', 'retention_keep_full')->update(['value' => $originalKeep]);
     // Hidden malformed JSON still reaches authoritative config validation and repair.
     $hiddenOriginal = $record->settings()->whereIn('key', ['full_weekdays', 'full_schedule'])->pluck('value', 'key')->all();
@@ -267,7 +269,7 @@ if ($mode === 'upload') {
     check($invalidEngine->getExitCode() !== 0 && str_contains($invalidEngine->getOutput() . $invalidEngine->getErrorOutput(), 'config-invalid'), 'Malformed weekdays did not refuse ordinary engine validation');
     $hiddenRepair = $save([]);
     check($hiddenRepair->instance()->getErrorBag()->isEmpty() && $record->settings()->where('key', 'full_weekdays')->value('value') === '[6]', 'Saving defaults did not repair hidden malformed weekdays');
-    check(array_filter($notices(), static fn ($n) => str_contains($n['body'], 'Full backup days')) !== [], 'Malformed weekday repair was not disclosed');
+    check($repairDisclosed('full_weekdays'), 'Malformed weekday repair was not disclosed');
     foreach ($hiddenOriginal as $key => $value) { $record->settings()->where('key', $key)->update(['value' => $value]); }
 
     // Engine-matching field rules refuse before any native write.
@@ -465,7 +467,9 @@ if ($mode === 'upload') {
     // The real upstream lifecycle page cannot edit configuration, even with forged state.
     $native = Livewire\Livewire::test(App\Admin\Resources\ExtensionResource\Pages\EditExtension::class, ['record' => $record->getRouteKey()]);
     check(!str_contains($native->html(), 'CREDENTIAL-CANARY'), 'native editor secret leak');
-    check(!str_contains($native->html(), 'Full backup days') && !str_contains($native->html(), 'Legacy: automatic backups'), 'native duplicate settings returned');
+    foreach ($native->instance()->form->getFlatFields() as $field) {
+        check(!str_starts_with($field->getName(), 'settings.') || $field->getName() === 'settings.backup_settings', 'native duplicate settings returned');
+    }
     // The native card only links to the Backups page; it is not a setting and Save never stores it.
     $pointer = (new Paymenter\Extensions\Others\Backups\Backups)->getConfig();
     check(count($pointer) === 1 && $pointer[0]['name'] === 'backup_settings' && $pointer[0]['type'] === 'placeholder', 'Native settings card is not a single pointer');
