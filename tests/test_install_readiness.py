@@ -184,6 +184,21 @@ class InstallReadinessTests(PrivateFixture):
         with self.assertRaisesRegex(BackupError, 'private-state-permissions'):
             commissioning.require_ready(self.state, self.envelope, ['database'])
 
+    def test_read_only_backup_folder_ends_local_pass_for_both_entry_points(self):
+        from paymenter_backups import requests
+        load = lambda: self.envelope
+        requests.terminal_destination_test(self.state, load)
+        self.assertEqual(self.check(False)['storage_test']['state'], 'passed')
+        queued = requests.create(self.state, 'destination-test')
+        with patch('paymenter_backups.storage.atomic_json', side_effect=OSError(30, 'read-only')):
+            with self.assertRaisesRegex(BackupError, 'destination-probe-failed'):
+                requests.terminal_destination_test(self.state, load)
+            self.assertEqual(self.check(False)['storage_test']['state'], 'failed')
+            self.assertEqual(requests.read_request(self.state, queued['request_id'])['status'], 'pending')
+            atomic_json(requests.path(self.state, queued['request_id']), dict(queued, status='launching'))
+            result = requests.worker(self.state, self.envelope, queued['request_id'])
+            self.assertEqual((result['status'], result['error']), ('failed', 'destination-probe-failed'))
+
     def test_failed_terminal_retest_ends_a_passing_storage_test(self):
         from paymenter_backups import requests
         self.remote()

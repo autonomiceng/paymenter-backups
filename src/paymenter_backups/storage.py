@@ -20,8 +20,8 @@ CONTENT_ERRORS = frozenset(("archive-integrity-failed", "archive-unreadable", "a
                             "archive-manifest-mismatch", "archive-payload-mismatch"))
 DAMAGED = CONTENT_ERRORS | {"remote-copy-damaged", "remote-archive-size-mismatch", "remote-archive-checksum-mismatch",
                             "remote-object-too-large", "remote-descriptor-invalid"}
-# A Get can stop for this server's own space, which says nothing about the copy.
-LOCAL = frozenset(("local-byte-budget-exceeded", "disk-reserve-exceeded", "local-storage-not-ready"))
+# Local space and key failures say nothing about the S3 copy.
+LOCAL = frozenset(("local-byte-budget-exceeded", "disk-reserve-exceeded", "local-storage-not-ready", "archive-key-unavailable"))
 
 
 def absent(error):
@@ -586,14 +586,16 @@ def destination_test(state, envelope, envelope_loader=None, locked=False):
 def _destination_test(state, envelope):
     if envelope["settings"]["destination"] == "local":
         from .engine import destination
-        directory = destination(state, envelope)
-        probe = directory / (".probe-" + uuid.uuid4().hex)
         try:
-            atomic_json(probe, {"installation_uuid": state.uuid})
-            if read_json(probe)["installation_uuid"] != state.uuid:
-                raise BackupError("destination-probe-failed")
-        finally:
-            probe.unlink(missing_ok=True)
+            probe = destination(state, envelope) / (".probe-" + uuid.uuid4().hex)
+            try:
+                atomic_json(probe, {"installation_uuid": state.uuid})
+                if read_json(probe)["installation_uuid"] != state.uuid:
+                    raise BackupError("destination-probe-failed")
+            finally:
+                probe.unlink(missing_ok=True)
+        except OSError:
+            raise BackupError("destination-probe-failed") from None
         return {"destination": "local", "destination_id": destination_id(state, envelope), "verified": True}
     if encryption.enabled(envelope):
         return remote_artifacts.destination_test(state, envelope)
