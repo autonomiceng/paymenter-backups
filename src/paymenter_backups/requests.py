@@ -549,9 +549,9 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
             raise
         item["status"] = "deferred" if error.code in TRANSIENT_ERRORS else "failed"
         if item["action"] == "deliver":
-            # Another try can't repair a copy S3 answered for, or reach a destination that changed.
+            # Another try can't repair a copy S3 answered for, reach a destination that changed or bring back a deleted backup.
             answered = error.code.startswith("remote-") and remote_state(error.code) in ("missing", "damaged")
-            item["status"] = "failed" if answered or error.code == "delivery-destination-changed" else "deferred"
+            item["status"] = "failed" if answered or error.code in ("delivery-destination-changed", "artifact-deleted") else "deferred"
         elif item["action"] == "run" and error.code in CAPTURE_RETRY_ERRORS and item.get("capture_attempts", 0) < CAPTURE_ATTEMPTS:
             item["status"] = "deferred"
         if item["action"] == "run" and item.get("slot") and error.code == "extension-files-changed":

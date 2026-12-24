@@ -115,6 +115,19 @@ class UploadDestination(unittest.TestCase):
         self.assertEqual((old['local_complete'], os.path.exists(old['archive_path']), self.upload_state('old')), (False, False, (None, False, [])))
         self.assertTrue(artifacts.journal(self.state, 'newer')['local_complete'])
 
+    def test_upload_whose_backup_was_deleted_first_ends(self):
+        from paymenter_backups import requests
+        from paymenter_backups.engine import verify
+        self.archive('survivor')
+        with self.state.lock():
+            verify(self.state, 'survivor', record=True)
+        self.archive('gone')
+        waiting = requests.create(self.state, action='deliver', arguments={'run_id': 'gone'})
+        with patch.object(requests, 'list_requests', return_value=[]):  # The delete looked before the upload was queued.
+            retention.delete_run(self.state, self.envelope, 'gone', location='local')
+        ended = self.work(waiting)
+        self.assertEqual((ended['status'], ended['error']), ('failed', 'artifact-deleted'))
+
     def test_upload_again_after_cancel_sends_what_was_already_prepared(self):
         from paymenter_backups import requests
         self.s3.fail = '.recovery.json.gpg'
