@@ -91,7 +91,7 @@ if ($input['case'] === 'health') {
     echo json_encode($call('queueLine'));
 } elseif ($input['case'] === 'details') {
     $run = ['run_id' => 'fixture-ready', 'status' => 'ready', 'mode' => 'database-online', 'created_at' => null, 'finished_at' => null, 'verified_at' => null,
-            'remote' => 'none', 'local' => true, 'size' => 128, 'download' => 'ready'];
+            'remote' => 'none', 'in_s3' => false, 's3_usable' => false, 'local' => true, 'size' => 128, 'download' => 'ready'];
     $record = ['__key' => 'fixture-ready', 'kind' => 'run', 'run_id' => 'fixture-ready', 'run' => $run, 'origin' => 'Staff'];
     foreach ($page->table(Filament\Tables\Table::make($page))->getRecordActions() as $group) {
         if ($group instanceof Filament\Actions\ActionGroup) {
@@ -162,7 +162,7 @@ if ($input['case'] === 'health') {
     echo json_encode(trim($value->word."\n".$value->sub));
 } elseif ($input['case'] === 'hints') {
     $record = ['__key' => 'fixture-run', 'kind' => 'run', 'run_id' => 'fixture-run', 'origin' => 'Staff', 'run' => ['run_id' => 'fixture-run',
-        'status' => 'ready', 'mode' => 'full-quiesced', 'created_at' => null, 'finished_at' => null, 'verified_at' => null, 'remote' => 'none', 'local' => true, 'size' => 1, 'download' => 'ready']];
+        'status' => 'ready', 'mode' => 'full-quiesced', 'created_at' => null, 'finished_at' => null, 'verified_at' => null, 'remote' => 'none', 'in_s3' => false, 's3_usable' => false, 'local' => true, 'size' => 1, 'download' => 'ready']];
     $hints = [];
     $tip = new ReflectionMethod(Paymenter\Extensions\Others\Backups\Panel\Row::class, 'tip');
     foreach ($panelRows([$call('scheduleSection'), $call('storageSection')]) as $label => $row) {
@@ -223,8 +223,15 @@ endforeach;
 '''
 
 
+def published(run):
+    """A run written by hand, with what the engine says about its S3 copy."""
+    return {**run, **presentation.s3_copy(run.get('remote', 'none'))}
+
+
 def pages(test, inputs):
     """One result per input, from one PHP process."""
+    inputs = [{**item, **{name: published(item[name]) if name == 'run' else [published(run) for run in item[name]]
+                          for name in ('run', 'runs') if name in item}} for item in inputs]
     result = subprocess.run([os.environ['PHP_BINARY'], '-r', PHP, os.environ['PAYMENTER_TEST_APP'], str(ROOT)], input=json.dumps(inputs), capture_output=True, text=True)
     test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
     results = [json.loads(line) for line in result.stdout.splitlines()]

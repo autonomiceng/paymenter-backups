@@ -773,7 +773,7 @@ PHP;
         testCheck($action instanceof Filament\Actions\Action, 'Native Delete action is missing');
         $runId = 'test-delete-gate';
         $action->record(['__key' => $runId, 'key' => $runId, 'kind' => 'run', 'run_id' => $runId, 'created_at' => time(),
-            'run' => ['mode' => 'database-online', 'status' => 'ready', 'local' => true, 'remote' => 'changed', 'size' => 1024]]);
+            'run' => ['mode' => 'database-online', 'status' => 'ready', 'local' => true, 'remote' => 'changed', 'in_s3' => false, 's3_usable' => false, 'size' => 1024]]);
         $action->nestingIndex(0);
         $instance->mountedActions = [['name' => 'delete', 'arguments' => [], 'context' => ['table' => true, 'recordKey' => $runId],
             'data' => ['location' => 'local']]];

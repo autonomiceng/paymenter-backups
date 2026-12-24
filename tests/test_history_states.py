@@ -9,6 +9,8 @@ import subprocess
 import sys
 import unittest
 
+from paymenter_backups.presentation import s3_copy
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PHP = os.environ.get('PAYMENTER_BACKUPS_TEST_PHP') or shutil.which('php')
 
@@ -24,6 +26,8 @@ def run(run_id, **changes):
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
     def output(self, runs, requests=(), details=None, uploads=True, settings=None, search=None, direction=None, **more):
+        # Each run says what the engine says about its S3 copy.
+        runs = [dict(item, **s3_copy(item['remote'])) for item in runs]
         overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {}, **more)
         result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
                                 input=json.dumps(dict(overview=overview, details=details, search=search, direction=direction)),

@@ -181,7 +181,6 @@ trait BuildsHistoryTable
     public function table(Table $table): Table
     {
         $isRun = static fn (array $record) => $record['kind'] === 'run';
-        $inS3 = static fn (array $record) => in_array($record['run']['remote'] ?? null, ['delivered', 'present', 'archive-key-unavailable'], true);
         return $table
             ->description(fn () => $this->hasActiveWork() ? 'Updates every 5 seconds while a backup runs' : null)
             ->records(function (int|string $page, int|string $recordsPerPage, ?string $search, ?string $sortColumn = null, ?string $sortDirection = null) {
@@ -262,7 +261,7 @@ trait BuildsHistoryTable
                         ->action(fn (array $record) => $this->queue('verify', ['run_id' => $record['run_id']], 'Verification queued')),
                     Action::make('copy')->label('Upload to S3')->icon('ri-upload-cloud-2-line')
                         // A new upload never replaces an encrypted copy, so it can't repair one or move one out of an old folder.
-                        ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$inS3($record)
+                        ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$record['run']['in_s3']
                             && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
                             && !in_array($record['run']['remote'], ['failed', 'scope-changed'], true) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
@@ -287,9 +286,9 @@ trait BuildsHistoryTable
                             // A choice appears only when the backup is in more than one place.
                             Radio::make('location')->label('Delete from')->inline()->required()->live()
                                 ->options($places = array_filter([
-                                    'all' => $record['run']['local'] && $inS3($record) ? 'This server and S3' : null,
+                                    'all' => $record['run']['local'] && $record['run']['in_s3'] ? 'This server and S3' : null,
                                     'local' => $record['run']['local'] ? 'This server' : null,
-                                    's3' => !$record['run']['local'] || $inS3($record) ? 'S3' : null,
+                                    's3' => !$record['run']['local'] || $record['run']['in_s3'] ? 'S3' : null,
                                 ]))
                                 ->visible(count($places) > 1)
                                 ->rule('in:all,local,s3'),
@@ -343,8 +342,7 @@ trait BuildsHistoryTable
 
     private function defaultDeletionLocation(array $record): string
     {
-        return $record['run']['local'] && in_array($record['run']['remote'], ['delivered', 'present'], true)
-            ? 'all' : ($record['run']['local'] ? 'local' : 's3');
+        return $record['run']['local'] && $record['run']['s3_usable'] ? 'all' : ($record['run']['local'] ? 'local' : 's3');
     }
 
     private function currentDeletionLocation(array $record): string
@@ -418,14 +416,14 @@ trait BuildsHistoryTable
             $state = match (true) {
                 $keepsHere => ($run['awaits_upload'] ?? false) ? Messages::WAIT_FOR_UPLOAD : Messages::deletedAfter($local, $type),
                 ($run['local_download_until'] ?? 0) > time() => Messages::DOWNLOADED_COPY,
-                !$automatic && in_array($run['remote'], ['delivered', 'present'], true) => Messages::VERIFY_BEFORE_CLEANUP,
+                !$automatic && $run['s3_usable'] => Messages::VERIFY_BEFORE_CLEANUP,
                 default => Messages::WAIT_FOR_S3,
             };
             $rows[] = Sheet::row(TextEntry::make('d_keep_local')->label('This server')->state($state)
                 ->belowContent($below('Or delete it yourself from the row menu.')),
                 [$this->link('detailsKeepLocal', 'Change', $this->settingsUrl('storage'))]);
         }
-        if (in_array($run['remote'], ['delivered', 'present'], true)) {
+        if ($run['s3_usable']) {
             $policy = $values['s3_retention_policy_' . $kind] ?? 'local-count';
             $state = match ($policy) {
                 'count' => Messages::deletedAfter((int) ($values['s3_retention_keep_' . $kind] ?? 0), $type),
@@ -464,7 +462,7 @@ trait BuildsHistoryTable
         $took = $this->took($run);
         $format = Messages::remoteFormat($run['remote_format'] ?? null, $run['key_short'] ?? null);
         $s3 = match (true) {
-            in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
+            $run['s3_usable'] => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
             $run['remote'] !== 'none' => [Messages::s3State($run), Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],

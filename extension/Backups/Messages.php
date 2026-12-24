@@ -606,13 +606,13 @@ final class Messages
     public static function location(array $run): string
     {
         if (!$run['local']) {
-            return $run['status'] === 'deleted' ? '—' : match ($run['remote']) {
-                'delivered', 'present', 'damaged', 'archive-key-unavailable' => 'S3',
-                'scope-changed' => 'Old S3 folder', 'unbound' => 'S3 (unchecked)', default => '—',
+            return match (true) {
+                $run['status'] === 'deleted' => '—',
+                $run['in_s3'], $run['remote'] === 'damaged' => 'S3',
+                default => match ($run['remote']) { 'scope-changed' => 'Old S3 folder', 'unbound' => 'S3 (unchecked)', default => '—' },
             };
         }
-        return match ($run['remote']) {
-            'delivered', 'present', 'archive-key-unavailable' => 'This server, S3',
+        return $run['in_s3'] ? 'This server, S3' : match ($run['remote']) {
             'damaged' => 'This server (S3 copy damaged)',
             'scope-changed' => 'This server, old S3 folder', 'unbound' => 'This server, S3 (unchecked)',
             default => 'This server',

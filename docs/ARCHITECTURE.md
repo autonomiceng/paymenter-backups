@@ -696,7 +696,9 @@ runs[]: existing fields plus remote_format:plaintext-v1|
         ciphertext_size:number|null, remote_verification_level:string|null,
         remote_error:string|null (why the last S3 check failed),
         staging_removal_pending:boolean, staging_removal_error:string|null,
-        awaits_upload:boolean (a copy here that cleanup leaves until it is in S3)
+        awaits_upload:boolean (a copy here that cleanup leaves until it is in S3),
+        in_s3:boolean (a copy is in S3), s3_usable:boolean (and it can be used
+        as it is; false while its recovery key is not on this server)
 ```
 
 `configuration.destination` and `admission` remain. V1 retains singleton
