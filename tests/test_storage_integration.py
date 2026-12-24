@@ -127,6 +127,7 @@ class EncryptedStorageTests(PrivateFixture):
         missing = row()
         self.assertIsNone(missing['download'])
         self.assertEqual(missing['remote_error'], 'archive-key-unavailable')
+        self.assertEqual((missing['in_s3'], missing['s3_usable']), (True, False))
         before = self.item('away')
         with self.state.lock(), self.assertRaisesRegex(BackupError, 'archive-key-unavailable'):
             engine.verify(self.state, 'away', record=True, envelope=self.envelope)
@@ -134,7 +135,7 @@ class EncryptedStorageTests(PrivateFixture):
         self.assertEqual(row()['remote'], 'archive-key-unavailable')
         self.assertEqual(retrieval.retrieve_plan(self.state, self.envelope, 'away')['refusal'], 'archive-key-unavailable')
         keys[self.fingerprint] = self.key
-        self.assertEqual(row()['download'], 'retrieve')
+        self.assertEqual((row()['download'], row()['in_s3'], row()['s3_usable']), ('retrieve', True, True))
 
     def test_expired_encrypted_retrieval_needs_key_and_ordinary_delete_stays_guarded(self):
         archive, _ = self.backup('only', deliver=True)

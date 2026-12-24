@@ -380,12 +380,12 @@ def _retention(state, envelope, execute, local_only, mode=None):
     # Presence observations repair lifecycle-stale discovery. Full archive
     # proof is reserved for removal candidates and the survivor they rely on.
     good_remote = next((item for item in remote if not item.get("remote_delete_intent")
-                        and (item.get("remote_observation") or {}).get("status") in ("delivered", "present")), None)
+                        and storage.found((item.get("remote_observation") or {}).get("status"))), None)
     if not local_only and settings["destination"] == "s3" and any(storage.scope_matches(state, envelope, item) for item in items):
         s3 = storage.client(envelope)
         pointer = storage.prefix(state, envelope) + "lastmanifest.json"
         try:
-            overall = next((run for run in available_runs(state) if run.get("remote_delivered") and storage.scope_matches(state, envelope, run) and not artifacts.deleting(run) and (run.get("remote_observation") or {}).get("status") in ("delivered", "present")), None)
+            overall = next((run for run in available_runs(state) if run.get("remote_delivered") and storage.scope_matches(state, envelope, run) and not artifacts.deleting(run) and storage.found((run.get("remote_observation") or {}).get("status"))), None)
             if overall:
                 storage.publish_pointer(state, s3, overall)
             elif not any(item.get("remote_delivered") and storage.scope_matches(state, envelope, item)
@@ -438,7 +438,7 @@ def _retention(state, envelope, execute, local_only, mode=None):
             state.save(item)
     if not local_only and settings["destination"] == "s3" and any(storage.scope_matches(state, envelope, item) for item in items):
         refreshed = [item for item in available_runs(state) if item.get("remote_delivered") and storage.scope_matches(state, envelope, item)
-                     and not item.get("remote_delete_intent") and (item.get("remote_observation") or {}).get("status") in ("delivered", "present")]
+                     and not item.get("remote_delete_intent") and storage.found((item.get("remote_observation") or {}).get("status"))]
         try:
             if refreshed:
                 storage.publish_pointer(state, s3, refreshed[0])

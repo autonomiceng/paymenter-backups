@@ -14,7 +14,7 @@ PHP = os.environ.get('PAYMENTER_BACKUPS_TEST_PHP') or shutil.which('php')
 class HistorySearch(unittest.TestCase):
     def table(self, search=None, page=1, deleted=False):
         runs = [dict(run_id=f'backup-{i:02}', request_id=None, created_at=i, mode='database-online',
-                     status='ready', download='ready', remote='delivered', local=True, size=4096)
+                     status='ready', download='ready', remote='delivered', in_s3=True, s3_usable=True, local=True, size=4096)
                 for i in range(60)]
         runs[2].update(status='damaged', download='verify', verification_error='archive-changed')
         runs[3].update(status='deleted', deletion_reason='manual')

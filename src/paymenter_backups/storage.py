@@ -135,6 +135,11 @@ def owned_manifest(state, item):
     return manifest
 
 
+def found(status):
+    """Whether a check's result says the S3 copy is there: read in full ("delivered") or seen by its sizes ("present")."""
+    return status in ("delivered", "present")
+
+
 def remote_readiness(state, envelope, item):
     if not item.get("remote_delivered"):
         return "none"
@@ -145,7 +150,7 @@ def remote_readiness(state, envelope, item):
     observation = item.get("remote_observation") or {}
     status = observation.get("status", "delivered")
     remote = item["remote"]
-    if envelope is not None and status in ("delivered", "present") and remote.get("format") == encryption.FORMAT:
+    if envelope is not None and found(status) and remote.get("format") == encryption.FORMAT:
         keys = (envelope.get("archive_encryption_credentials") or {}).get("keys") or {}
         if remote.get("key_fingerprint") not in keys:
             return "archive-key-unavailable"

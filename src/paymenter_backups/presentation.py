@@ -17,7 +17,7 @@ from .engine import plan, storage_usage
 from .process import process_identity
 from .requests import ACTIVE, iter_evidence, list_requests, next_slot
 from .retention import awaits_upload
-from .storage import destination_test_binding, destination_test_current, destination_test_matches
+from .storage import destination_test_binding, destination_test_current, destination_test_matches, found, remote_readiness
 
 SAFE_CODE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -59,6 +59,15 @@ def run_status(item, active_runs):
     return "running" if alive(item) else "interrupted"
 
 
+def s3_copy(remote):
+    """What a run entry says about its S3 copy, from its S3 state: there at all, and usable as it is.
+
+    A copy whose recovery key is not on this server is in S3 and can't be used.
+    """
+    usable = found(remote)
+    return {"in_s3": usable or remote == "archive-key-unavailable", "s3_usable": usable}
+
+
 def run_entry(state, item, active_runs, envelope=None):
     status = run_status(item, active_runs)
     entry = {"run_id": item["run_id"], "created_at": number(item.get("created_at")),
@@ -69,7 +78,7 @@ def run_entry(state, item, active_runs, envelope=None):
              "verified_at": None, "verification_source": None,
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id")),
-             "awaits_upload": False}
+             "awaits_upload": False, "in_s3": False, "s3_usable": False}
     remote = item.get("remote") or item.get("delivery_intent") or {}
     from . import remote_artifacts
     try:
@@ -100,16 +109,15 @@ def run_entry(state, item, active_runs, envelope=None):
     if entry["size"] is None and isinstance(intent, dict):
         entry["size"] = number(((intent.get("manifest") or {}).get("archive") or {}).get("size"))
     if item.get("remote_delivered"):
-        from .storage import remote_readiness
         entry["remote"] = code(remote_readiness(state, envelope, item))
+        entry.update(s3_copy(entry["remote"]))
         entry["remote_error"] = code((item.get("remote_observation") or {}).get("error"))
         if entry["remote"] == "archive-key-unavailable":
             entry["remote_error"] = entry["remote"]
         if not entry["local"] and not artifacts.deleted(item):
             entry["size"] = number(((item.get("manifest") or {}).get("archive") or {}).get("size"))
-            in_s3 = envelope is not None and entry["remote"] in ("delivered", "present")
-            entry["download"] = (retrieval.target_refusal(state, envelope, item) or "retrieve") if in_s3 else None
-            if (in_s3 or entry["remote"] == "archive-key-unavailable") and status in ("ready", "damaged"):
+            entry["download"] = (retrieval.target_refusal(state, envelope, item) or "retrieve") if envelope is not None and entry["s3_usable"] else None
+            if envelope is not None and entry["in_s3"] and status in ("ready", "damaged"):
                 entry["status"] = "ready"
     elif item.get("delivery_error") and status in ("ready", "damaged"):
         entry["remote"] = "failed"
@@ -362,11 +370,11 @@ def overview(state, envelope=None, error=None, writer_cause=None):
     pending_s3 = [item for item in journals if item.get("local_complete") and not item.get("remote_delivered") and not item.get("remote_pruned") and not item.get("retained_deleted")]
     verified_remote = {item["run_id"] for item in journals if item.get("remote_verification")}
     last_good = {"local": next((item["run_id"] for item in runs if item["local"] and item["download"] == "ready"), None),
-                 "s3": next((item["run_id"] for item in runs if item["remote"] in ("delivered", "present") and item["run_id"] in verified_remote), None)}
+                 "s3": next((item["run_id"] for item in runs if item["s3_usable"] and item["run_id"] in verified_remote), None)}
     for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
         last_good[kind] = next((item['run_id'] for item in runs if item['mode'] == mode and
-                              ((item['local'] and item['download'] == 'ready') or (item['remote'] in ('delivered', 'present') and item['run_id'] in verified_remote))), None)
-        last_good['s3_' + kind] = next((item['run_id'] for item in runs if item['mode'] == mode and item['remote'] in ('delivered', 'present') and item['run_id'] in verified_remote), None)
+                              ((item['local'] and item['download'] == 'ready') or (item['s3_usable'] and item['run_id'] in verified_remote))), None)
+        last_good['s3_' + kind] = next((item['run_id'] for item in runs if item['mode'] == mode and item['s3_usable'] and item['run_id'] in verified_remote), None)
     from .history import TERMINAL
     # A request that finished before the last recovered capture cannot carry a later wait time.
     wait_evidence = iter_evidence(state, actions={'run'}, statuses=set(ACTIVE) | TERMINAL | {'failed'},
