@@ -146,7 +146,10 @@ class PrivateStoreUiTests(unittest.TestCase):
             app = base / "app"
             app.mkdir()
             private = base / "paymenter-backups-private"
-            self.assertIsNone(self.page_guidance(app)["problem"])
+            first = self.page_guidance(app)
+            self.assertIsNone(first["problem"])
+            # Before its engine call the page finds the extension's row once and reads its settings once.
+            self.assertEqual(first["overview_queries"], 2)
             self.assertFalse(private.exists())
             private.mkdir(mode=0o755)
             private.chmod(0o755)

@@ -223,7 +223,8 @@ echo json_encode($result, JSON_THROW_ON_ERROR);
         result = subprocess.run([PHP, str(ROOT / 'tests/integration/runtime_cause_free_refusal.php')],
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertEqual(result.stdout.decode(), 'RuntimeException:busy')
+        # The save refuses with the engine's code; then one engine call makes one row lookup and one settings read.
+        self.assertEqual(result.stdout.decode(), 'RuntimeException:busy queries:2')
 
     def test_scheduler_wait_copy_and_link_are_owned_by_messages(self):
         script = r'''

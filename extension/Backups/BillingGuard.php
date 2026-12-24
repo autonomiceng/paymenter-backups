@@ -25,7 +25,7 @@ final class BillingGuard
         $timezone = $event->timezone instanceof \DateTimeZone ? $event->timezone->getName() : ($event->timezone ?: date_default_timezone_get());
         $cron = new CronExpression($event->expression);
         $now = time();
-        $recentMargin = max(180, (int) (\App\Models\Extension::where('extension', 'Backups')->first()?->settings()->where('key', 'billing_margin_seconds')->value('value') ?? 120));
+        $recentMargin = max(180, (int) (Settings::recordQuery()->first()?->settings()->where('key', 'billing_margin_seconds')->value('value') ?? 120));
         $cursor = new \DateTimeImmutable('@' . ($now - $recentMargin - 60));
         $instants = [];
         for ($i = 0; $i < 4096; $i++) {

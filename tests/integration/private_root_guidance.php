@@ -4,19 +4,25 @@ namespace App\Models {
     final class Extension
     {
         public static array $rows = [];
+        /** Row lookups and settings reads, as the database would count them. */
+        public static int $queries = 0;
         public static function where(...$arguments): ExtensionQuery { return new ExtensionQuery; }
         public function settings(): SettingQuery { return new SettingQuery; }
     }
     final class ExtensionQuery
     {
         public function where(...$arguments): self { return $this; }
-        public function firstOrFail(): Extension { return new Extension; }
+        public function firstOrFail(): Extension { Extension::$queries++; return new Extension; }
     }
     final class SettingQuery
     {
-        private ?string $key = null;
-        public function where(string $column, string $value): self { $this->key = $value; return $this; }
-        public function value(string $column): mixed { return Extension::$rows[$this->key] ?? null; }
+        private array $keys = [];
+        public function whereIn(string $column, array $keys): self { $this->keys = $keys; return $this; }
+        public function where(string $column, string $key): self { return $this->whereIn($column, [$key]); }
+        public function pluck(string $value, string $key): self { return $this; }
+        /** A read of one key is one query too. */
+        public function value(string $column): mixed { return $this->all()[$this->keys[0]] ?? null; }
+        public function all(): array { Extension::$queries++; return array_intersect_key(Extension::$rows, array_flip($this->keys)); }
     }
 }
 namespace Filament\Notifications {
@@ -75,7 +81,12 @@ namespace {
         public function addError(string $key, string $message): void { $this->errors[$key] = $message; }
         public function dispatch(mixed ...$arguments): void {}
         public function getId(): string { return 'root-guidance'; }
-        public function inspect(): array { return ['overview' => $this->overview(), 'problem' => $this->privateRootProblem(), 'initialized' => $this->initialized()]; }
+        public function inspect(): array
+        {
+            \App\Models\Extension::$queries = 0;
+            $overview = $this->overview();
+            return ['overview' => $overview, 'overview_queries' => \App\Models\Extension::$queries, 'problem' => $this->privateRootProblem(), 'initialized' => $this->initialized()];
+        }
     }
     \App\Models\Extension::$rows = ['private_root' => $input['configured'], 'extra_docroots' => '[]'];
     \Paymenter\Extensions\Others\Backups\Runtime::$failure = $input['failure'] ?? '';

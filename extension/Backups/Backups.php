@@ -20,7 +20,7 @@ class Backups extends Extension
 
     public function installed()
     {
-        $record = \App\Models\Extension::where('extension', 'Backups')->where('type', 'other')->first();
+        $record = Settings::recordQuery()->first();
         if (!$record) { return; } // Native upload precedes the separate install action.
         foreach (Settings::DEFAULTS as $key => $value) {
             $record->settings()->firstOrCreate(['key' => $key], ['value' => is_array($value) ? json_encode($value) : (is_bool($value) ? ($value ? '1' : '0') : (string) $value), 'type' => 'string', 'encrypted' => false]);

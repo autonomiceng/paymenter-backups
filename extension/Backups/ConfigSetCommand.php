@@ -53,7 +53,7 @@ final class ConfigSetCommand extends Command
                     }
                 }
             }
-            $record = \App\Models\Extension::where('extension', 'Backups')->where('type', 'other')->firstOrFail();
+            $record = Settings::recordQuery()->firstOrFail();
             if (!$this->option('defer-init')) {
                 if ($this->option('restore') || $this->option('finalize')) { throw new \RuntimeException('config-invalid'); }
                 $result = Runtime::saveConfiguration($input);
