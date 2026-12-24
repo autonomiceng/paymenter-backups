@@ -193,32 +193,43 @@ class Encryption(unittest.TestCase):
         self.assertEqual(self.s3.objects[prepared['archive_key']], frozen[prepared['archive_key']])
         self.assertEqual(len(self.state.journals()), 1)
         self.assertNotIn('error', read_json(requests.path(self.state, request['request_id'])))
-    def test_upload_for_a_changed_destination_ends_and_staff_start_it_again(self):
+    def work(self, request):
         from paymenter_backups import requests
         from paymenter_backups.common import read_json
+        saved = requests.path(self.state, request['request_id'])
+        atomic_json(saved, dict(read_json(saved), status='launching'))
+        requests.worker(self.state, self.envelope, request['request_id'])
+        return read_json(saved)
+
+    def press(self, run_id):
+        from paymenter_backups import requests
+        return self.work(requests.create(self.state, action='deliver', arguments={'run_id': run_id}))
+
+    def own_upload(self, run_id):
+        """A backup's own upload, prepared for the current destination and stopped by S3."""
+        from paymenter_backups import requests
+        from paymenter_backups.engine import verify
+        request = requests.create(self.state, arguments={'mode': 'database-online'})
+        item = self.archive(run_id, os.urandom(262144))
+        item.update(request_id=request['request_id'], capture_complete=True, delivery_required=True,
+                    delivery_scope=storage.remote_scope(self.state, self.envelope))
+        self.state.save(item)
+        with self.state.lock():
+            verify(self.state, run_id, record=True)  # A capture ends with this full check.
+        self.assertEqual(self.work(request)['status'], 'deferred')
+        return request
+
+    def upload_state(self, run_id):
+        item = artifacts.journal(self.state, run_id)
+        encrypted = sorted(path.name for path in self.state.run_path(run_id).glob('delivery.*'))
+        return (item.get('delivery_intent') or item.get('remote') or {}).get('bucket'), bool(item.get('remote_delivered')), encrypted
+
+    def test_upload_for_a_changed_destination_ends_and_staff_start_it_again(self):
+        from paymenter_backups import requests
         from paymenter_backups.engine import storage_usage
         settings = self.envelope['settings']
         settings['automatic_retention'] = False
-        def work(request):
-            saved = requests.path(self.state, request['request_id'])
-            atomic_json(saved, dict(read_json(saved), status='launching'))
-            requests.worker(self.state, self.envelope, request['request_id'])
-            return read_json(saved)
-        def press(run_id):
-            return work(requests.create(self.state, action='deliver', arguments={'run_id': run_id}))
-        def own_upload(run_id):
-            """A backup's own upload, prepared for the current destination and stopped by S3."""
-            request = requests.create(self.state, arguments={'mode': 'database-online'})
-            item = self.archive(run_id, os.urandom(262144))
-            item.update(request_id=request['request_id'], capture_complete=True, delivery_required=True,
-                        delivery_scope=storage.remote_scope(self.state, self.envelope))
-            self.state.save(item)
-            self.assertEqual(work(request)['status'], 'deferred')
-            return request
-        def state_of(run_id):
-            item = artifacts.journal(self.state, run_id)
-            encrypted = sorted(path.name for path in self.state.run_path(run_id).glob('delivery.*'))
-            return (item.get('delivery_intent') or item.get('remote') or {}).get('bucket'), bool(item.get('remote_delivered')), encrypted
+        work, press, own_upload, state_of = self.work, self.press, self.own_upload, self.upload_state
         def used():
             # Journals and task records change by a few hundred bytes; an archive or its encrypted copy is 256 KiB.
             return round(storage_usage(self.state, settings) / 262144)
@@ -262,6 +273,44 @@ class Encryption(unittest.TestCase):
         retention.delete_run(self.state, self.envelope, 'part-sent', location='local')
         self.assertEqual((state_of('part-sent'), used()), ((None, False, []), 1))
         self.assertTrue(artifacts.journal(self.state, 'part-sent')['retained_deleted'])
+
+    def folder_away(self):
+        """The folder that holds the backups is offline until the returned call."""
+        folder = self.state.root / 'backups'
+        folder.rename(self.state.root / 'away')
+        return lambda: (self.state.root / 'away').rename(folder)
+
+    def test_cancel_keeps_what_was_prepared_while_the_backup_folder_is_away(self):
+        from paymenter_backups import requests
+        both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
+        self.s3.fail = '.recovery.json.gpg'
+        request = self.own_upload('kept')
+        back = self.folder_away()
+        self.assertEqual(requests.cancel(self.state, request['request_id'])['status'], 'cancelled')
+        self.assertEqual(self.upload_state('kept'), ('synthetic', False, both))
+        back()
+        self.s3.fail = None
+        self.assertEqual(self.press('kept')['status'], 'complete')
+        self.assertEqual(self.upload_state('kept'), ('synthetic', True, []))
+
+    def test_upload_again_keeps_what_was_prepared_while_the_backup_folder_is_away(self):
+        from paymenter_backups.engine import verify
+        both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
+        self.s3.fail = '.recovery.json.gpg'
+        request = self.own_upload('kept')
+        self.envelope['settings']['s3_bucket'] = 'second'
+        self.assertEqual(self.work(request)['status'], 'failed')
+        back = self.folder_away()
+        with self.assertRaises(BackupError) as source:
+            verify(self.state, 'kept')
+        waiting = self.press('kept')
+        self.assertEqual((waiting['status'], waiting['error']), ('deferred', source.exception.code))
+        self.assertEqual(self.upload_state('kept'), ('synthetic', False, both))
+        back()
+        self.s3.fail = None
+        self.assertEqual(self.work(waiting)['status'], 'failed')  # It began for the second bucket and prepared nothing.
+        self.assertEqual(self.press('kept')['status'], 'complete')
+        self.assertEqual(self.upload_state('kept'), ('second', True, []))
 
     def test_missing_frozen_spool_refuses_and_remote_survivor_needs_key(self):
         item = self.archive()

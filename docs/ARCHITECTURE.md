@@ -482,7 +482,9 @@ interrupted preparation drops its owned unpublished spools and the next attempt
 encrypts again. An undelivered generation drops its spools and intent the same
 way when its upload is cancelled, when its local source is deleted, and when
 staff ask for an upload after the destination changed, which then prepares
-again for the current destination. Automatic retries never do this: they end
+again for the current destination. Cancel and that restart first require the
+local source to be the file its last full check read, and otherwise keep the
+spools and intent. Automatic retries never do this: they end
 as failed at a changed destination. Upload/readback order is archive,
 encrypted recovery document, then descriptor. Deletion reverses publication:
 descriptor first, recovery document next, archive last, with journaled resumable

@@ -71,8 +71,11 @@ from automatic retention even after storage settings change, and their archive
 and spools continue to count toward disk admission budgets.
 Successful delivery or explicit cancellation clears that delivery obligation.
 Cancelling stops retries and drops the prepared spools; it does not delete a
-backup. Deleting the copy on this server of a backup that never reached S3
-drops its spools too, and the run ends as deleted.
+backup. Spools are dropped, on cancel or for a new destination, only while the
+backup here is still the file its last full check read: with the backup folder
+offline they may be the only copy, so they and their intent stay. Deleting the
+copy on this server of a backup that never reached S3 drops its spools too, and
+the run ends as deleted.
 
 Retryable capture-tool failures have a budget of at most three attempts within
 the existing request age. Database-online requests carrying `job_wait_since`
