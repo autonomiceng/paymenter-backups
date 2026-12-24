@@ -3,7 +3,6 @@
 declare(strict_types=1);
 namespace Paymenter\Extensions\Others\Backups\Panel\Support;
 use Filament\Actions\Action;
-use Illuminate\Support\HtmlString;
 /** The one "?" on staff pages: blue and next to its label. Filament's hintIcon has no focus target; this button shows its tooltip on hover and on keyboard focus. */
 final class HelpHint
 {
@@ -18,7 +17,4 @@ JS;
         return Action::make('help')->label($label)->icon('heroicon-m-question-mark-circle')->iconButton()->color('primary')->tooltip($text)->livewireClickHandlerEnabled(false)
             ->extraAttributes(['class' => 'domains-help','x-on:focus.capture' => self::PASS_DIALOG_FOCUS]);
     }
-    /** Text with the same "?" beside it, for page HTML outside a field or entry. */
-    public static function beside(string $html, string $text, string $label = 'More help'): HtmlString
-    { return new HtmlString('<span class="domains-help-beside">'.$html.self::make($text, $label)->toHtml().'</span>'); }
 }

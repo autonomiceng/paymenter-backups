@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Paymenter\Extensions\Others\Backups\Panel;
 use Illuminate\Contracts\Support\Htmlable;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\{Fact, Plain, Reader, State, Tone};
-use Paymenter\Extensions\Others\Backups\Panel\Presentation\Codes\Coded;
 /** One value on a panel: a State with its mark, a Plain word, or a Fact, then an optional sentence under it. Nothing
  * else: no bare text, colour, icon or class. A State's tone comes from its reader; staff may get one more line with
  * times and codes, which customers never see. Renders the backups::panel.value Blade component, which
@@ -19,9 +18,6 @@ final class Value implements Htmlable
     /** $record names the record the state belongs to, so a skin sweeps the mark only on a real change. */
     public static function state(State $state, Reader $reader, ?string $reason = null, ?string $record = null): self
     { return new self('state', $state->label(), $state->tone($reader), null, $reason, $reader, $record, [], $state); }
-    /** A provider code's state. An unmapped code keeps the code on the staff line. */
-    public static function coded(Coded $coded, Reader $reader, ?string $reason = null, ?string $record = null): self
-    { $value = self::state($coded->state, $reader, $reason, $record); return $coded->code === null ? $value : $value->detail($coded->code); }
     /** $at ends the sentence with its time, as a finished change reads: "Turned off. Confirmed at the registrar, <time>." */
     public static function plain(Plain $plain, ?string $sub = null, ?Fact $at = null): self
     {
