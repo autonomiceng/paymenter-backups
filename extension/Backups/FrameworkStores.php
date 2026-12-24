@@ -12,10 +12,26 @@ final class FrameworkStores
         'filesystem' => ['default', 'driver', 'root'],
     ];
 
-    /** Capture only store identifiers and paths. Never copy a connection definition. */
+    public static function keyDigest(object $config): string
+    {
+        return hash('sha256', serialize([$config->get('app.key'), $config->get('app.previous_keys', [])]));
+    }
+
+    /** Parse the file alone, even when the service overrides it or configuration is cached. */
+    public static function keysInFile(string $base, string $digest): bool
+    {
+        try {
+            $env = \Dotenv\Dotenv::parse((string) @file_get_contents($base . '/.env'));
+            $previous = array_values(array_filter(explode(',', $env['APP_PREVIOUS_KEYS'] ?? '')));
+            return !empty($env['APP_KEY']) && hash_equals($digest, hash('sha256', serialize([$env['APP_KEY'], $previous])));
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public static function capture(object $config): array
     {
-        $context = ['schema_version' => 1];
+        $context = ['schema_version' => 1, 'key_digest' => self::keyDigest($config)];
         foreach (self::CONTEXT_FIELDS as $kind => $fields) {
             $values = match ($kind) {
                 'maintenance' => ['driver' => $config->get('app.maintenance.driver', 'file')],
@@ -39,6 +55,8 @@ final class FrameworkStores
     public static function validateContext(mixed $context): array
     {
         $keys = ['schema_version', ...array_keys(self::CONTEXT_FIELDS)];
+        if (is_array($context) && isset($context['key_digest']) && is_string($context['key_digest'])
+            && preg_match('/^[a-f0-9]{64}$/D', $context['key_digest'])) { $keys[] = 'key_digest'; }
         if (!is_array($context) || count($context) !== count($keys) || array_diff($keys, array_keys($context))
             || ($context['schema_version'] ?? null) !== 1) {
             throw new \RuntimeException('framework-store-context-invalid');

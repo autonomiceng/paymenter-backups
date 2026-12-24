@@ -6,6 +6,7 @@ use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables;
 use Paymenter\Extensions\Others\Backups\DatabaseConnectionContext;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
+use Paymenter\Extensions\Others\Backups\FrameworkStores;
 
 umask(0077);
 require_once __DIR__ . '/PrivateStore.php';
@@ -43,7 +44,7 @@ try {
         }
         $databaseContext = DatabaseConnectionContext::validate($request['database_connection']);
         if (array_key_exists('framework_context', $request)) {
-            $frameworkContext = \Paymenter\Extensions\Others\Backups\FrameworkStores::validateContext($request['framework_context']);
+            $frameworkContext = FrameworkStores::validateContext($request['framework_context']);
         }
         $stdinPayload = $request['payload'];
     }
@@ -67,7 +68,7 @@ try {
     $app = new Application($base);
     $app->bootstrapWith([LoadEnvironmentVariables::class, LoadConfiguration::class]);
     $config = $app->make('config');
-    if ($frameworkContext !== null) { \Paymenter\Extensions\Others\Backups\FrameworkStores::applyContext($config, $frameworkContext); }
+    if ($frameworkContext !== null) { FrameworkStores::applyContext($config, $frameworkContext); }
     if ($databaseContext !== null) {
         $dbName = $databaseContext['default'];
         $config->set('database.default', $dbName);
@@ -132,16 +133,17 @@ try {
         $billing = ['daily_time' => $billingRows['cronjob_time'], 'timezone' => $billingRows['timezone'] ?? $config->get('app.timezone', 'UTC')];
     }
     // Settings reads share the envelope but never open or decrypt the credential store.
-    $readEnvelope = static function (array $credentials = []) use ($base, $root, $identity, $db, $settings, $extension, $config, $billingRows, $billing): array {
+    $readEnvelope = static function (array $credentials = []) use ($base, $root, $identity, $db, $settings, $extension, $config, $billingRows, $billing, $frameworkContext): array {
         return [
             'schema_version' => 1, 'app' => $base, 'owner_uid' => posix_geteuid(), 'private_root' => $root, 'installation_uuid' => $identity['installation_uuid'], 'docroots' => array_values(array_unique([$base . '/public', ...array_map('realpath', $settings['extra_docroots'])])),
             'database' => ['driver' => $db['driver'], 'host' => $db['host'] ?? 'localhost', 'port' => $db['port'] ?? 3306, 'socket' => $db['unix_socket'] ?? '', 'name' => $db['database'], 'user' => $db['username'], 'password' => $db['password']],
             'settings' => array_replace($settings, ['extension_enabled' => (bool) $extension['enabled']]), 'credentials' => array_intersect_key($credentials, array_flip(['access_key', 'secret_key', 'session_token'])), 'archive_encryption_credentials' => \Paymenter\Extensions\Others\Backups\ArchiveEncryption::wire($credentials['archive_encryption'] ?? []),
-            'framework' => ['stores' => \Paymenter\Extensions\Others\Backups\FrameworkStores::describe($base, $config), 'maintenance_driver' => $config->get('app.maintenance.driver', 'file'), 'cache_driver' => $config->get('cache.default'), 'session_driver' => $config->get('session.driver'), 'queue_driver' => $config->get('queue.default'), 'filesystem_driver' => $config->get('filesystems.default'), 'app_url' => $billingRows['app_url'] ?? $config->get('app.url'), 'timezone' => $billingRows['timezone'] ?? $config->get('app.timezone'), 'app_key' => $config->get('app.key'), 'cipher' => $config->get('app.cipher', 'AES-256-CBC')],
+            'framework' => ['keys_in_file' => FrameworkStores::keysInFile($base, $frameworkContext['key_digest'] ?? FrameworkStores::keyDigest($config)),
+                'stores' => FrameworkStores::describe($base, $config), 'maintenance_driver' => $config->get('app.maintenance.driver', 'file'), 'cache_driver' => $config->get('cache.default'), 'session_driver' => $config->get('session.driver'), 'queue_driver' => $config->get('queue.default'), 'filesystem_driver' => $config->get('filesystems.default'), 'app_url' => $billingRows['app_url'] ?? $config->get('app.url'), 'timezone' => $billingRows['timezone'] ?? $config->get('app.timezone'), 'app_key' => $config->get('app.key'), 'cipher' => $config->get('app.cipher', 'AES-256-CBC')],
             'billing' => $billing, 'tools' => ['php' => $settings['php'] ?: PHP_BINARY, 'python' => $settings['python'] ?? '', 'dump' => $settings['dump'] ?? '', 'mysql' => $settings['mysql'] ?? '', 'tar' => $settings['tar'] ?? '', 'gzip' => $settings['gzip'] ?? '', 'gpg' => $settings['gpg'] ?? ''],
         ];
     };
-    if ($verb === 'read-settings') {
+    if ($verb === 'read-settings' || ($verb === 'read' && !file_exists($root . '/credentials.json'))) {
         echo json_encode($readEnvelope(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
         exit;
     }

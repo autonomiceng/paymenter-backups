@@ -33,11 +33,13 @@ class MergedBridgeTests(unittest.TestCase):
         harness = archive_keys.HARNESS.replace(
             "require $argv[1] . '/extension/Backups/ArchiveEncryption.php';",
             "require $argv[1] . '/extension/Backups/ArchiveEncryption.php';\n"
-            "require $argv[1] . '/extension/Backups/FrameworkStores.php';")
+            "require $argv[1] . '/extension/Backups/FrameworkStores.php';\n"
+            r"use Paymenter\Extensions\Others\Backups\FrameworkStores;")
         harness = harness.replace('public function __construct(private string $key, string $cipher) {}',
                                   "public function __construct(private string $key, string $cipher) {\n"
                                   "if (getenv('FIXTURE_REFUSE_ENCRYPTER')) { throw new RuntimeException('encrypter-constructed'); }\n}")
         prelude = (
+            "$frameworkContext = null;\n"
             "$base = $identity['app'] ?? $argv[1];\n"
             "$db = ['driver' => getenv('FIXTURE_DB_DRIVER') ?: 'mysql', 'host' => '127.0.0.1', 'port' => 3306, 'unix_socket' => '', 'database' => 'fixture', 'username' => 'fixture', 'password' => 'fake-db-secret'];\n"
             "$settings = json_decode(" + json.dumps(json.dumps(config.DEFAULTS)) + ", true);\n"

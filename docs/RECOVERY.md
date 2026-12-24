@@ -40,6 +40,8 @@ with optional `--fingerprint FULL-FINGERPRINT`, and `credentials-rewrap`.
 Passphrases retain their exact UTF-8 bytes, including leading and trailing
 spaces. The administrator dialog shows and copies those same bytes; preserve
 all whitespace when saving or entering a recovery secret.
+**Recovery key missing.** Ask your server administrator to import the original
+key and fingerprint using `encryption-key import`. This restores **Get from S3**.
 Import reads JSON stdin containing `passphrase` and optional exported
 `fingerprint` parameters; acknowledgement reads JSON stdin containing the full
 `fingerprint`. Importing an exported identity preserves its scheme, salt,
@@ -49,7 +51,9 @@ requiring billing settings. Recovery-key export writes a new owner-private file
 and refuses overwrite. The admin download uses a five-minute signed link, checks
 extension-edit permission and records secret-free audit evidence before release;
 the attachment uses no-store and no-referrer headers.
-Both key export and ordinary recovery-kit export check current native document
+Both `export` and `recovery-key export` need the live Paymenter database.
+If the database is down, follow [step 2 under Full restore](#full-restore-into-an-isolated-new-hostpath) in RECOVERY.md.
+Both commands check current native document
 roots through the cold PHP/PDO bridge and refuse if those boundaries cannot be
 read or validated, even when a cached private policy exists. They need no dump
 program, billing admission or other capture readiness; the privacy read does
@@ -153,8 +157,10 @@ terminate only the scratch home's agent if cleanup is needed:
 `gpgconf --homedir "$PWD/gpg-home" --kill gpg-agent`.
 
 Each backup tracks its local and S3 copies independently. Expiring a local copy
-does not expire its S3 copy. Use **Download from S3** on the page, or `retrieve ID
+does not expire its S3 copy. Use **Get from S3** on the page, or `retrieve ID
 --execute` from the CLI, to verify and restore a local copy before downloading.
+New retrievals use the current **Backup folder**, even if the old mount
+point still exists. An interrupted transfer resumes in its original folder.
 Retrieval respects disk limits and protects the resulting local copy from
 automatic retention for 24 hours. It never overwrites an existing archive or
 manifest. Verification and retrieval require the recorded S3 destination and
@@ -224,7 +230,7 @@ Acknowledgement records operator UID/time, touches no app files and unblocks
 future admission for that journal. It does not claim artifact completion.
 Failed payloads and journals remain for investigation and quota accounting.
 
-Full restore into an isolated new host/path:
+## Full restore into an isolated new host/path
 
 1. Isolate the destination before importing data or booting the application.
    Block outbound network access, capture or disable mail, omit scheduler
@@ -233,8 +239,15 @@ Full restore into an isolated new host/path:
    Preserve the destination's pre-restore files and DB. Do not overwrite the
    only working copy. Confirm this is a full-quiesced artifact; database-online
    artifacts contain only SQL and cannot supply an atomic app/files restore.
-2. Run `verify RUN-ID --show` against the original private state, or independently
-   validate the recovery kit's archive SHA256 and size from manifest.json.
+2. Verify a local backup and show its manifest.
+   Find the backup ID under More actions → Details. If the site is down,
+   use `overview --offline` to find the ID.
+   If the database is down, copy `RUN-ID.tar.gz` and `RUN-ID.manifest.json`
+   from the backup folder to private storage. With the original private
+   state, run `verify RUN-ID --show` offline. Keep that output with any browser
+   download as well. For a recovery kit, independently validate the archive
+   SHA256 and size from manifest.json.
+   The manifest inside the archive lacks the outer archive checksum.
    An archive downloaded from the admin page arrives only when its streamed
    bytes matched the recorded SHA-256; an interrupted download is incomplete
    and must not be used. Check its size and SHA-256 against the backup's
@@ -290,6 +303,11 @@ Full restore into an isolated new host/path:
    new private directories outside web roots. Correct any copied lock path
    overrides. The archive excludes host configuration, cron, Redis, remote
    object storage and provider state.
+   Before starting the site, list absolute links from the restored app folder
+   with `find . -type l -lname '/*' -printf '%p -> %l\n'`. Replace links to the
+   old location with links to their restored targets. For Laravel's
+   `public/storage`, remove the old symlink and run `php artisan storage:link`
+   in the isolated app with its restored configuration.
 7. Boot in isolation, clear application, configuration and route caches, and
    check database contents, decryption, key loading, pending migrations and
    native login. Run the Backups CLI `init` for a new installation UUID.

@@ -222,9 +222,9 @@ Give dedicated credentials only the bucket/prefix list, get, put, delete and
 multipart permissions needed for this installation. The installation UUID scopes
 all objects. Optional versioning/Object Lock are operator-managed; the extension
 never changes bucket policy. Before scheduling, choose **Test storage** on the
-Backups page and wait for its verified result: readiness accepts only that
-completed request, run by the scheduler, not a standalone `destination-test`.
-A site still in maintenance mode never dispatches it. Encrypted tests use the
+Backups page or run `destination-test` in the terminal. The latest completed
+test for the current settings must pass. The scheduler waits until maintenance
+ends to run a queued test. Encrypted tests use the
 active key for a full round trip. Repeat the test after changing the
 destination, enabling encryption or activating a replacement key.
 A restored/new host gets a new installation UUID. Adopt an old UUID only after

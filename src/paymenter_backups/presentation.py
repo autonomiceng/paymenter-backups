@@ -10,7 +10,7 @@ import pathlib
 import re
 import time
 
-from . import artifacts
+from . import artifacts, retrieval
 from .common import BackupError, private_file, read_json, safe_writer_cause
 from .config import DEFAULTS
 from .engine import plan, storage_usage
@@ -84,24 +84,15 @@ def run_entry(state, item, active_runs, envelope=None):
     entry["retention_error"] = code((item.get("retention_error") or {}).get("code"))
     entry["delete_error"] = code(item["delete_intent"].get("error")) if status == "delete-interrupted" else None
     entry["remote_checked_at"] = number((item.get("remote_observation") or {}).get("checked_at"))
-    verification = item.get("verification")
-    if not item.get("local_complete"):
-        verification = item.get("remote_verification")
+    if item.get("local_complete") and not artifacts.deleted(item):
+        entry["local"], download, entry["size"] = artifacts.local_copy(state, item)
+        entry["download"] = code(download)
+        if download not in ("ready", "verify") and status not in ("running", "attention"):
+            entry["status"] = "damaged"
+    verification = item.get("verification" if entry["local"] else "remote_verification")
     if isinstance(verification, dict):
         entry["verified_at"] = number(verification.get("verified_at"))
         entry["verification_source"] = code(verification.get("source"))
-    if item.get("local_complete") and not artifacts.deleted(item):
-        entry["local"] = True
-        try:
-            with artifacts.open_archive(state, item["run_id"], item) as artifact:
-                entry["size"] = artifact.manifest["archive"]["size"]
-                entry["download"] = "ready" if artifacts.verification_current(artifact) else "verify"
-        except BackupError as error:
-            entry["download"] = code(error.code)
-            if status not in ("running", "attention"):
-                entry["status"] = "damaged"
-            if error.code in ("artifact-missing", "artifact-location-invalid", "run-incomplete"):
-                entry["local"] = False
     intent = item.get("delete_intent") or item.get("retention_delete_intent")
     if entry["size"] is None and isinstance(intent, dict):
         entry["size"] = number(((intent.get("manifest") or {}).get("archive") or {}).get("size"))
@@ -109,9 +100,14 @@ def run_entry(state, item, active_runs, envelope=None):
         from .storage import remote_readiness
         entry["remote"] = code(remote_readiness(state, envelope, item))
         entry["remote_error"] = code((item.get("remote_observation") or {}).get("error"))
-        if not item.get("local_complete"):
+        if entry["remote"] == "archive-key-unavailable":
+            entry["remote_error"] = entry["remote"]
+        if not entry["local"] and not artifacts.deleted(item):
             entry["size"] = number(((item.get("manifest") or {}).get("archive") or {}).get("size"))
-            entry["download"] = "retrieve" if envelope is not None and entry["remote"] in ("delivered", "present") else None
+            in_s3 = envelope is not None and entry["remote"] in ("delivered", "present")
+            entry["download"] = (retrieval.target_refusal(state, envelope, item) or "retrieve") if in_s3 else None
+            if (in_s3 or entry["remote"] == "archive-key-unavailable") and status in ("ready", "damaged"):
+                entry["status"] = "ready"
     elif item.get("delivery_error") and status in ("ready", "damaged"):
         entry["remote"] = "failed"
     deletion = item.get("deletion")

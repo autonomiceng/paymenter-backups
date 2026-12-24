@@ -239,6 +239,12 @@ They never run `artisan down`, drain HTTP requests, or probe HTTP 503. The
 manifest guarantee is `transactional-database-and-live-app-files`: this is not an
 atomic application/database checkpoint while HTTP writers remain active.
 
+If a service override or cached configuration supplies a different `APP_KEY`
+or `APP_PREVIOUS_KEYS`, Setup shows **Full backups blocked**.
+The keys in .env don’t match Paymenter. A restored site could lose access to
+encrypted settings. Database backups can continue. Ask your server administrator
+to copy Paymenter’s current and previous app keys into .env.
+
 Full mode still refuses missing or unverified job locks, unsupported engines,
 unaccounted durable external stores, external symlink targets and uncontrolled
 scheduler/queue writers. A host that cannot provide verified locks cannot take a

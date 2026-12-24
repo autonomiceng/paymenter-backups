@@ -55,6 +55,12 @@ def read_request(state, request_id):
     return read_json(target)
 
 
+def new_request(state, request_id, action, arguments, slot):
+    return {"schema_version": 1, "request_id": request_id, "installation_uuid": state.uuid,
+            "created_at": time.time(), "action": action, "arguments": arguments,
+            "slot": slot, "status": "pending", "attempts": 0}
+
+
 def create(state, action="run", arguments=None, slot=None, scheduled_metadata=None):
     if action not in ACTIONS:
         raise BackupError("request-action-invalid")
@@ -101,9 +107,7 @@ def create(state, action="run", arguments=None, slot=None, scheduled_metadata=No
                 raise BackupError("run-incomplete")
             if any(item.get("status") in ACTIVE and item.get("arguments", {}).get("run_id") == arguments["run_id"] for item in existing):
                 raise BackupError("delete-conflict")
-        item = {"schema_version": 1, "request_id": request_id, "installation_uuid": state.uuid,
-                "created_at": time.time(), "action": action, "arguments": arguments,
-                "slot": slot, "status": "pending", "attempts": 0}
+        item = new_request(state, request_id, action, arguments, slot)
         if scheduled_metadata is not None:
             item.update(scheduled_metadata)
         atomic_json(target, item)
@@ -465,16 +469,31 @@ def _reconcile_coverage(state, envelope, cheap_only):
 
 
 def worker(state, envelope, request_id, envelope_loader=None, database_context=None):
-    from .engine import capture, verify
-    from .retention import delete_run, retention
-    from .retrieval import retrieve
-    from .storage import deliver, destination_test, destination_test_binding, remote_state
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
         if item["status"] != "launching":
             raise BackupError("request-not-launchable")
         item.update({"status": "running", "worker": process_identity(__import__("os").getpid())})
         atomic_json(path(state, request_id), item)
+    return execute_request(state, item, envelope, envelope_loader, database_context)
+
+
+def terminal_destination_test(state, envelope_loader):
+    """Run now without queuing a second test or consuming a waiting one."""
+    item = new_request(state, uuid.uuid4().hex, "destination-test", {}, None)
+    item.update(status="running", attempts=1)
+    execute_request(state, item, None, envelope_loader, None, terminal=True)
+    if item.get("error"):
+        raise BackupError(item["error"])
+    return item["result"]
+
+
+def execute_request(state, item, envelope, envelope_loader, database_context, *, terminal=False):
+    from .engine import capture, verify
+    from .retention import delete_run, retention
+    from .retrieval import retrieve
+    from .storage import deliver, destination_test, destination_test_binding, remote_state
+    request_id = item["request_id"]
     tested = None
     try:
         action, arguments = item["action"], item["arguments"]
@@ -522,6 +541,8 @@ def worker(state, envelope, request_id, envelope_loader=None, database_context=N
         item.pop("error", None)
         item.pop("retry_at", None)
     except BackupError as error:
+        if terminal and tested is None:
+            raise
         item["status"] = "deferred" if error.code in TRANSIENT_ERRORS else "failed"
         if item["action"] == "deliver":
             # Another try can't repair a copy S3 answered for.

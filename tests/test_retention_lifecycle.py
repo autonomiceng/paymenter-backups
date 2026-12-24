@@ -88,6 +88,7 @@ class RetentionLifecycle(unittest.TestCase):
         self.envelope = {"settings": engine_settings(upload_s3=True, destination="s3", s3_encryption=False, s3_bucket="fixture",
             s3_endpoint="https://first.invalid", plaintext_offsite_acknowledged=True,
             minimum_free_bytes=0, local_byte_budget=1024**3, **both(retention_keep=1, s3_retention_policy="keep-all"))}
+        self.fixture.directory = destination(self.state, self.envelope)
         # Slots and copies are the subject here, never the jobs of the host that runs the test.
         patched = patch.object(discovery, "refresh_cache")
         patched.start()

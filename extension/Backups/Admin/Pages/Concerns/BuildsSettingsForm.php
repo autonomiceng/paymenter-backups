@@ -121,7 +121,7 @@ trait BuildsSettingsForm
                         ->helperText('When off, each backup is deleted here once its S3 copy is verified.')
                         ->accepted(fn (Get $get) => !$get('upload_s3'))
                         ->validationMessages(['accepted' => 'Keep backups on this server, upload them to S3, or both.']),
-                    $path('local_path', 'In a private folder outside Paymenter. Leave empty to use the default. Changing it affects new backups only.',
+                    $path('local_path', 'In a private folder outside Paymenter. Leave empty to use the default.',
                         fn () => $this->storage()['default_local_path'] ?? (($root = $this->safePrivateRoot()) ? $root . '/backups' : null)),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         $gib('local_byte_budget', 'New backups stop at this size.', true),

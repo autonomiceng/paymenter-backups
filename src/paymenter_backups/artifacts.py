@@ -286,13 +286,17 @@ def verification_current(artifact):
             and record.get("sha256") == artifact.manifest["archive"]["sha256"])
 
 
-def download_state(state, item):
-    """Cheap readiness for presentation; never hashes the archive."""
+def local_copy(state, item):
+    """Return presence, download state and size without hashing the archive."""
     try:
         with open_archive(state, item["run_id"], item) as artifact:
-            return "ready" if verification_current(artifact) else "verify"
+            return True, "ready" if verification_current(artifact) else "verify", artifact.info.st_size
     except BackupError as error:
-        return error.code
+        return error.code not in ("artifact-missing", "artifact-location-invalid", "run-incomplete"), error.code, None
+
+
+def download_state(state, item):
+    return local_copy(state, item)[1]
 
 
 def stream(state, run_id, output):

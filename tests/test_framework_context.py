@@ -171,6 +171,34 @@ class ColdBridgeFrameworkContextTests(FrameworkContextFixture):
             app=str(self.app), private_root=str(self.private),
             database_connection=dict(MARIADB_CONTEXT, default='mysql'), framework_context=context)
 
+    @unittest.skipUnless(os.environ.get('PAYMENTER_TEST_APP'), 'Paymenter dependencies required')
+    def test_only_full_capture_needs_the_running_key_in_the_file(self):
+        from paymenter_backups import engine
+        from paymenter_backups.common import BackupError
+        import test_engine
+        fixture = test_engine.Fixture()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.app = fixture.app
+        context = json.loads(self.runtime_calls()[0][1])['_framework_context']
+        args = self.cold_args(context)
+        autoload = pathlib.Path(os.environ['PAYMENTER_TEST_APP']) / 'vendor/autoload.php'
+        with (self.app / 'vendor/autoload.php').open('a') as output:
+            output.write('namespace { require ' + json.dumps(str(autoload)) + '; }')
+        for text in ('APP_KEY=old', 'APP_NAME=shop'):
+            (self.app / '.env').write_text(text)
+            framework = config.bridge(args, 'read-settings')['framework']
+            fixture.envelope['framework'].update(framework, stores=fixture.envelope['framework']['stores'])
+            with self.assertRaisesRegex(BackupError, 'app-key-not-in-backup'):
+                engine.capture(fixture.state, fixture.envelope)
+        fixture.settings['mode'] = 'database-online'
+        self.assertTrue(engine.capture(fixture.state, fixture.envelope)['local_complete'])
+        (self.app / '.env').write_text(f'APP_KEY="{CANARY}" # current')
+        fixture.settings['mode'] = 'full-quiesced'
+        fixture.envelope['framework'].update(config.bridge(args, 'read-settings')['framework'],
+                                             stores=fixture.envelope['framework']['stores'])
+        self.assertTrue(engine.capture(fixture.state, fixture.envelope)['local_complete'])
+
     def test_cold_bridge_readiness_uses_parent_context_and_same_database_name(self):
         context = json.loads(self.runtime_calls()[0][1])['_framework_context']
         args = self.cold_args(context)
