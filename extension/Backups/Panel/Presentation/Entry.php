@@ -9,9 +9,4 @@ final class Entry
 {
     /** @param list<State|Plain> $nearest */
     public function __construct(public readonly array $nearest, public readonly string $why, public readonly string $decided) {}
-    public static function of(State|Plain $case): ?self
-    {
-        $found = (new \ReflectionEnumUnitCase($case::class, $case->name))->getAttributes(self::class);
-        return count($found) === 1 ? $found[0]->newInstance() : null;
-    }
 }

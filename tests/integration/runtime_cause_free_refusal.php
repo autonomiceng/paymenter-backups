@@ -45,23 +45,25 @@ namespace Illuminate\Support\Facades {
 namespace App\Models {
     final class Extension
     {
+        /** Row lookups and settings reads, as the database would count them. */
+        public static int $queries = 0;
         public static function __callStatic(string $name, array $arguments): self { return new self(); }
         public function __call(string $name, array $arguments): self { return $this; }
+        public function firstOrFail(): self { self::$queries++; return $this; }
         public function settings(): SettingsQuery { return new SettingsQuery(); }
     }
     final class SettingsQuery
     {
-        private string $key = '';
-        public function where(string $column, string $key): self { $this->key = $key; return $this; }
-        public function value(string $column): ?string
+        private array $keys = [];
+        public function whereIn(string $column, array $keys): self { $this->keys = $keys; return $this; }
+        public function where(string $column, string $key): self { return $this->whereIn($column, [$key]); }
+        public function pluck(string $value, string $key): self { return $this; }
+        /** A read of one key is one query too. */
+        public function value(string $column): ?string { return $this->all()[$this->keys[0]] ?? null; }
+        public function all(): array
         {
-            return match ($this->key) {
-                'private_root' => null,
-                'extra_docroots' => '[]',
-                'php' => PHP_BINARY,
-                'python' => '/usr/bin/python3',
-                default => null,
-            };
+            Extension::$queries++;
+            return array_intersect_key(['extra_docroots' => '[]', 'php' => PHP_BINARY, 'python' => '/usr/bin/python3'], array_flip($this->keys));
         }
     }
 }
@@ -115,4 +117,8 @@ namespace {
     } finally {
         restore_error_handler();
     }
+    // One engine call finds the row once and reads its settings once.
+    \App\Models\Extension::$queries = 0;
+    try { \Paymenter\Extensions\Others\Backups\Runtime::command(['overview'], null, 20); } catch (\Throwable $error) {}
+    echo ' queries:' . \App\Models\Extension::$queries;
 }

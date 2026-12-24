@@ -480,12 +480,10 @@ namespace Filament { class Panel {} }
 namespace Filament\Support\Facades { class FilamentView { public static function spaUrlExceptions($urls) {} } }
 namespace App\Models {
     class Extension {
-        private string $key = '';
-        public static function where(...$args) { return new self; }
-        public function firstOrFail() { return $this; }
-        public function settings() { return $this; }
-        public function where($key, $value) { $this->key = $value; return $this; }
-        public function value($key) { return match ($this->key) { 'private_root' => $GLOBALS['private'], 'extra_docroots' => '[]', 'php' => PHP_BINARY, default => null }; }
+        private array $keys = [];
+        public static function __callStatic($name, $args) { return new self; }
+        public function __call($name, $args) { if ($name === 'whereIn') { $this->keys = $args[1]; } return $this; }
+        public function all() { return array_intersect_key(['private_root' => $GLOBALS['private'], 'extra_docroots' => '[]', 'php' => PHP_BINARY], array_flip($this->keys)); }
     }
 }
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages {
@@ -564,6 +562,7 @@ namespace {
     function now() { return new class { public function addMinutes($minutes) { return $minutes * 60; } }; }
     $GLOBALS['app'] = $argv[2]; $GLOBALS['private'] = $argv[3];
     require $argv[1] . '/extension/Backups/PrivateStore.php';
+    require $argv[1] . '/extension/Backups/Settings.php';
     require $argv[1] . '/extension/Backups/Runtime.php';
     require $argv[1] . '/extension/Backups/Http/RecoveryKeyController.php';
     require $argv[1] . '/extension/Backups/Messages.php';
@@ -628,10 +627,7 @@ class RecoveryKeyHttpTests(unittest.TestCase):
             private = base / 'private'
             private.mkdir(mode=0o700)
             script = base / 'runtime.php'
-            # PHP cannot declare static and instance methods with the same name.
-            source = PHP_RUNTIME.replace("public static function where(...$args) { return new self; }", "public static function __callStatic($name, $args) { return new self; }")
-            source = source.replace("public function where($key, $value) { $this->key = $value; return $this; }", "public function __call($name, $args) { if ($name === 'where') { $this->key = $args[1]; } return $this; }")
-            script.write_text(source)
+            script.write_text(PHP_RUNTIME)
             process = subprocess.run(['php', str(script), str(ROOT), str(app), str(private)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
             self.assertEqual(process.returncode, 0, process.stderr.decode())
             result = json.loads(process.stdout)

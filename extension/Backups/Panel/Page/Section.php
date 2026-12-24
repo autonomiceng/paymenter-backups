@@ -6,7 +6,7 @@ use Filament\Actions\Action;
 use Filament\Schemas\Components\Section as FilamentSection;
 use Paymenter\Extensions\Others\Backups\Panel\{Row, Trace};
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
-/** One titled section of a page: rows (Row, SettingsRow) or one Trace, an optional sentence under the title, and at
+/** One titled section of a page: rows (Row) or one Trace, an optional sentence under the title, and at
  * most one link beside it ("View all 12"). Data only: the page type decides where it goes and how it draws.
  * A notice, when there is one, is the first row. */
 final class Section
@@ -28,7 +28,6 @@ final class Section
     }
     /** The one link beside the title, such as "View all 12" on an Activity rail. */
     public function link(Action $link): self { return new self($this->title, $this->rows, $this->note, $this->key, $link); }
-    public function hasTrace(): bool { return ($this->rows[0] ?? null) instanceof Trace; }
     public static function isNotice(Row $row): bool { return str_starts_with((string) $row->getKey(false), 'notice-'); }
     /** Built by the page type only. */
     public function toSchema(): FilamentSection

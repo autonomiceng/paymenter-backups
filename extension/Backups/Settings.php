@@ -97,24 +97,42 @@ final class Settings
     /** JSON list of absolute path strings. */
     public const PATH_LIST = '/^\[\s*(?:"(?:\/|\\\\\/)(?:[^"\\\\\x00-\x1f]|\\\\.)*"(?:\s*,\s*"(?:\/|\\\\\/)(?:[^"\\\\\x00-\x1f]|\\\\.)*")*)?\s*\]$/D';
 
+    /** How every reader finds this extension's native row. */
+    public static function recordQuery()
+    {
+        return \App\Models\Extension::where('extension', 'Backups')->where('type', 'other');
+    }
+
+    /** The saved values of the named keys: one row lookup and one read, kept nowhere. A key with no row is null. */
+    public static function saved(array $keys): array
+    {
+        $rows = self::recordQuery()->firstOrFail()->settings()->whereIn('key', $keys)->pluck('value', 'key')->all();
+        return array_replace(array_fill_keys($keys, null), $rows);
+    }
+
+    /** The saved list of other public web folders. Anything but a JSON list refuses, because PHP guards the private root with it. */
+    public static function documentRoots(?string $saved): array
+    {
+        $saved ??= '[]';
+        try { $roots = json_decode($saved, true, 16, JSON_THROW_ON_ERROR); }
+        catch (\JsonException $error) { throw new \RuntimeException('document-roots-invalid'); }
+        if (!is_array($roots) || !array_is_list($roots) || !str_starts_with(ltrim($saved), '[')) { throw new \RuntimeException('document-roots-invalid'); }
+        return $roots;
+    }
+
     public static function normalize(array $values, bool $preserveInvalidJson = false): array
     {
         foreach (self::DEFAULTS as $key => $default) {
             if (!array_key_exists($key, $values)) { $values[$key] = $default; continue; }
             if (is_bool($default)) { $values[$key] = filter_var($values[$key], FILTER_VALIDATE_BOOLEAN); }
             elseif (is_int($default)) { $values[$key] = preg_match('/^[0-9]+$/D', (string) $values[$key]) ? (int) $values[$key] : $values[$key]; }
+            elseif ($key === 'extra_docroots' && is_string($values[$key])) { $values[$key] = self::documentRoots($values[$key]); }
             elseif (is_array($default) && is_string($values[$key])) {
-                $raw = $values[$key];
                 try { $values[$key] = json_decode($values[$key], true, 16, JSON_THROW_ON_ERROR); }
                 catch (\JsonException $error) {
-                    if ($key === 'extra_docroots') { throw new \RuntimeException('document-roots-invalid'); }
                     // The cold read must carry these invalid rows to Python so
                     // config check can merge a validated repair before parsing.
-                    // Document roots stay strict because PHP guards the private root.
                     if (!$preserveInvalidJson || !in_array($key, [...self::WEEKDAY_KEYS, 'job_lock_paths'], true)) { throw $error; }
-                }
-                if ($key === 'extra_docroots' && (!is_array($values[$key]) || !array_is_list($values[$key]) || !str_starts_with(ltrim($raw), '['))) {
-                    throw new \RuntimeException('document-roots-invalid');
                 }
             }
             if ($key === 'extra_docroots' && (!is_array($values[$key]) || !array_is_list($values[$key]))) {

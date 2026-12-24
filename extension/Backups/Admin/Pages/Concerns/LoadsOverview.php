@@ -5,6 +5,7 @@ use Carbon\CarbonImmutable;
 use Paymenter\Extensions\Others\Backups\Backups as Extension;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
 use Paymenter\Extensions\Others\Backups\Runtime;
+use Paymenter\Extensions\Others\Backups\Settings;
 
 trait LoadsOverview
 {
@@ -40,11 +41,9 @@ trait LoadsOverview
     private function privateRootProblem(): ?array
     {
         try {
-            $record = $this->record();
-            $configured = $record->settings()->where('key', 'private_root')->value('value');
-            $rawDocroots = $record->settings()->where('key', 'extra_docroots')->value('value') ?? '[]';
-            $docroots = json_decode($rawDocroots, true, 16, JSON_THROW_ON_ERROR);
-            if (!is_array($docroots) || !array_is_list($docroots) || !str_starts_with(ltrim($rawDocroots), '[')) { return null; }
+            ['private_root' => $configured, 'extra_docroots' => $rawDocroots] = Settings::saved(['private_root', 'extra_docroots']);
+            // A damaged list is the engine's refusal to report, not a folder problem.
+            $docroots = Settings::documentRoots($rawDocroots);
             $application = realpath(base_path());
             if ($application === false) { return null; }
             $configuredRoot = is_string($configured) && $configured !== '' ? $configured : null;
@@ -68,7 +67,7 @@ trait LoadsOverview
             // Keep existing or inaccessible data out of first-time setup while
             // owner, mode, and public-directory checks wait for repair.
             try {
-                $configured = $this->record()->settings()->where('key', 'private_root')->value('value');
+                $configured = Settings::saved(['private_root'])['private_root'];
                 $application = realpath(base_path());
                 if ($application === false) { return false; }
                 $path = is_string($configured) && $configured !== '' ? $configured : PrivateStore::defaultPath($application);
@@ -79,7 +78,7 @@ trait LoadsOverview
 
     private function record(): \App\Models\Extension
     {
-        return \App\Models\Extension::where('extension', 'Backups')->where('type', 'other')->firstOrFail();
+        return Settings::recordQuery()->firstOrFail();
     }
 
     /** Browser-local display, with UTC as the no-JavaScript fallback and on hover. */
