@@ -374,20 +374,20 @@ def recover_legacy_delivery_source(state, item):
     state.save(item)
 
 
-def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, asked=None):
+def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, bind=None):
     """Delivery and optional staging removal share one run-lock attempt.
 
     Refresh key selection under the lock. Staging cleanup always requires a
     complete current proof of the recorded format, including decryption.
-    When staff asked, asked gets the destination under the lock and an upload prepared for another one starts again.
+    bind gets the destination under the lock. An upload prepared for another destination starts again for this one.
     """
     from .retention import staging_removal
     with state.lock():
         if envelope_loader is not None:
             envelope = envelope_loader()
         scope = remote_scope(state, envelope) if envelope['settings']['destination'] == 's3' else None
-        if asked and scope:
-            asked(scope)
+        if bind and scope:
+            bind(scope)
         item = artifacts.journal(state, run_id)
         if expected_scope is not None and expected_scope != scope:
             if not item.get('remote_delivered'):  # The row shows why its upload ended.
@@ -407,7 +407,7 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, 
                 state.save(item)
                 return {'run_id': run_id, 'remote_delivered': True, 'already_delivered': True,
                         'local_complete': item.get('local_complete', False)}
-        if asked and scope and not scope_matches(state, envelope, item):
+        if scope and not scope_matches(state, envelope, item):  # A request pinned elsewhere was refused above.
             remote_artifacts.abandon(state, item)
         result = deliver_payload(state, envelope, run_id)
         item = artifacts.journal(state, run_id)

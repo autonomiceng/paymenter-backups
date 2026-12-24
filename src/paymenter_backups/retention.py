@@ -231,8 +231,8 @@ def remote_survivor(state, envelope, items, excluded, checked=None, mode=None):
 def finish_copy_state(state, item):
     item["copy_state_version"] = 2
     if not item.get("local_complete") and not item.get("remote_delivered"):
+        item["retained_deleted"] = True  # Before the files go, so a delete that stops there is final when repeated.
         remote_artifacts.abandon(state, item, source_deleted=True)  # An upload that never finished has lost its source.
-        item["retained_deleted"] = True
     else:
         item.pop("retained_deleted", None)
     state.save(item)
@@ -350,11 +350,10 @@ def _retention(state, envelope, execute, local_only, mode=None):
     local_candidates = [item for item in local if (item in local[keep:] or item.get("local_delete_intent"))
                         and item.get("local_download_until", 0) <= time.time()
                         and not awaits_upload(item, settings)]
-    if local_candidates:
-        # A queued upload owns its source before the worker writes delivery_intent.
-        uploads = {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
-                   if job.get("action") == "deliver" and job.get("status") in requests.ACTIVE}
-        local_candidates = [item for item in local_candidates if item["run_id"] not in uploads]
+    # A queued upload owns its source before the worker writes delivery_intent.
+    uploads = {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
+               if job.get("action") == "deliver" and job.get("status") in requests.ACTIVE} if execute or local_candidates else set()
+    local_candidates = [item for item in local_candidates if item["run_id"] not in uploads]
     remote_candidates = [item for item in remote if (item in remote_old or item.get("remote_delete_intent"))
                          and item is not remote[0] and storage.scope_matches(state, envelope, item)] if remote else []
     if local_only:
@@ -369,6 +368,9 @@ def _retention(state, envelope, execute, local_only, mode=None):
               "removed": {"local": [], "s3": []}, "execute_required": not execute}
     if not execute:
         return result
+    for item in items:  # Nobody will use what a cancelled or ended upload prepared. abandon keeps it unless its backup passed the check above.
+        if not item.get("delivery_required") and item["run_id"] not in uploads:
+            remote_artifacts.abandon(state, item)
     protected_local = set()
     if local_candidates:
         for _ in range(keep):

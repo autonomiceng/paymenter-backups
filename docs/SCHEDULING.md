@@ -61,20 +61,23 @@ survive schedule edits/supersession and request expiry. Failed delivery retries
 with 60-second exponential backoff capped at one hour, using storage's frozen
 ciphertext, provider scope and recovery-key generation. A changed destination
 refuses before provider calls and ends that upload as failed, once: no retry
-moves a backup to another destination. Only a new **Upload to S3** from staff,
-or `deliver` in the terminal, drops what was prepared for the old destination
-and prepares again for the current one. That upload then keeps the destination
-of its first try that held the run lock, like a backup's own upload. Objects and
+moves a backup to another destination. An upload whose destination is the
+current one, a new **Upload to S3** from staff or `deliver` in the terminal,
+drops what was prepared for another destination and prepares again. A staff
+upload keeps the destination of its first try that held the run lock, like a
+backup's own upload. Objects and
 parts already sent stay in the old bucket for its lifecycle rule. For one
 destination, missing/changed spools never authorize regeneration.
 No upload failure calls capture again. Undelivered generations remain protected
 from automatic retention even after storage settings change, and their archive
 and spools continue to count toward disk admission budgets.
 Successful delivery or explicit cancellation clears that delivery obligation.
-Cancelling stops retries and drops the prepared spools; it does not delete a
-backup. Spools are dropped, on cancel or for a new destination, only while the
-backup here is still the file its last full check read: with the backup folder
-offline they may be the only copy, so they and their intent stay. Deleting the
+Cancelling stops retries; it deletes neither a backup nor what was prepared.
+Cleanup drops the prepared spools of a backup whose upload is no longer
+required and has no queued or running upload. Spools are dropped, by cleanup or
+for a new destination, only while the backup here is still the file its last
+full check read: with the backup folder offline they may be the only copy, so
+they and their intent stay. Deleting the
 copy on this server of a backup that never reached S3 drops its spools too, and
 the run ends as deleted.
 

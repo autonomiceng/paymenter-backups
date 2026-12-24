@@ -185,8 +185,6 @@ def cancel(state, request_id):
             else:
                 journal["delivery_required"] = False
                 state.save(journal)
-                from .remote_artifacts import abandon
-                abandon(state, journal)
     return {"request_id": request_id, "status": "cancelled"}
 
 
@@ -524,7 +522,7 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
                 with state.lock("requests.lock"):
                     atomic_json(path(state, request_id), item)
             result = deliver(state, envelope, arguments["run_id"], envelope_loader=envelope_loader,
-                             expected_scope=item.get("delivery_scope"), asked=None if "delivery_scope" in item else bind)
+                             expected_scope=item.get("delivery_scope"), bind=None if "delivery_scope" in item else bind)
         elif action == "verify":
             # Recording a verification needs the run lock; busy work defers.
             with state.lock():

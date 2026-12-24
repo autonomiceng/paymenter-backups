@@ -1,11 +1,11 @@
 """An upload and its S3 destination: a change ends it, staff start it again, and nothing prepared is lost."""
 import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import test_encryption
 
-from paymenter_backups import artifacts, retention, storage
+from paymenter_backups import artifacts, remote_artifacts, retention, storage
 from paymenter_backups.common import BackupError, atomic_json
 
 
@@ -82,10 +82,7 @@ class UploadDestination(unittest.TestCase):
         self.assertEqual(work(request)['status'], 'failed')
         waiting = press('part-sent')
         self.assertEqual((waiting['status'], state_of('part-sent'), used()), ('deferred', ('third', False, both), 3))
-        requests.cancel(self.state, waiting['request_id'])
-        self.assertEqual((state_of('part-sent'), used()), ((None, False, []), 2))
-        # Staff ask again. Their upload waits, the bucket changes, and its own next try moves nothing.
-        waiting = press('part-sent')
+        # The upload staff asked for waits, the bucket changes, and its own next try moves nothing.
         settings['s3_bucket'] = 'fourth'
         ended = work(waiting)
         self.assertEqual((ended['status'], ended['error']), ('failed', 'delivery-destination-changed'))
@@ -100,20 +97,54 @@ class UploadDestination(unittest.TestCase):
         folder.rename(self.state.root / 'away')
         return lambda: (self.state.root / 'away').rename(folder)
 
-    def test_cancel_keeps_what_was_prepared_while_the_backup_folder_is_away(self):
+    def cleanup(self):
+        return retention.retention(self.state, self.envelope, execute=True)
+
+    def test_cleanup_drops_what_a_cancelled_upload_prepared_once_the_backup_is_verified(self):
         from paymenter_backups import requests
         both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
         self.s3.fail = '.recovery.json.gpg'
         request = self.own_upload('kept')
         back = self.folder_away()
         self.assertEqual(requests.cancel(self.state, request['request_id'])['status'], 'cancelled')
-        self.assertEqual(self.upload_state('kept'), ('synthetic', False, both))
+        self.cleanup()
+        self.assertEqual(self.upload_state('kept'), ('synthetic', False, both))  # They may be the only copy.
         back()
-        self.s3.fail = None
-        self.assertEqual(self.press('kept')['status'], 'complete')
-        self.assertEqual(self.upload_state('kept'), ('synthetic', True, []))
+        for _ in range(2):  # A second pass finds nothing left to do.
+            self.assertEqual((self.cleanup()['skipped'], self.upload_state('kept')), ([], (None, False, [])))
+        self.assertTrue(artifacts.journal(self.state, 'kept')['local_complete'])
 
-    def test_upload_again_keeps_what_was_prepared_while_the_backup_folder_is_away(self):
+    def test_cancel_leaves_what_another_waiting_upload_will_use(self):
+        from paymenter_backups import requests
+        both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
+        self.s3.fail = '.recovery.json.gpg'
+        other = requests.create(self.state, action='deliver', arguments={'run_id': 'shared'})
+        request = self.own_upload('shared')
+        requests.cancel(self.state, request['request_id'])
+        self.cleanup()
+        self.assertEqual(self.upload_state('shared'), ('synthetic', False, both))
+        self.s3.fail = None
+        self.assertEqual(self.work(other)['status'], 'complete')
+        self.assertEqual(self.upload_state('shared'), ('synthetic', True, []))
+
+    def test_delete_that_stopped_after_the_prepared_files_went_finishes_when_repeated(self):
+        from paymenter_backups import requests
+        from paymenter_backups.engine import verify
+        self.archive('survivor')
+        with self.state.lock():
+            verify(self.state, 'survivor', record=True)
+        self.s3.fail = '.recovery.json.gpg'
+        requests.cancel(self.state, self.own_upload('gone')['request_id'])
+        drop = remote_artifacts.discard_preparation
+        def stop(state, item):
+            drop(state, item)
+            raise RuntimeError('stopped')
+        with patch.object(remote_artifacts, 'discard_preparation', stop), self.assertRaises(RuntimeError):
+            retention.delete_run(self.state, self.envelope, 'gone', location='local')
+        self.assertTrue(retention.delete_run(self.state, self.envelope, 'gone', location='local')['deleted'])
+        self.assertEqual(self.upload_state('gone'), (None, False, []))
+
+    def test_upload_again_replaces_what_was_prepared_only_once_the_backup_folder_is_back(self):
         from paymenter_backups.engine import verify
         both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
         self.s3.fail = '.recovery.json.gpg'
@@ -128,8 +159,8 @@ class UploadDestination(unittest.TestCase):
         self.assertEqual(self.upload_state('kept'), ('synthetic', False, both))
         back()
         self.s3.fail = None
-        self.assertEqual(self.work(waiting)['status'], 'failed')  # It began for the second bucket and prepared nothing.
-        self.assertEqual(self.press('kept')['status'], 'complete')
+        # Its destination is the current one, so its next try replaces what was prepared for the old one.
+        self.assertEqual(self.work(waiting)['status'], 'complete')
         self.assertEqual(self.upload_state('kept'), ('second', True, []))
 
     def test_staff_upload_keeps_the_destination_of_its_first_real_try(self):

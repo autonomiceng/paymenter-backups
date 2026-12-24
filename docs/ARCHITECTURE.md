@@ -480,11 +480,12 @@ an idempotent retry accepts missing spools only if all required remote bytes
 already match and decrypt again. Nothing reaches S3 before preparation ends, so a failed or
 interrupted preparation drops its owned unpublished spools and the next attempt
 encrypts again. An undelivered generation drops its spools and intent the same
-way when its upload is cancelled, when its local source is deleted, and when
-staff ask for an upload after the destination changed, which then prepares
-again for the current destination. Cancel and that restart first require the
+way when cleanup finds its upload no longer required and none queued or
+running, when its local source is deleted, and when an upload for the current
+destination finds them prepared for another one, which then prepares again.
+Cleanup and that restart first require the
 local source to be the file its last full check read, and otherwise keep the
-spools and intent. Automatic retries never do this: they end
+spools and intent. Automatic retries never move to another destination: they end
 as failed at a changed destination. Upload/readback order is archive,
 encrypted recovery document, then descriptor. Deletion reverses publication:
 descriptor first, recovery document next, archive last, with journaled resumable
