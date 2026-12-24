@@ -471,6 +471,8 @@ trait BuildsHistoryTable
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };
+        // Staff match this name to the fingerprint in the key file they saved.
+        if ($run['remote'] === 'archive-key-unavailable' && ($run['key_short'] ?? null)) { $s3[0] = 'Recovery key ' . $run['key_short'] . ' missing'; }
         $below = static fn (?string $text) => $text ? [Text::make($text)] : [];
         return [
             Sheet::section('What went wrong')->schema([

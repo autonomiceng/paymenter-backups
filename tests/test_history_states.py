@@ -204,6 +204,12 @@ class HistoryStates(unittest.TestCase):
             return self.render([run('copy', **changes)], details='copy')[2]['sections']['Keep']['This server'][0]
         self.assertNotEqual(kept(awaits_upload=True), kept(awaits_upload=False))
 
+    def test_details_name_the_missing_recovery_key(self):
+        away = run('away', local=False, download=None, remote='archive-key-unavailable', remote_error='archive-key-unavailable',
+                   remote_format='openpgp-symmetric-aes256-seipd-v1', key_short='aaaaaaaaaaaaaaaa')
+        _, _, details = self.render([away], details='away')
+        self.assertIn('aaaaaaaaaaaaaaaa', details['sections']['Location']['S3'][0])
+
     def test_waiting_request_names_the_reason(self):
         waiting = dict(request_id='r1', action='run', status='deferred', error='job-lock-busy', created_at=2000.0,
                        mode='database-online', scheduled=True, result_run_id=None)
