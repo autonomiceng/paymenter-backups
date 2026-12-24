@@ -185,11 +185,6 @@ class Encryption(unittest.TestCase):
         keys = self.envelope['archive_encryption_credentials']
         keys['keys'][fp] = next_key
         keys['active_fingerprint'] = fp
-        self.envelope['settings']['s3_bucket'] = 'changed-destination'
-        trace = list(self.s3.trace)
-        self.assertEqual(work()['error'], 'delivery-destination-changed')
-        self.assertEqual(self.s3.trace, trace)
-        self.envelope['settings']['s3_bucket'] = 'synthetic'
         self.s3.fail = None
         self.assertEqual(work()['status'], 'complete')
         current = artifacts.journal(self.state, item['run_id'])

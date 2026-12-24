@@ -374,20 +374,26 @@ def recover_legacy_delivery_source(state, item):
     state.save(item)
 
 
-def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None):
+def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, bind=None):
     """Delivery and optional staging removal share one run-lock attempt.
 
     Refresh key selection under the lock. Staging cleanup always requires a
     complete current proof of the recorded format, including decryption.
+    bind gets the destination under the lock. An upload prepared for another destination starts again for this one.
     """
     from .retention import staging_removal
     with state.lock():
         if envelope_loader is not None:
             envelope = envelope_loader()
-        if expected_scope is not None and (envelope['settings']['destination'] != 's3'
-                or expected_scope != remote_scope(state, envelope)):
-            raise BackupError('delivery-destination-changed')
+        scope = remote_scope(state, envelope) if envelope['settings']['destination'] == 's3' else None
+        if bind and scope:
+            bind(scope)
         item = artifacts.journal(state, run_id)
+        if expected_scope is not None and expected_scope != scope:
+            if not item.get('remote_delivered'):  # The row shows why its upload ended.
+                item['delivery_error'] = 'delivery-destination-changed'
+                state.save(item)
+            raise BackupError('delivery-destination-changed')
         if envelope['settings']['destination'] == 's3' and item.get('remote_delivered') and scope_matches(state, envelope, item):
             # Remote-only retries cannot require a local source.
             try:
@@ -401,6 +407,10 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None):
                 state.save(item)
                 return {'run_id': run_id, 'remote_delivered': True, 'already_delivered': True,
                         'local_complete': item.get('local_complete', False)}
+        # A request pinned elsewhere was refused above. The prepared files may be the only copy unless
+        # the backup here is still the file its last full check read.
+        if scope and not scope_matches(state, envelope, item) and artifacts.download_state(state, item) == 'ready':
+            remote_artifacts.abandon(state, item)
         result = deliver_payload(state, envelope, run_id)
         item = artifacts.journal(state, run_id)
         if result.get('remote_delivered'):

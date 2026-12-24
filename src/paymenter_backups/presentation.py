@@ -16,6 +16,7 @@ from .config import DEFAULTS
 from .engine import plan, storage_usage
 from .process import process_identity
 from .requests import ACTIVE, iter_evidence, list_requests, next_slot
+from .retention import awaits_upload
 from .storage import destination_test_binding, destination_test_current, destination_test_matches
 
 SAFE_CODE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -67,7 +68,8 @@ def run_entry(state, item, active_runs, envelope=None):
              "local": False, "remote": "none", "remote_error": None, "delivery_error": code(item.get("delivery_error")),
              "verified_at": None, "verification_source": None,
              "verification_error": code((item.get("verification_error") or {}).get("code")),
-             "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id"))}
+             "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id")),
+             "awaits_upload": False}
     remote = item.get("remote") or item.get("delivery_intent") or {}
     from . import remote_artifacts
     try:
@@ -89,6 +91,7 @@ def run_entry(state, item, active_runs, envelope=None):
         entry["download"] = code(download)
         if download not in ("ready", "verify") and status not in ("running", "attention"):
             entry["status"] = "damaged"
+        entry["awaits_upload"] = envelope is not None and awaits_upload(item, envelope["settings"])
     verification = item.get("verification" if entry["local"] else "remote_verification")
     if isinstance(verification, dict):
         entry["verified_at"] = number(verification.get("verified_at"))

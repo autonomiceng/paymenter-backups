@@ -261,10 +261,10 @@ trait BuildsHistoryTable
                         ->visible(fn (array $record) => $isRun($record) && self::verifiesInMenu($record['run']) && !$this->activeRequest('verify', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('verify', ['run_id' => $record['run_id']], 'Verification queued')),
                     Action::make('copy')->label('Upload to S3')->icon('ri-upload-cloud-2-line')
-                        // A new upload never replaces an encrypted copy, so it can't repair one.
+                        // A new upload never replaces an encrypted copy, so it can't repair one or move one out of an old folder.
                         ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$inS3($record)
                             && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
-                            && $record['run']['remote'] !== 'failed' && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
+                            && !in_array($record['run']['remote'], ['failed', 'scope-changed'], true) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
                     Action::make('cancelTask')->label(fn (array $record) => 'Cancel ' . strtolower($this->pendingTaskLabel($record)))->icon('ri-close-circle-line')
                         ->visible(fn (array $record) => $isRun($record) && $record['cancel_request'] !== null)
@@ -416,7 +416,7 @@ trait BuildsHistoryTable
         if ($run['local']) {
             // With Keep backups here off no limit applies: a copy goes once its S3 copy is proven, and a download is protected first.
             $state = match (true) {
-                $keepsHere => Messages::deletedAfter($local, $type),
+                $keepsHere => ($run['awaits_upload'] ?? false) ? Messages::WAIT_FOR_UPLOAD : Messages::deletedAfter($local, $type),
                 ($run['local_download_until'] ?? 0) > time() => Messages::DOWNLOADED_COPY,
                 !$automatic && in_array($run['remote'], ['delivered', 'present'], true) => Messages::VERIFY_BEFORE_CLEANUP,
                 default => Messages::WAIT_FOR_S3,
@@ -467,7 +467,7 @@ trait BuildsHistoryTable
             in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][3] ?? 'S3', Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
+            $run['remote'] !== 'none' => [Messages::s3State($run), Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };

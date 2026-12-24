@@ -517,8 +517,12 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
             reconcile_coverage(state, envelope)
         if action == "deliver":
             item["delivery_attempts"] = item.get("delivery_attempts", 0) + 1
+            def bind(scope):  # Staff asked for this upload. Its later tries keep the destination of the first one that held the lock.
+                item["delivery_scope"] = scope
+                with state.lock("requests.lock"):
+                    atomic_json(path(state, request_id), item)
             result = deliver(state, envelope, arguments["run_id"], envelope_loader=envelope_loader,
-                             expected_scope=item.get("delivery_scope"))
+                             expected_scope=item.get("delivery_scope"), bind=None if "delivery_scope" in item else bind)
         elif action == "verify":
             # Recording a verification needs the run lock; busy work defers.
             with state.lock():
@@ -545,9 +549,9 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
             raise
         item["status"] = "deferred" if error.code in TRANSIENT_ERRORS else "failed"
         if item["action"] == "deliver":
-            # Another try can't repair a copy S3 answered for.
+            # Another try can't repair a copy S3 answered for, reach a destination that changed or bring back a deleted backup.
             answered = error.code.startswith("remote-") and remote_state(error.code) in ("missing", "damaged")
-            item["status"] = "failed" if answered else "deferred"
+            item["status"] = "failed" if answered or error.code in ("delivery-destination-changed", "artifact-deleted") else "deferred"
         elif item["action"] == "run" and error.code in CAPTURE_RETRY_ERRORS and item.get("capture_attempts", 0) < CAPTURE_ATTEMPTS:
             item["status"] = "deferred"
         if item["action"] == "run" and item.get("slot") and error.code == "extension-files-changed":

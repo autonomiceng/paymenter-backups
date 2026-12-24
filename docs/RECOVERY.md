@@ -306,8 +306,9 @@ Failed payloads and journals remain for investigation and quota accounting.
    Before starting the site, list absolute links from the restored app folder
    with `find . -type l -lname '/*' -printf '%p -> %l\n'`. Replace links to the
    old location with links to their restored targets. For Laravel's
-   `public/storage`, remove the old symlink and run `php artisan storage:link`
-   in the isolated app with its restored configuration.
+   `public/storage`, remove the old symlink, run `php artisan config:clear`
+   to drop the configuration cache copied from the old host, then run
+   `php artisan storage:link` in the isolated app.
 7. Boot in isolation, clear application, configuration and route caches, and
    check database contents, decryption, key loading, pending migrations and
    native login. Run the Backups CLI `init` for a new installation UUID.

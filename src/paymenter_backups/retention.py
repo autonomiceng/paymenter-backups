@@ -160,6 +160,8 @@ def check_local(state, item, manifest, intent, failure, check_content=True):
 def remove_local(state, item, manifest, intent, failure, check_content=True):
     location, seen = check_local(state, item, manifest, intent, failure, check_content)
     try:
+        # An unfinished upload goes first, while the saved intent still lets a removal that stops here run again.
+        remote_artifacts.abandon(state, item)
         # Manifest first so an interrupted removal never advertises a restore point.
         artifacts.remove_owned(location, [location[2].name, location[1].name], seen)
     except BackupError as error:
@@ -235,6 +237,13 @@ def finish_copy_state(state, item):
     else:
         item.pop("retained_deleted", None)
     state.save(item)
+
+
+def awaits_upload(item, settings):
+    """With S3 on, cleanup leaves a copy here until it is in S3, unless cleanup itself removed the S3 copy."""
+    return not (item.get("remote_delivered") or (
+        not item.get("delivery_required")
+        and (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))
 
 
 def remove_copy(state, envelope, item, location, reason, request_id=None, remote_checked=False):
@@ -341,10 +350,7 @@ def _retention(state, envelope, execute, local_only, mode=None):
     # pruning proves that a missing remote copy was deliberately retired.
     local_candidates = [item for item in local if (item in local[keep:] or item.get("local_delete_intent"))
                         and item.get("local_download_until", 0) <= time.time()
-                        and not item.get("delivery_intent")
-                        and (item.get("remote_delivered") or
-                             (not item.get("delivery_required") and
-                              (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))]
+                        and not awaits_upload(item, settings)]
     if local_candidates:
         # A queued upload owns its source before the worker writes delivery_intent.
         uploads = {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)

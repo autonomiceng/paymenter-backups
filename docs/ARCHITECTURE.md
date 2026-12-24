@@ -479,7 +479,13 @@ identity-checked spools are removed and immutable transport metadata remains;
 an idempotent retry accepts missing spools only if all required remote bytes
 already match and decrypt again. Nothing reaches S3 before preparation ends, so a failed or
 interrupted preparation drops its owned unpublished spools and the next attempt
-encrypts again. Upload/readback order is archive,
+encrypts again. An undelivered generation drops its spools and intent the same
+way when its local source is removed, and when an upload for the current
+destination finds them prepared for another one, which then prepares again.
+That restart first requires the
+local source to be the file its last full check read, and otherwise keeps the
+spools and intent. Automatic retries never move to another destination: they end
+as failed at a changed destination. Upload/readback order is archive,
 encrypted recovery document, then descriptor. Deletion reverses publication:
 descriptor first, recovery document next, archive last, with journaled resumable
 absence handling. An interrupted uncommitted generation can be removed only
@@ -689,7 +695,8 @@ runs[]: existing fields plus remote_format:plaintext-v1|
         openpgp-symmetric-aes256-seipd-v1|null, key_short:string|null,
         ciphertext_size:number|null, remote_verification_level:string|null,
         remote_error:string|null (why the last S3 check failed),
-        staging_removal_pending:boolean, staging_removal_error:string|null
+        staging_removal_pending:boolean, staging_removal_error:string|null,
+        awaits_upload:boolean (a copy here that cleanup leaves until it is in S3)
 ```
 
 `configuration.destination` and `admission` remain. V1 retains singleton

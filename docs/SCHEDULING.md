@@ -60,14 +60,27 @@ restart recovers this transition from the completed journal. Delivery obligation
 survive schedule edits/supersession and request expiry. Failed delivery retries
 with 60-second exponential backoff capped at one hour, using storage's frozen
 ciphertext, provider scope and recovery-key generation. A changed destination
-refuses before provider calls. Missing/changed spools never authorize regeneration.
-No upload failure calls capture again. Undelivered generations remain protected
-from automatic retention even after storage settings change, and their archive
-and spools continue to count toward disk admission budgets.
+refuses before provider calls and ends that upload as failed, once: no retry
+moves a backup to another destination. An upload whose destination is the
+current one, a new **Upload to S3** from staff or `deliver` in the terminal,
+drops what was prepared for another destination and prepares again. A staff
+upload keeps the destination of its first try that held the run lock, like a
+backup's own upload. Objects and
+parts already sent stay in the old bucket for its lifecycle rule. For one
+destination, missing/changed spools never authorize regeneration.
+No upload failure calls capture again. Generations whose upload is still
+required remain protected from automatic retention even after storage settings
+change, and their archive and spools continue to count toward disk admission
+budgets.
 Successful delivery or explicit cancellation clears that delivery obligation.
-Cancelling stops retries; it does not delete a backup or abandon prepared
-provider work. A frozen delivery intent still protects its files until delivery
-finishes or the existing explicit Delete action safely removes the run.
+Cancelling stops retries; it deletes neither a backup nor what was prepared,
+and a later upload to the same destination uses it. With S3 on the copy still
+waits for S3; with S3 off it follows the count rule like any other copy.
+An upload for a new destination replaces prepared spools only while the backup
+here is still the file its last full check read: with the backup folder
+offline they may be the only copy, so they and their intent stay. Removing the
+copy on this server of a backup that never reached S3 drops its spools too, and
+the run ends as deleted.
 
 Retryable capture-tool failures have a budget of at most three attempts within
 the existing request age. Database-online requests carrying `job_wait_since`

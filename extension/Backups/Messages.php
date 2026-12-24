@@ -274,7 +274,7 @@ final class Messages
         'remote-archive-checksum-mismatch' => 'S3 checksum mismatch',
         'remote-scope-changed' => 'This copy is in an old S3 bucket or folder. Switch back to those S3 settings to use it.',
         'remote-location-unbound' => 'This older S3 copy hasn\'t been checked against your current S3 settings. Verify it.',
-        'delivery-destination-changed' => 'S3 settings changed during an upload. Switch back to the old settings to finish it, or cancel the upload.',
+        'delivery-destination-changed' => 'S3 settings changed during the upload. Use Upload to S3 again.',
         'delete-no-verified-local-survivor' => 'No other verified backup on this server. Create or verify one first.',
         'delete-no-verified-s3-survivor' => 'No other verified backup in S3. Upload one first.',
         'delete-last-s3-backup' => 'This is the newest backup in S3. Upload a newer one first.',
@@ -454,6 +454,7 @@ final class Messages
     public const DOWNLOADED_COPY = 'Kept here for at least 24 hours after download';
     public const VERIFY_BEFORE_CLEANUP = 'Run cleanup to verify the S3 copy and delete this copy';
     public const WAIT_FOR_S3 = 'Kept here until the S3 copy is verified';
+    public const WAIT_FOR_UPLOAD = 'Kept here until it is uploaded to S3';
 
     public const CLEANUP_OFF = 'Automatic cleanup is off';
     public const ON_SERVER = 'on this server';
@@ -617,6 +618,9 @@ final class Messages
             default => 'This server',
         };
     }
+
+    /** The S3 state in Details. A missing key carries its name, which staff match to the fingerprint in the key file they saved. */
+    public static function s3State(array $run): string { return $run['remote'] === 'archive-key-unavailable' && ($run['key_short'] ?? null) ? 'Recovery key ' . $run['key_short'] . ' missing' : (self::S3_COPY[$run['remote']][3] ?? 'S3'); }
 
     /** Label for how an S3 copy is stored, or null when there is none. */
     public static function remoteFormat(?string $format, ?string $keyShort = null): ?string
