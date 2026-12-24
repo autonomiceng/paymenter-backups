@@ -1,19 +1,15 @@
 """Explicit key operations. Ordinary JSON never contains recovery secrets."""
-import hashlib
 import json
 import os
 import pathlib
 import re
 import secrets
 import stat
-import unicodedata
 
+from . import encryption
 from .common import BackupError
 
 COMMANDS = frozenset(('encryption-key', 'recovery-key', 'credentials-rewrap'))
-SCHEME = 'pbkdf2-hmac-sha256-v1'
-ITERATIONS = 600000
-DOMAIN = b'paymenter-backups-key-fingerprint-v1\0'
 INSTRUCTIONS = (
     'Save this key outside this server. Keep earlier keys for earlier S3 copies. '
     'Download RUN.tar.gz.gpg, RUN.recovery.json.gpg and RUN.manifest.json. '
@@ -52,23 +48,13 @@ def _fingerprint(value):
 def _record(value, installation_uuid, requested=None):
     if not isinstance(value, dict) or set(value) != {'secret', 'fingerprint', 'parameters', 'installation_uuid'}:
         raise BackupError('archive-key-invalid')
-    secret = value['secret']
     parameters = value['parameters']
-    try:
-        valid_secret = isinstance(secret, str) and len(secret) >= 20 and len(secret.encode('utf-8')) <= 1024
-        valid_secret = valid_secret and not any(unicodedata.category(char) == 'Cc' for char in secret)
-    except UnicodeError:
-        valid_secret = False
-    if (not valid_secret or not _fingerprint(value['fingerprint']) or not isinstance(parameters, dict)
-            or set(parameters) != {'scheme', 'salt', 'iterations', 'value'}
-            or parameters['scheme'] != SCHEME or type(parameters['iterations']) is not int
-            or parameters['iterations'] != ITERATIONS or not _fingerprint(parameters['salt'])
-            or parameters['value'] != value['fingerprint'] or value['installation_uuid'] != installation_uuid):
+    if (not _fingerprint(value['fingerprint']) or not isinstance(parameters, dict)
+            or parameters.get('value') != value['fingerprint'] or value['installation_uuid'] != installation_uuid):
         raise BackupError('archive-key-invalid')
+    # The one rule for a secret and its fingerprint: an invalid record refuses before a mismatch.
+    encryption.fingerprint(value['secret'], parameters)
     if requested is not None and value['fingerprint'] != requested:
-        raise BackupError('archive-key-mismatch')
-    actual = hashlib.pbkdf2_hmac('sha256', secret.encode(), DOMAIN + bytes.fromhex(parameters['salt']), ITERATIONS, 32).hex()
-    if actual != value['fingerprint']:
         raise BackupError('archive-key-mismatch')
     return dict(value, instructions=INSTRUCTIONS)
 
