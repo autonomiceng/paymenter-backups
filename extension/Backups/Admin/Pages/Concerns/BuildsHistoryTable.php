@@ -416,7 +416,7 @@ trait BuildsHistoryTable
         if ($run['local']) {
             // With Keep backups here off no limit applies: a copy goes once its S3 copy is proven, and a download is protected first.
             $state = match (true) {
-                $keepsHere => Messages::deletedAfter($local, $type),
+                $keepsHere => ($run['awaits_upload'] ?? false) ? Messages::WAIT_FOR_UPLOAD : Messages::deletedAfter($local, $type),
                 ($run['local_download_until'] ?? 0) > time() => Messages::DOWNLOADED_COPY,
                 !$automatic && in_array($run['remote'], ['delivered', 'present'], true) => Messages::VERIFY_BEFORE_CLEANUP,
                 default => Messages::WAIT_FOR_S3,

@@ -232,6 +232,20 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertTrue(older.exists())
         self.assertTrue(self.item("failed")["local_complete"])
 
+    def test_cleanup_and_the_row_agree_on_a_copy_made_before_s3_was_on(self):
+        from paymenter_backups.presentation import run_entry
+        older, _ = self.backup("before-s3", 10, deliver=False)
+        self.backup("newer", 20)
+        def waits(run_id):
+            return run_entry(self.state, self.item(run_id), set(), self.envelope)["awaits_upload"]
+        self.assertEqual((waits("before-s3"), waits("newer")), (True, False))
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertTrue(older.exists())
+        self.envelope["settings"].update(destination="local", upload_s3=False)
+        self.assertFalse(waits("before-s3"))
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertFalse(older.exists())
+
     def test_local_delete_requires_a_verified_local_survivor(self):
         target, _ = self.backup("target", 10)
         survivor, _ = self.backup("survivor", 20)

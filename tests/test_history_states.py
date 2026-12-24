@@ -199,6 +199,11 @@ class HistoryStates(unittest.TestCase):
         self.assertEqual(keep['Cleanup'][0], 'Automatic cleanup is off')
         self.assertEqual(keep['S3'][0], 'Kept. Cleanup never deletes it')
 
+    def test_a_copy_that_waits_for_s3_is_not_promised_a_cleanup(self):
+        def kept(**changes):
+            return self.render([run('copy', **changes)], details='copy')[2]['sections']['Keep']['This server'][0]
+        self.assertNotEqual(kept(awaits_upload=True), kept(awaits_upload=False))
+
     def test_waiting_request_names_the_reason(self):
         waiting = dict(request_id='r1', action='run', status='deferred', error='job-lock-busy', created_at=2000.0,
                        mode='database-online', scheduled=True, result_run_id=None)

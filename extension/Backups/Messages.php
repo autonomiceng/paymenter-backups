@@ -454,6 +454,7 @@ final class Messages
     public const DOWNLOADED_COPY = 'Kept here for at least 24 hours after download';
     public const VERIFY_BEFORE_CLEANUP = 'Run cleanup to verify the S3 copy and delete this copy';
     public const WAIT_FOR_S3 = 'Kept here until the S3 copy is verified';
+    public const WAIT_FOR_UPLOAD = 'Kept here until it is uploaded to S3';
 
     public const CLEANUP_OFF = 'Automatic cleanup is off';
     public const ON_SERVER = 'on this server';

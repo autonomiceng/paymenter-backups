@@ -693,7 +693,8 @@ runs[]: existing fields plus remote_format:plaintext-v1|
         openpgp-symmetric-aes256-seipd-v1|null, key_short:string|null,
         ciphertext_size:number|null, remote_verification_level:string|null,
         remote_error:string|null (why the last S3 check failed),
-        staging_removal_pending:boolean, staging_removal_error:string|null
+        staging_removal_pending:boolean, staging_removal_error:string|null,
+        awaits_upload:boolean (a copy here that cleanup leaves until it is in S3)
 ```
 
 `configuration.destination` and `admission` remain. V1 retains singleton

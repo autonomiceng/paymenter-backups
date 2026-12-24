@@ -238,6 +238,13 @@ def finish_copy_state(state, item):
     state.save(item)
 
 
+def awaits_upload(item, settings):
+    """With S3 on, cleanup leaves a copy here until it is in S3, unless cleanup itself removed the S3 copy."""
+    return bool(item.get("delivery_intent")) or not (item.get("remote_delivered") or (
+        not item.get("delivery_required")
+        and (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))
+
+
 def remove_copy(state, envelope, item, location, reason, request_id=None, remote_checked=False):
     """Journal one location's removal before I/O; never removes the other copy."""
     manifest = storage.owned_manifest(state, item)
@@ -342,10 +349,7 @@ def _retention(state, envelope, execute, local_only, mode=None):
     # pruning proves that a missing remote copy was deliberately retired.
     local_candidates = [item for item in local if (item in local[keep:] or item.get("local_delete_intent"))
                         and item.get("local_download_until", 0) <= time.time()
-                        and not item.get("delivery_intent")
-                        and (item.get("remote_delivered") or
-                             (not item.get("delivery_required") and
-                              (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))]
+                        and not awaits_upload(item, settings)]
     if local_candidates:
         # A queued upload owns its source before the worker writes delivery_intent.
         uploads = {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
