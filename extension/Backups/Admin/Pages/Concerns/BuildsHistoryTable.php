@@ -18,6 +18,9 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
+use Paymenter\Extensions\Others\Backups\Messages\Readiness;
+use Paymenter\Extensions\Others\Backups\Messages\Statuses;
 use Illuminate\Support\HtmlString;
 use Paymenter\Extensions\Others\Backups\Admin\Support\HistorySearch;
 use Paymenter\Extensions\Others\Backups\Panel\Head;
@@ -55,14 +58,14 @@ trait BuildsHistoryTable
             if ($request['action'] !== 'run' || isset($started[$request['request_id']]) || $request['result_run_id']) { continue; }
             if (in_array($request['status'], ['complete', 'cancelled', 'satisfied'], true)) { continue; }
             $active = in_array($request['status'], self::ACTIVE, true);
-            [$label, $color, $tone] = $active || in_array($request['status'], ['expired', 'skipped'], true) ? Messages::taskStatus($request['status']) : ['Didn\'t start', 'danger', 'err'];
+            [$label, $color, $tone] = $active || in_array($request['status'], ['expired', 'skipped'], true) ? Statuses::taskStatus($request['status']) : ['Didn\'t start', 'danger', 'err'];
             $schedulerFresh = $this->schedulerFresh();
             $detail = match ($request['status']) {
                 'pending' => $schedulerFresh ? ($running ? 'Starts after the running backup.' : 'Starts within a minute.') : $this->schedulerWaitLine(),
-                'deferred' => $schedulerFresh ? Messages::error($request['error']) : $this->schedulerWaitLine(),
+                'deferred' => $schedulerFresh ? Codes::error($request['error']) : $this->schedulerWaitLine(),
                 'launching' => 'Starting.', 'running' => 'Running.',
                 'expired' => 'Expired: Paymenter\'s cron job didn\'t run in time.',
-                default => Messages::error($request['error']),
+                default => Codes::error($request['error']),
             };
             $rows[] = ['__key' => 'request-' . $request['request_id'], 'kind' => 'request', 'request_id' => $request['request_id'],
                 'created_at' => $request['created_at'], 'type' => Messages::type($request['mode'] ?: 'full-quiesced'), 'origin' => $request['scheduled'] ? 'Schedule' : 'Staff',
@@ -72,29 +75,29 @@ trait BuildsHistoryTable
         }
         foreach ($runs as $run) {
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
-            [$label, $color, $tone] = Messages::runStatus($run);
-            $detail = Messages::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads]);
+            [$label, $color, $tone] = Statuses::runStatus($run);
+            $detail = Statuses::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads]);
             $cancel = $failed = null;
             $tasks = $this->tasksFor($run['run_id']);
             $active = array_values(array_filter($tasks, static fn ($task) => in_array($task['status'], self::ACTIVE, true)));
             if ($active) {
                 $task = $active[0];
                 if ($task['action'] === 'deliver' && $task['status'] === 'deferred' && $task['error']) {
-                    $detail = Messages::error($task['error']);
+                    $detail = Codes::error($task['error']);
                 }
-                $detail = Messages::taskProgress($task['action'], $task['status']) . ($detail ? ' ' . $detail : '');
+                $detail = Statuses::taskProgress($task['action'], $task['status']) . ($detail ? ' ' . $detail : '');
                 if (in_array($task['status'], ['pending', 'deferred'], true)) { $cancel = $task['request_id']; }
             } elseif (in_array($run['status'], ['ready', 'damaged'], true)) {
                 // Only the newest finished task matters; a later success hides an older failure.
                 $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
-                $note = ($done[0]['status'] ?? null) === 'failed' ? Messages::failedTask($done[0], $run) : null;
+                $note = ($done[0]['status'] ?? null) === 'failed' ? Statuses::failedTask($done[0], $run) : null;
                 if ($note !== null) { [$detail, $failed] = [$note, $done[0]]; }
             }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color, 'status_tone' => $tone,
-                'detail' => $this->linkedNote($detail), 'location' => Messages::location($run), 'cancel_request' => $cancel, 'failed_task' => $failed,
+                'detail' => $this->linkedNote($detail), 'location' => Statuses::location($run), 'cancel_request' => $cancel, 'failed_task' => $failed,
                 'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
         foreach ($this->overview()['unreadable'] ?? [] as $record) {
@@ -174,7 +177,7 @@ trait BuildsHistoryTable
     {
         return ['__key' => $id, 'kind' => 'history-error', 'run_id' => null, 'run' => null,
             'request_id' => null, 'created_at' => $createdAt, 'type' => 'Unknown', 'origin' => null,
-            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_tone' => null, 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Messages::error($code)) . '<br>') . $name . ': ' . e($id)),
+            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_tone' => null, 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Codes::error($code)) . '<br>') . $name . ': ' . e($id)),
             'size' => null, 'size_label' => '—', 'location' => '—', 'cancel_request' => null];
     }
 
@@ -323,7 +326,7 @@ trait BuildsHistoryTable
     private function pendingTaskLabel(array $record): string
     {
         foreach ($this->tasksFor($record['run_id'] ?? '') as $task) {
-            if ($task['request_id'] === $record['cancel_request']) { return Messages::TASKS[$task['action']] ?? 'Task'; }
+            if ($task['request_id'] === $record['cancel_request']) { return Statuses::TASKS[$task['action']] ?? 'Task'; }
         }
         return 'Task';
     }
@@ -336,7 +339,7 @@ trait BuildsHistoryTable
             $this->overviewCache = null;
             Notification::make()->title('Task cancelled')->success()->send();
         } catch (\Throwable $error) {
-            Notification::make()->title('Task not cancelled')->danger()->body(Messages::error($error->getMessage()))->send();
+            Notification::make()->title('Task not cancelled')->danger()->body(Codes::error($error->getMessage()))->send();
         }
     }
 
@@ -369,7 +372,7 @@ trait BuildsHistoryTable
     private function deleteLines(string $runId, string $location = 'all'): array
     {
         $preview = $this->deletePreview($runId, $location);
-        if ($preview['refusal']) { return [Messages::error($preview['refusal'])]; }
+        if ($preview['refusal']) { return [Codes::error($preview['refusal'])]; }
         $lines = [];
         if ($preview['local_copy']) { $lines[] = 'The file on this server.'; }
         if ($preview['remote_copy']) { $lines[] = 'The copy in S3 bucket ' . $preview['remote_copy']['bucket'] . '. If versioning is on, old versions stay.'; }
@@ -456,16 +459,16 @@ trait BuildsHistoryTable
         }
         $run = $record['run'];
         $code = $record['failed_task']['error'] ?? $run['delete_error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
-        [$reason, $next] = Messages::reasonAndNext($code);
-        $action = $code ? (Messages::readinessItem($code, [])['action'] ?? null) : null;
+        [$reason, $next] = Codes::reasonAndNext($code);
+        $action = $code ? (Readiness::readinessItem($code, [])['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);
         $took = $this->took($run);
-        $format = Messages::remoteFormat($run['remote_format'] ?? null, $run['key_short'] ?? null);
+        $format = Statuses::remoteFormat($run['remote_format'] ?? null, $run['key_short'] ?? null);
         $s3 = match (true) {
             $run['s3_usable'] => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
-            $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [Messages::s3State($run), Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
+            $run['remote'] === 'failed' => ['Upload failed', Codes::error($run['delivery_error'] ?: 's3-delivery-failed')],
+            $run['remote'] !== 'none' => [Statuses::s3State($run), Statuses::runDetail(['local' => false, 'delete_error' => null] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };

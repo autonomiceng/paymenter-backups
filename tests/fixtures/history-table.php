@@ -45,7 +45,7 @@ namespace {
 
     $root = $argv[1];
     require $root . '/extension/Backups/Messages.php';
-    foreach (['Admin/Support/HistorySearch', 'Panel/Support/Sheet', 'Panel/Presentation/Reader', 'Panel/Presentation/Tone', 'Panel/Head'] as $name) {
+    foreach (['Messages/Codes', 'Messages/Statuses', 'Messages/Readiness', 'Admin/Support/HistorySearch', 'Panel/Support/Sheet', 'Panel/Presentation/Reader', 'Panel/Presentation/Tone', 'Panel/Head'] as $name) {
         $file = $root . '/extension/Backups/' . $name . '.php';
         if (is_file($file)) { require $file; }
     }

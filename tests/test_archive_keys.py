@@ -565,7 +565,7 @@ namespace {
     require $argv[1] . '/extension/Backups/Settings.php';
     require $argv[1] . '/extension/Backups/Runtime.php';
     require $argv[1] . '/extension/Backups/Http/RecoveryKeyController.php';
-    require $argv[1] . '/extension/Backups/Messages.php';
+    require $argv[1] . '/extension/Backups/Messages/Codes.php';
     require $argv[1] . '/extension/Backups/NativeProvider.php';
     $fp = str_repeat('a',64);
     $result = [];

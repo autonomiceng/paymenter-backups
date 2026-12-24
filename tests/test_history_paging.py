@@ -361,6 +361,7 @@ class HistoryPaging(PrivateFixture):
         namespace {
             function e(string $text): string { return htmlspecialchars($text, ENT_QUOTES); }
             require 'extension/Backups/Messages.php';
+            foreach (['Codes', 'Statuses', 'Readiness'] as $part) { require 'extension/Backups/Messages/' . $part . '.php'; }
             require 'extension/Backups/Admin/Support/HistorySearch.php';
             require 'extension/Backups/Admin/Pages/Concerns/BuildsHistoryTable.php';
             class PageFixture {

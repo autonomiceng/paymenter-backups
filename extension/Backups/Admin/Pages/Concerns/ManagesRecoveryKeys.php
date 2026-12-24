@@ -11,7 +11,7 @@ use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\Size;
 use Filament\Support\Facades\FilamentView;
 use Illuminate\Support\Facades\Auth;
-use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Runtime;
 
 trait ManagesRecoveryKeys
@@ -117,7 +117,7 @@ trait ManagesRecoveryKeys
         }
         $key = $this->revealKey();
         if (isset($key['error'])) {
-            return [Callout::make('The recovery key can\'t be shown')->danger()->description(Messages::error($key['error']))];
+            return [Callout::make('The recovery key can\'t be shown')->danger()->description(Codes::error($key['error']))];
         }
         return [
             Text::make('Save this recovery key in your password manager or another safe place outside this server. You need it to restore backups from S3 if this server is lost. APP_KEY and your S3 keys can\'t replace it.'),
@@ -143,7 +143,7 @@ trait ManagesRecoveryKeys
                     FilamentView::spaUrlExceptions([$url]);
                     $this->redirect($url, navigate: false);
                 } catch (\Throwable $error) {
-                    Notification::make()->title('Recovery key not downloaded')->danger()->body(Messages::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
+                    Notification::make()->title('Recovery key not downloaded')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
                 }
             });
     }
@@ -161,7 +161,7 @@ trait ManagesRecoveryKeys
                     $this->acknowledgementFingerprint = $this->pendingFingerprint();
                     $schema->fill(['saved' => false]);
                 } catch (\Throwable $error) {
-                    Notification::make()->title('Recovery key not confirmed')->danger()->body(Messages::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
+                    Notification::make()->title('Recovery key not confirmed')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
                     $action->halt();
                 }
             })
@@ -178,7 +178,7 @@ trait ManagesRecoveryKeys
                     $this->overviewCache = null;
                     Notification::make()->title('Recovery key confirmed')->body('Uploads to S3 can start.')->success()->send();
                 } catch (\Throwable $error) {
-                    Notification::make()->title('Recovery key not confirmed')->danger()->body(Messages::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
+                    Notification::make()->title('Recovery key not confirmed')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
                     $action->halt();
                 }
             });
@@ -224,7 +224,7 @@ trait ManagesRecoveryKeys
                     $this->grantReveal();
                     $this->replaceMountedAction('recoveryKey');
                 } catch (\Throwable $error) {
-                    Notification::make()->title('Recovery key not created')->danger()->body(Messages::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-invalid'))->send();
+                    Notification::make()->title('Recovery key not created')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-invalid'))->send();
                 }
             });
     }
@@ -246,7 +246,7 @@ trait ManagesRecoveryKeys
                     $this->overviewCache = null;
                     Notification::make()->title('Recovery key discarded')->success()->send();
                 } catch (\Throwable $error) {
-                    Notification::make()->title('Recovery key not discarded')->danger()->body(Messages::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
+                    Notification::make()->title('Recovery key not discarded')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
                 }
             });
     }

@@ -84,7 +84,7 @@ unrelated actions. Gate every page/action and the download route with
 `admin.extensions.update`, with native auth/CSRF. Updates must preserve these
 negative integration checks, the settings validation-before-write checks and
 the download, verification and per-backup delete checks in the drill. Keep all
-administrator copy in `extension/Backups/Messages.php` and follow
+administrator copy in `extension/Backups/Messages.php` and `Messages/` and follow
 [ADMIN-UI.md](ADMIN-UI.md).
 
 Cold configuration bootstraps only environment/configuration, no providers, and

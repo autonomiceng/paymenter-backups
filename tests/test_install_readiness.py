@@ -323,7 +323,7 @@ namespace Paymenter\Extensions\Others\Backups {
     }
 }
 namespace {
-    require $argv[1] . '/extension/Backups/Messages.php';
+    require $argv[1] . '/extension/Backups/Messages/Codes.php';
     require $argv[1] . '/extension/Backups/ReadinessCommand.php';
     if (($argv[2] ?? null) === 'config') {
         require $argv[1] . '/extension/Backups/Settings.php';

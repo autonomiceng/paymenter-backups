@@ -117,7 +117,7 @@ location, confined to the default `backups` directory.
 ## Primary source contracts
 
 * [Admin page](../extension/Backups/Admin/Pages/Backups.php) and [concerns](../extension/Backups/Admin/Pages/Concerns/),
-  [messages](../extension/Backups/Messages.php),
+  [messages](../extension/Backups/Messages.php) and [their parts](../extension/Backups/Messages/),
   [settings](../extension/Backups/Settings.php),
   [download route](../extension/Backups/Http/DownloadController.php),
   [runtime bridge](../extension/Backups/Runtime.php).

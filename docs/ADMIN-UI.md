@@ -79,7 +79,7 @@ their block.
 Setup renders `configuration.readiness[mode].items` from the engine. The page
 never reconstructs policy: an item's code and safe detail become a title, one
 line of explanation, exact fixes and at most one action through
-`Messages::readinessItem()`. Items present for both modes appear once under
+`Messages\Readiness::readinessItem()`. Items present for both modes appear once under
 "All backups". Items only blocking full backups appear under "Full backups", so
 the administrator always sees that database backups work. Repeated fix lines
 show once per group. The page adds only its own preconditions: "Save your
@@ -159,7 +159,7 @@ backup keeps the site online and pauses cron jobs only for the database and file
 
 Details may show a safe error code labelled "Error code"; private paths,
 stderr and JSON never appear. Engine codes, statuses, setup items and task names
-come from `extension/Backups/Messages.php`.
+come from `extension/Backups/Messages.php` and `extension/Backups/Messages/`.
 
 ## Safety seam
 

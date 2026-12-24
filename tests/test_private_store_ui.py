@@ -24,9 +24,9 @@ class PrivateStoreUiTests(unittest.TestCase):
 
     def format(self, code, **params):
         return self.php(
-            'require $argv[1]; echo Paymenter\\Extensions\\Others\\Backups\\Messages::privateRootProblem('
+            'require $argv[1]; echo Paymenter\\Extensions\\Others\\Backups\\Messages\\Codes::privateRootProblem('
             'json_decode($argv[2], true, 16, JSON_THROW_ON_ERROR));',
-            ROOT / "extension/Backups/Messages.php", json.dumps({"code": code, "params": params}),
+            ROOT / "extension/Backups/Messages/Codes.php", json.dumps({"code": code, "params": params}),
         )
 
     def advice(self, kind, path):
@@ -208,13 +208,13 @@ class PrivateStoreUiTests(unittest.TestCase):
 
     def private_root_problem(self, app, private, setup="", saved_root=False):
         source = ROOT / "extension/Backups/PrivateStore.php"
-        messages = ROOT / "extension/Backups/Messages.php"
+        messages = ROOT / "extension/Backups/Messages/Codes.php"
         result = self.php(
             setup
             + 'require $argv[1]; require $argv[4]; $problem = '
             + 'Paymenter\\Extensions\\Others\\Backups\\PrivateStore::problem($argv[2], $argv[3], [], $argv[5] === "true"); '
             + 'echo json_encode(["problem" => $problem, "message" => '
-            + 'Paymenter\\Extensions\\Others\\Backups\\Messages::privateRootProblem($problem)], JSON_THROW_ON_ERROR);',
+            + 'Paymenter\\Extensions\\Others\\Backups\\Messages\\Codes::privateRootProblem($problem)], JSON_THROW_ON_ERROR);',
             source, app, private, messages, "true" if saved_root else "false",
         )
         return json.loads(result)
@@ -228,10 +228,10 @@ class PrivateStoreUiTests(unittest.TestCase):
         self.assertEqual(path, "/paymenter-backups-private")
 
     def test_owner_problem_is_formatted_with_a_bounded_sanitized_path(self):
-        source = ROOT / "extension/Backups/Messages.php"
+        source = ROOT / "extension/Backups/Messages/Codes.php"
         message = self.php(
             'require $argv[1]; echo '
-            'Paymenter\\Extensions\\Others\\Backups\\Messages::privateRootProblem('
+            'Paymenter\\Extensions\\Others\\Backups\\Messages\\Codes::privateRootProblem('
             '["code" => "private-root-invalid", "params" => ["path" => "/private/" . str_repeat("x", 500) . "\\n", "reason" => "owner", "identified" => true]]);',
             source,
         )
@@ -239,12 +239,12 @@ class PrivateStoreUiTests(unittest.TestCase):
         self.assertLess(len(message), 700)
 
     def test_generic_private_store_errors_do_not_recommend_changing_shared_folders(self):
-        source = ROOT / "extension/Backups/Messages.php"
+        source = ROOT / "extension/Backups/Messages/Codes.php"
         output = self.php(
             'require $argv[1]; $codes = ["private-root-invalid", "private-root-unavailable", "owner-mismatch", '
             '"private-state-permissions", "private-file-invalid"]; $messages = []; '
             'foreach ($codes as $code) { $messages[$code] = '
-            'Paymenter\\Extensions\\Others\\Backups\\Messages::error($code); } '
+            'Paymenter\\Extensions\\Others\\Backups\\Messages\\Codes::error($code); } '
             'echo json_encode($messages, JSON_THROW_ON_ERROR);',
             source,
         )
@@ -271,13 +271,13 @@ class PrivateStoreUiTests(unittest.TestCase):
                 result = json.loads(self.php(
                     'require $argv[1]; require $argv[4]; $problem = '
                     'Paymenter\\Extensions\\Others\\Backups\\PrivateStore::problem($argv[2], $argv[3]); '
-                    '$formatted = Paymenter\\Extensions\\Others\\Backups\\Messages::privateRootProblem('
+                    '$formatted = Paymenter\\Extensions\\Others\\Backups\\Messages\\Codes::privateRootProblem('
                     '["code" => "private-root-unavailable", "params" => ["path" => $argv[3], '
                     '"parent" => dirname($argv[3]), "parent_is_folder" => true]]); '
                     'echo json_encode(["problem" => $problem, "parent_writable" => is_writable(dirname($argv[3])), '
                     '"formatted" => $formatted], '
                     'JSON_THROW_ON_ERROR);',
-                    source, app, path, ROOT / "extension/Backups/Messages.php",
+                    source, app, path, ROOT / "extension/Backups/Messages/Codes.php",
                 ))
             finally:
                 parent.chmod(0o700)
@@ -328,9 +328,9 @@ class PrivateStoreUiTests(unittest.TestCase):
                 'require $argv[1]; require $argv[4]; $problem = '
                 'Paymenter\\Extensions\\Others\\Backups\\PrivateStore::problem($argv[2], $argv[3]); '
                 'echo json_encode(["problem" => $problem, "message" => '
-                'Paymenter\\Extensions\\Others\\Backups\\Messages::privateRootProblem($problem)], '
+                'Paymenter\\Extensions\\Others\\Backups\\Messages\\Codes::privateRootProblem($problem)], '
                 'JSON_THROW_ON_ERROR);',
-                source, app, private, ROOT / "extension/Backups/Messages.php",
+                source, app, private, ROOT / "extension/Backups/Messages/Codes.php",
             ))
             self.assertEqual(result["problem"]["code"], "private-root-invalid")
             self.assertEqual(result["problem"]["params"], {"path": str(private), "reason": "mode", "identified": True})

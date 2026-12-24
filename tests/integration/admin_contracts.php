@@ -471,7 +471,7 @@ PHP;
         testCheck($page->instance()->getErrorBag()->isEmpty(), 'Unreadable-store scenario stopped at form validation');
         testCheck(array_filter($refusalNotices, static fn ($n) => ($n['status'] ?? null) === 'danger'
             && ($n['title'] ?? null) === 'Settings not saved'
-            && ($n['body'] ?? null) === Paymenter\Extensions\Others\Backups\Messages::error('credentials-unreadable')) !== [],
+            && ($n['body'] ?? null) === Paymenter\Extensions\Others\Backups\Messages\Codes::error('credentials-unreadable')) !== [],
             'Unreadable store did not report complete Save refusal');
         testCheck(array_filter($refusalNotices, static fn ($n) => ($n['status'] ?? null) === 'success') === [], 'Unreadable-store refusal reported success');
         testCheck(rowValues($record) === $beforeRefusal, 'Unreadable-store refusal changed native settings');
@@ -547,7 +547,7 @@ PHP;
                 || $page->instance()->getErrorBag()->has('settings.extra_docroots'), 'Malformed public-directory guard did not require confirmation');
             testCheck($record->settings()->where('key', 'extra_docroots')->value('value') === $invalidRoots, 'Page silently defaulted the public-directory guard');
         }
-        $remedy = Paymenter\Extensions\Others\Backups\Messages::error('document-roots-invalid');
+        $remedy = Paymenter\Extensions\Others\Backups\Messages\Codes::error('document-roots-invalid');
         testCheck(str_contains($remedy, 'In Settings,') && str_contains($remedy, 'confirm'),
                     'Public-directory refusal does not explain the Settings remedy');
         testCheck(Illuminate\Support\Facades\Validator::make(['extra_docroots' => $initialRows['extra_docroots']],
@@ -594,7 +594,7 @@ PHP;
         $refusals = takeFixtureNotifications();
         testCheck(rowValues($record) === $staleRows
             && array_filter($refusals, static fn ($notice) => str_contains((string) ($notice['body'] ?? ''),
-                Paymenter\Extensions\Others\Backups\Messages::error('config-changed'))) !== [],
+                Paymenter\Extensions\Others\Backups\Messages\Codes::error('config-changed'))) !== [],
             'Stale confirmed page repair erased a completed repair/public boundary');
         try {
             Paymenter\Extensions\Others\Backups\SettingsWriter::repairBinaries($record, ['extra_docroots' => []], $expectedRepair);

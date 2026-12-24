@@ -146,7 +146,7 @@ PYTHON;
     {
         $decoded = json_decode(trim($stderr), true);
         $code = is_array($decoded) ? ($decoded['error'] ?? null) : null;
-        if (!is_string($code) || !Messages::known($code)) { $code = Messages::known($fallback) ? $fallback : 'engine-unavailable'; }
+        if (!is_string($code) || !Messages\Codes::known($code)) { $code = Messages\Codes::known($fallback) ? $fallback : 'engine-unavailable'; }
         $field = is_array($decoded) && is_string($decoded['field'] ?? null) ? $decoded['field'] : null;
         if ($field === null || !array_key_exists($field, Settings::LABELS)) { $field = null; }
         $details = ['code' => $code, 'field' => $field, 'cause' => null];

@@ -54,7 +54,7 @@ namespace Paymenter\Extensions\Others\Backups {
 namespace {
     $input = json_decode(file_get_contents('php://stdin'), true, 32, JSON_THROW_ON_ERROR);
     function base_path(): string { global $input; return $input['app']; }
-    foreach (['PrivateStore', 'Settings', 'Messages'] as $name) { require __DIR__ . '/../../extension/Backups/' . $name . '.php'; }
+    foreach (['PrivateStore', 'Settings', 'Messages/Codes'] as $name) { require __DIR__ . '/../../extension/Backups/' . $name . '.php'; }
     foreach (['LoadsOverview', 'SavesSettings'] as $name) { require __DIR__ . '/../../extension/Backups/Admin/Pages/Concerns/' . $name . '.php'; }
     final class RootGuidancePage
     {
@@ -94,7 +94,7 @@ namespace {
     if ($input['action'] === 'save') { $page->saveSettings(); }
     $result = $page->inspect();
     $result['message'] = $result['problem'] === null ? null
-        : \Paymenter\Extensions\Others\Backups\Messages::privateRootProblem($result['problem']);
+        : \Paymenter\Extensions\Others\Backups\Messages\Codes::privateRootProblem($result['problem']);
     $result['errors'] = $page->errors;
     $result['notification'] = \Filament\Notifications\Notification::$last;
     echo json_encode($result, JSON_THROW_ON_ERROR);

@@ -16,6 +16,7 @@ use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\Size;
 use Illuminate\Contracts\Support\Htmlable;
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Panel\{Head, Row, Trace, Value};
 use Paymenter\Extensions\Others\Backups\Panel\Page\Section as PanelSection;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\{Fact, Plain, Reader, StaffTime, State, Tone};
@@ -51,14 +52,14 @@ trait BuildsPageContent
         return $schema->components([
             Callout::make('Settings save needs attention')
                 ->warning()
-                ->description(fn () => Messages::withWriterCause(
-                    Messages::error($this->overviewError), $this->overviewErrorCause
+                ->description(fn () => Codes::withWriterCause(
+                    Codes::error($this->overviewError), $this->overviewErrorCause
                 ))
                 ->visible(fn () => $this->overview() && $this->overviewError !== null
                     && $this->overviewErrorCause !== null && $this->privateRootProblem() === null),
             Callout::make('Backups can\'t start')
                 ->danger()
-                ->description(fn () => Messages::error($this->overviewError) . ' To see details, run these as the site user:')
+                ->description(fn () => Codes::error($this->overviewError) . ' To see details, run these as the site user:')
                 ->footer([Group::make([$this->command(fn () => $this->terminalFunction()), $this->command('paymenter_backups overview --offline')])])
                 ->visible(fn () => $this->overview() && $this->overviewError !== null
                     && $this->overviewErrorCause === null && $this->privateRootProblem() === null),
@@ -262,7 +263,7 @@ trait BuildsPageContent
     {
         $coordination = $this->overview()['database_job_coordination'] ?? [];
         $reason = match ($coordination['state'] ?? null) {
-            'unverified' => Messages::JOB_COORDINATION_UNVERIFIED . '. ' . Messages::error($coordination['error'] ?? null),
+            'unverified' => Messages::JOB_COORDINATION_UNVERIFIED . '. ' . Codes::error($coordination['error'] ?? null),
             'absent' => 'Database backups are running without job locks and can overlap Paymenter jobs.',
             default => null,
         };
@@ -337,7 +338,7 @@ trait BuildsPageContent
         $more = implode('. ', array_filter([$more, ($values['automatic_retention'] ?? true) ? null : Messages::CLEANUP_OFF . '.'])) ?: null;
         $error = $this->cleanupError();
         return ['server' => $server, 's3' => $s3, 'keep' => Value::fact(Fact::names([$keep]), $more),
-            'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Messages::error($error), 'cleanup-failed')];
+            'cleanup' => $error === null ? null : Value::state(State::CleanupFailed, Reader::Staff, Codes::error($error), 'cleanup-failed')];
     }
 
     /** What cleanup keeps: this server's limits, or the rules in S3 when only S3 keeps backups. One line where a single
@@ -434,14 +435,14 @@ trait BuildsPageContent
             'waiting' => ['state' => State::Queued],
             'passed' => ['state' => State::Ok, 'at' => $test['at'] === null ? null : (int) $test['at']],
             'stale' => ['state' => State::OutOfDate, 'reason' => $test['error'] === null ? 'Settings changed since the last test.'
-                : ($this->hasItem($this->setupGroups(), $test['error']) ? null : Messages::error($test['error']))],
-            'failed' => ['state' => State::Failed, 'reason' => Messages::error($test['error'])],
+                : ($this->hasItem($this->setupGroups(), $test['error']) ? null : Codes::error($test['error']))],
+            'failed' => ['state' => State::Failed, 'reason' => Codes::error($test['error'])],
             default => ['state' => State::NotReadYet],
         };
         $checks = $this->configuration()['installation']['checks'] ?? [];
         foreach (['observer', 'tools', 'private_state', 'local_storage', 'offsite'] as $key) {
             if (!isset($checks[$key]) || ($key === 'offsite' && !$this->uploadsToS3())) { continue; }
-            $next = $checks[$key]['code'] ? Messages::error($checks[$key]['code']) : null;
+            $next = $checks[$key]['code'] ? Codes::error($checks[$key]['code']) : null;
             $state = match ($checks[$key]['state']) { 'ready' => State::Ok, 'pending' => $key !== 'offsite' ? null : (($checks[$key]['code'] ?? null) === 'storage-untested' ? State::NotVerified : State::NotSet),
                 default => ($checks[$key]['code'] ?? null) === 'observer-not-run' ? State::NotRunning : State::Failed };
             if ($key === 'local_storage' && $state === State::Ok) { continue; }
