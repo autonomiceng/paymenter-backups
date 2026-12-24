@@ -128,13 +128,14 @@ class UploadDestination(unittest.TestCase):
         self.assertEqual(self.upload_state('shared'), ('synthetic', True, []))
 
     def test_delete_that_stopped_after_the_prepared_files_went_finishes_when_repeated(self):
-        from paymenter_backups import requests
         from paymenter_backups.engine import verify
         self.archive('survivor')
         with self.state.lock():
             verify(self.state, 'survivor', record=True)
         self.s3.fail = '.recovery.json.gpg'
-        requests.cancel(self.state, self.own_upload('gone')['request_id'])
+        self.archive('gone')
+        with self.assertRaises(BackupError):
+            storage.deliver(self.state, self.envelope, 'gone')
         drop = remote_artifacts.discard_preparation
         def stop(state, item):
             drop(state, item)
