@@ -216,6 +216,8 @@ PYTHON;
     public const STREAM_STARTUP_SECONDS = 30;
     /** Seconds a started download may go without receiving any bytes. */
     public const STREAM_IDLE_SECONDS = 60;
+    /** Seconds a stopped stream's engine gets to exit by itself, again after SIGTERM and again after SIGKILL. */
+    public const STREAM_STOP_GRACE = 2.0;
 
     /**
      * Start the engine's verified archive stream. Returns [process, stdout, stderr]
@@ -231,7 +233,7 @@ PYTHON;
     }
 
     /** @internal Starts any stream command; split out so fixtures can drive a stuck child. */
-    public static function openStream(array $command, int $startupSeconds): array
+    public static function openStream(array $command, int $startupSeconds, float $stopGrace = self::STREAM_STOP_GRACE): array
     {
         $environment = array_filter(self::safeEnvironment(), static fn ($value) => $value !== false);
         $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, base_path(), $environment);
@@ -261,7 +263,7 @@ PYTHON;
                 throw new RuntimeException(self::errorCode($error));
             }
         } catch (\Throwable $failure) {
-            self::stopStream($process, $pipes);
+            self::stopStream($process, $pipes, $stopGrace);
             throw $failure instanceof RuntimeException ? $failure : new RuntimeException('engine-unavailable');
         }
         return [$process, $pipes[1], $pipes[2], $decoded];
@@ -286,11 +288,11 @@ PYTHON;
      * Close the pipes, give the engine a moment to record an interrupted
      * download, then stop it. Never waits without a bound.
      */
-    public static function stopStream($process, array $pipes): void
+    public static function stopStream($process, array $pipes, float $grace = self::STREAM_STOP_GRACE): void
     {
         foreach ($pipes as $pipe) { if (is_resource($pipe)) { fclose($pipe); } }
         if (!is_resource($process)) { return; }
-        foreach ([[null, 2.0], [15, 2.0], [9, 2.0]] as [$signal, $grace]) {
+        foreach ([null, 15, 9] as $signal) {
             if ($signal !== null) { proc_terminate($process, $signal); }
             $deadline = microtime(true) + $grace;
             while (($status = proc_get_status($process))['running'] && microtime(true) < $deadline) { usleep(20000); }
