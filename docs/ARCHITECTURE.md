@@ -698,7 +698,8 @@ runs[]: existing fields plus remote_format:plaintext-v1|
         staging_removal_pending:boolean, staging_removal_error:string|null,
         awaits_upload:boolean (a copy here that cleanup leaves until it is in S3),
         in_s3:boolean (a copy is in S3), s3_usable:boolean (and it can be used
-        as it is; false while its recovery key is not on this server)
+        as it is; false while its recovery key is not on this server; with
+        --offline the key is not checked, so true means only: found in S3)
 ```
 
 `configuration.destination` and `admission` remain. V1 retains singleton
