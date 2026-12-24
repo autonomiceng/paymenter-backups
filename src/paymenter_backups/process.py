@@ -353,6 +353,22 @@ def app_workers(app, *, held_locks=(), allow_continuous=False):
     return found
 
 
+def ask_bounded_workers_to_finish(app, asked):
+    """SIGTERM, once, each bounded queue:work that listens for it: Laravel's worker then leaves after its current job."""
+    # Without pcntl, or still starting, it would die in the middle of a job. PHP itself catches SIGTERM too, only to
+    # exit, so SIGCONT tells: Laravel's worker catches it last. Only PHP is asked: timeout, flock, env or a shell
+    # may pass the signal on to a worker that does not listen.
+    for pid in set(app_workers(app)) - asked:
+        try:
+            words = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
+            caught = int(re.search(r"^SigCgt:\s*([0-9a-f]+)$", pathlib.Path(f"/proc/{pid}/status").read_text(), re.M)[1], 16)
+            if "php" in pathlib.Path(words[0]).name and "queue:work" in words and not _continuous_worker(words) and caught >> signal.SIGCONT - 1 & 1:
+                os.kill(pid, signal.SIGTERM)
+                asked.add(pid)
+        except (OSError, UnicodeError, TypeError):
+            continue
+
+
 def continuous_workers(app):
     """Inspect live PHP workers without returning command lines or identities."""
     for pid in app_workers(app):
