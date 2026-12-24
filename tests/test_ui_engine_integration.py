@@ -158,22 +158,27 @@ class PageEngineContracts(PrivateFixture):
 
     def test_ended_delivery_history_shows_current_destination_error(self):
         self.remote(automatic_retention=False)
-        request = requests.create(self.state, arguments={'mode': 'database-online'})
-        self.backup('captured')
-        journal = artifacts.journal(self.state, 'captured')
-        journal.update(request_id=request['request_id'], delivery_required=True,
-                       delivery_scope=storage.remote_scope(self.state, self.envelope),
-                       delivery_error='s3-readback-mismatch')
-        self.state.save(journal)
-        atomic_json(requests.path(self.state, request['request_id']), dict(request, status='launching'))
+        waiting = []
+        # One upload met no provider failure before the destination changed; the other did.
+        for run_id, before in (('fresh', None), ('retried', 's3-readback-mismatch')):
+            request = requests.create(self.state, arguments={'mode': 'database-online'})
+            self.backup(run_id)
+            journal = artifacts.journal(self.state, run_id)
+            journal.update(request_id=request['request_id'], delivery_required=True,
+                           delivery_scope=storage.remote_scope(self.state, self.envelope), delivery_error=before)
+            self.state.save(journal)
+            atomic_json(requests.path(self.state, request['request_id']), dict(request, status='launching'))
+            waiting.append(request['request_id'])
         self.settings['s3_bucket'] = 'changed-bucket'
-        result = requests.worker(self.state, self.envelope, request['request_id'])
-        self.assertEqual((result['status'], result['error']), ('failed', 'delivery-destination-changed'))
+        for request_id in waiting:
+            result = requests.worker(self.state, self.envelope, request_id)
+            self.assertEqual((result['status'], result['error']), ('failed', 'delivery-destination-changed'))
         overview = presentation.overview(self.state, self.envelope)
-        row = self.page(overview['configuration'], method='historyRows', overview=overview)[0]
-        self.assertEqual(row['failed_task']['error'], 'delivery-destination-changed')
-        self.assertIsNone(row['cancel_request'])
-        self.assertEqual(len(self.state.journals()), 1)
+        rows = self.page(overview['configuration'], method='historyRows', overview=overview)
+        shown = [(row['status_label'], row['detail'], row['run']['remote'], row['run']['delivery_error'], row['cancel_request']) for row in rows]
+        self.assertEqual(shown[0], shown[1])
+        self.assertEqual(shown[0][2:], ('failed', 'delivery-destination-changed', None))
+        self.assertEqual(len(self.state.journals()), 2)
 
     def configuration(self, **changes):
         self.settings.update(upload_s3=True, destination='s3', s3_encryption=True)

@@ -387,6 +387,10 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, 
             envelope = envelope_loader()
         if expected_scope is not None and (envelope['settings']['destination'] != 's3'
                 or expected_scope != remote_scope(state, envelope)):
+            item = artifacts.journal(state, run_id)
+            if not item.get('remote_delivered'):  # The row shows why its upload ended.
+                item['delivery_error'] = 'delivery-destination-changed'
+                state.save(item)
             raise BackupError('delivery-destination-changed')
         item = artifacts.journal(state, run_id)
         if envelope['settings']['destination'] == 's3' and item.get('remote_delivered') and scope_matches(state, envelope, item):

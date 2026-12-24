@@ -233,12 +233,14 @@ class Encryption(unittest.TestCase):
         ended = work(request)
         self.assertEqual((ended['status'], ended['error']), ('failed', 'delivery-destination-changed'))
         self.assertEqual((state_of('unsent'), used(), self.s3.trace), (('synthetic', False, both), 2, trace))
+        self.assertEqual(artifacts.journal(self.state, 'unsent')['delivery_error'], 'delivery-destination-changed')
         self.s3.fail = None
         with self.state.lock():
             waiting = press('unsent')  # A backup is running, so the try staff asked for hasn't begun.
         self.assertEqual((waiting['status'], state_of('unsent')), ('deferred', ('synthetic', False, both)))
         self.assertEqual(work(waiting)['status'], 'complete')
         self.assertEqual((state_of('unsent'), used()), (('second', True, []), 1))
+        self.assertIsNone(artifacts.journal(self.state, 'unsent')['delivery_error'])
         storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, 'unsent'))
 
         # The archive was sent before the bucket changed.
