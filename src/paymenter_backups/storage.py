@@ -407,7 +407,9 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, 
                 state.save(item)
                 return {'run_id': run_id, 'remote_delivered': True, 'already_delivered': True,
                         'local_complete': item.get('local_complete', False)}
-        if scope and not scope_matches(state, envelope, item):  # A request pinned elsewhere was refused above.
+        # A request pinned elsewhere was refused above. The prepared files may be the only copy unless
+        # the backup here is still the file its last full check read.
+        if scope and not scope_matches(state, envelope, item) and artifacts.download_state(state, item) == 'ready':
             remote_artifacts.abandon(state, item)
         result = deliver_payload(state, envelope, run_id)
         item = artifacts.journal(state, run_id)

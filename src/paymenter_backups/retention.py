@@ -160,6 +160,8 @@ def check_local(state, item, manifest, intent, failure, check_content=True):
 def remove_local(state, item, manifest, intent, failure, check_content=True):
     location, seen = check_local(state, item, manifest, intent, failure, check_content)
     try:
+        # An unfinished upload goes first, while the saved intent still lets a removal that stops here run again.
+        remote_artifacts.abandon(state, item)
         # Manifest first so an interrupted removal never advertises a restore point.
         artifacts.remove_owned(location, [location[2].name, location[1].name], seen)
     except BackupError as error:
@@ -230,11 +232,8 @@ def remote_survivor(state, envelope, items, excluded, checked=None, mode=None):
 
 def finish_copy_state(state, item):
     item["copy_state_version"] = 2
-    if not item.get("local_complete") and not item.get("remote_delivered"):
-        item["retained_deleted"] = True  # With its receipt, before the prepared files go: a delete that stops there is final.
-        if artifacts.deleting(item):
-            item["delete_intent"]["completed"] = True
-        remote_artifacts.abandon(state, item)
+    if not item.get("local_complete") and not item.get("remote_delivered") and not item.get("delivery_intent"):
+        item["retained_deleted"] = True
     else:
         item.pop("retained_deleted", None)
     state.save(item)
