@@ -619,6 +619,9 @@ final class Messages
         };
     }
 
+    /** The S3 state in Details. A missing key carries its name, which staff match to the fingerprint in the key file they saved. */
+    public static function s3State(array $run): string { return $run['remote'] === 'archive-key-unavailable' && ($run['key_short'] ?? null) ? 'Recovery key ' . $run['key_short'] . ' missing' : (self::S3_COPY[$run['remote']][3] ?? 'S3'); }
+
     /** Label for how an S3 copy is stored, or null when there is none. */
     public static function remoteFormat(?string $format, ?string $keyShort = null): ?string
     {

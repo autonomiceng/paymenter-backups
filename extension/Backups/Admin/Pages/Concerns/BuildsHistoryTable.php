@@ -467,12 +467,10 @@ trait BuildsHistoryTable
             in_array($run['remote'], ['delivered', 'present'], true) => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
                 . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
             $run['remote'] === 'failed' => ['Upload failed', Messages::error($run['delivery_error'] ?: 's3-delivery-failed')],
-            $run['remote'] !== 'none' => [Messages::S3_COPY[$run['remote']][3] ?? 'S3', Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
+            $run['remote'] !== 'none' => [Messages::s3State($run), Messages::runDetail(['local' => false, 'delete_error' => null] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
             default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
         };
-        // Staff match this name to the fingerprint in the key file they saved.
-        if ($run['remote'] === 'archive-key-unavailable' && ($run['key_short'] ?? null)) { $s3[0] = 'Recovery key ' . $run['key_short'] . ' missing'; }
         $below = static fn (?string $text) => $text ? [Text::make($text)] : [];
         return [
             Sheet::section('What went wrong')->schema([
