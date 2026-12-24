@@ -68,16 +68,17 @@ upload keeps the destination of its first try that held the run lock, like a
 backup's own upload. Objects and
 parts already sent stay in the old bucket for its lifecycle rule. For one
 destination, missing/changed spools never authorize regeneration.
-No upload failure calls capture again. Undelivered generations remain protected
-from automatic retention even after storage settings change, and their archive
-and spools continue to count toward disk admission budgets.
+No upload failure calls capture again. Generations whose upload is still
+required remain protected from automatic retention even after storage settings
+change, and their archive and spools continue to count toward disk admission
+budgets.
 Successful delivery or explicit cancellation clears that delivery obligation.
-Cancelling stops retries; it deletes neither a backup nor what was prepared.
-Cleanup drops the prepared spools of a backup whose upload is no longer
-required and has no queued or running upload. Spools are dropped, by cleanup or
-for a new destination, only while the backup here is still the file its last
-full check read: with the backup folder offline they may be the only copy, so
-they and their intent stay. Deleting the
+Cancelling stops retries; it deletes neither a backup nor what was prepared,
+and a later upload to the same destination uses it. With S3 on the copy still
+waits for S3; with S3 off it follows the count rule like any other copy.
+An upload for a new destination replaces prepared spools only while the backup
+here is still the file its last full check read: with the backup folder
+offline they may be the only copy, so they and their intent stay. Removing the
 copy on this server of a backup that never reached S3 drops its spools too, and
 the run ends as deleted.
 

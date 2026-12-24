@@ -100,32 +100,26 @@ class UploadDestination(unittest.TestCase):
     def cleanup(self):
         return retention.retention(self.state, self.envelope, execute=True)
 
-    def test_cleanup_drops_what_a_cancelled_upload_prepared_once_the_backup_is_verified(self):
+    def test_cleanup_removes_a_cancelled_upload_with_its_copy_once_s3_is_off(self):
         from paymenter_backups import requests
-        both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
         self.s3.fail = '.recovery.json.gpg'
-        request = self.own_upload('kept')
-        back = self.folder_away()
-        self.assertEqual(requests.cancel(self.state, request['request_id'])['status'], 'cancelled')
+        requests.cancel(self.state, self.own_upload('old')['request_id'])
+        self.archive('newer')
+        self.envelope['settings'].update(destination='local', upload_s3=False, retention_keep_database=1)
         self.cleanup()
-        self.assertEqual(self.upload_state('kept'), ('synthetic', False, both))  # They may be the only copy.
-        back()
-        for _ in range(2):  # A second pass finds nothing left to do.
-            self.assertEqual((self.cleanup()['skipped'], self.upload_state('kept')), ([], (None, False, [])))
-        self.assertTrue(artifacts.journal(self.state, 'kept')['local_complete'])
+        old = artifacts.journal(self.state, 'old')
+        self.assertEqual((old['local_complete'], os.path.exists(old['archive_path']), self.upload_state('old')), (False, False, (None, False, [])))
+        self.assertTrue(artifacts.journal(self.state, 'newer')['local_complete'])
 
-    def test_cancel_leaves_what_another_waiting_upload_will_use(self):
+    def test_upload_again_after_cancel_sends_what_was_already_prepared(self):
         from paymenter_backups import requests
-        both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
         self.s3.fail = '.recovery.json.gpg'
-        other = requests.create(self.state, action='deliver', arguments={'run_id': 'shared'})
-        request = self.own_upload('shared')
-        requests.cancel(self.state, request['request_id'])
-        self.cleanup()
-        self.assertEqual(self.upload_state('shared'), ('synthetic', False, both))
+        requests.cancel(self.state, self.own_upload('kept')['request_id'])
+        prepared = remote_artifacts.digest((self.state.run_path('kept') / 'delivery.archive.gpg').read_bytes())
+        self.cleanup()  # With S3 on the copy waits for S3, and what was prepared waits with it.
         self.s3.fail = None
-        self.assertEqual(self.work(other)['status'], 'complete')
-        self.assertEqual(self.upload_state('shared'), ('synthetic', True, []))
+        self.assertEqual(self.press('kept')['status'], 'complete')
+        self.assertEqual([remote_artifacts.digest(value) for key, value in self.s3.objects.items() if key.endswith('.tar.gz.gpg')], [prepared])
 
     def test_delete_that_stopped_after_the_prepared_files_went_finishes_when_repeated(self):
         from paymenter_backups.engine import verify
@@ -144,6 +138,7 @@ class UploadDestination(unittest.TestCase):
             retention.delete_run(self.state, self.envelope, 'gone', location='local')
         self.assertTrue(retention.delete_run(self.state, self.envelope, 'gone', location='local')['deleted'])
         self.assertEqual(self.upload_state('gone'), (None, False, []))
+        self.assertTrue(artifacts.journal(self.state, 'gone')['delete_intent']['completed'])
 
     def test_upload_again_replaces_what_was_prepared_only_once_the_backup_folder_is_back(self):
         from paymenter_backups.engine import verify

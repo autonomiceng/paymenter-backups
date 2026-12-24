@@ -230,11 +230,11 @@ def discard_preparation(state, item):
     state.save(item)
 
 
-def abandon(state, item, source_deleted=False):
+def abandon(state, item):
     """Drop what an upload that never finished prepared. Parts it sent stay in their bucket for its lifecycle rule."""
     from .artifacts import download_state
-    # The prepared files may be the only copy, so the backup here must still be the file its last full check read.
-    if item.get('delivery_intent') and not item.get('remote_delivered') and (source_deleted or download_state(state, item) == 'ready'):
+    # The prepared files may be the only copy unless the backup here is deleted, or is still the file its last full check read.
+    if item.get('delivery_intent') and not item.get('remote_delivered') and (not item.get('local_complete') or download_state(state, item) == 'ready'):
         item.pop('multipart', None)
         discard_preparation(state, item)
 
