@@ -145,7 +145,13 @@ Locks open without creation, in stable order, and identity/remaining workers
 are rechecked after acquisition. init creates only the suggested scheduler.lock
 and queue.lock as 0600 owner-private regular files and validates existing
 descriptors without acquiring these launcher locks. Full capture requires these
-locks. When finite jobs have verified cooperative locks, database-only capture
+locks. A full backup that finds a job lock taken sends SIGTERM, once, to each PHP
+process running a bounded `queue:work` and keeps waiting to the same lock_timeout.
+Laravel's worker then leaves after its current job, so `queue:work` with `--max-time`
+or `--max-jobs` under a verified lock may stay most of the minute (`--max-time=50`).
+A job longer than the wait still defers the backup. This needs PHP's pcntl:
+without it no signal is sent and the wait is as before.
+When finite jobs have verified cooperative locks, database-only capture
 takes those locks, waits up to max(lock_timeout, 60 seconds), and defers while
 a guarded finite job still holds its lock. The fallback queue suggestion's
 `--max-time=50` limit is checked after the current job finishes, so a long job

@@ -445,6 +445,69 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
                 capture(self.state, self.envelope)
         self.assertEqual(self.state.journals()[0]["error"], "capture-failed")
 
+    def test_full_backup_asks_a_bounded_queue_worker_to_finish(self):
+        scheduler = pathlib.Path(self.settings["job_lock_paths"][0])
+        queue = self.base / "queue.lock"
+        queue.touch(mode=0o600)
+        self.settings["job_lock_paths"] = [str(scheduler), str(queue)]
+        cron = (f"* * * * * /usr/bin/flock {scheduler} /usr/bin/php {self.app}/artisan schedule:run\n"
+                f"* * * * * /usr/bin/flock {queue} /usr/bin/php {self.app}/artisan queue:work --max-time=50")
+        self.envelope["tools"]["crontab"] = fixed_reply(self.base / "crontab", cron)
+        finished, polled = self.base / "job-finished", self.base / "polled"
+        # The command line of a real worker: a program named php runs the application's artisan file.
+        (self.base / "worker").mkdir()
+        php = self.base / "worker/php"
+        php.symlink_to(sys.executable)
+        # In the middle of a job. Asked to finish, the job runs on for a few polls. "late" listens only once the backup has polled.
+        # Until it listens it is like PHP without pcntl, which catches SIGTERM and exits at once.
+        (self.app / "artisan").write_text("""import os,pathlib,signal,time
+asked, listens, polled = [], os.environ['LISTENS'], pathlib.Path(os.environ['POLLED'])
+signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
+def listen():
+    signal.signal(signal.SIGTERM, lambda *_: asked.append(1))
+    signal.signal(signal.SIGCONT, lambda *_: None)
+if listens == 'yes': listen()
+print('ready', flush=True)
+end = time.monotonic() + 50
+while time.monotonic() < end and not asked:
+    if listens == 'late' and polled.exists(): listen()
+    time.sleep(0.02)
+time.sleep(0.3)
+pathlib.Path(os.environ['FINISHED']).write_text('asked %d' % len(asked))
+""")
+
+        def worker(*options, listens, wrapper=()):
+            proc = subprocess.Popen(["/usr/bin/flock", str(queue), *wrapper, str(php), str(self.app / "artisan"), "queue:work", *options], stdout=subprocess.PIPE,
+                                    start_new_session=True, env={"LISTENS": listens, "POLLED": str(polled), "FINISHED": str(finished)})
+            self.addCleanup(proc.stdout.close)
+            self.addCleanup(proc.wait)
+            self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+            self.assertEqual(proc.stdout.readline(), b"ready\n")
+            return proc
+
+        def left_alone(reason, *options, **how):
+            staying = worker(*options, **how)
+            with self.assertRaisesRegex(BackupError, f"^{reason}$"):
+                capture(self.state, self.envelope)
+            self.assertEqual((staying.poll(), finished.exists()), (None, False), "The worker must be alive and not asked")
+            os.killpg(staying.pid, signal.SIGKILL)
+            staying.wait()
+
+        self.settings.update(mode="database-online", lock_timeout=0.3)
+        with patch("paymenter_backups.maintenance.DATABASE_LOCK_WAIT", 0):
+            left_alone("job-lock-busy", "--max-time=50", listens="yes")
+        self.settings["mode"] = "full-quiesced"
+        # Without pcntl the worker can't finish its job first, and timeout would pass the signal on to it.
+        left_alone("job-lock-busy", "--max-time=50", listens="", wrapper=("/usr/bin/timeout", "--foreground", "60"))
+        left_alone("continuous-worker-present", listens="yes")
+        self.settings["lock_timeout"] = 3
+        bounded = worker("--max-time=50", listens="late")
+        from paymenter_backups import maintenance
+        ask = getattr(maintenance, "ask_bounded_workers_to_finish", None)
+        with patch.object(maintenance, "ask_bounded_workers_to_finish", create=True, side_effect=lambda *arguments: (ask(*arguments), polled.touch())):
+            self.assertTrue(capture(self.state, self.envelope)["local_complete"], "The backup must run once the worker has left")
+        self.assertEqual((bounded.wait(), finished.read_text()), (0, "asked 1"))
+
     def test_online_waits_for_job_lock_and_defers_without_failed_run(self):
         from paymenter_backups.requests import path as request_path, worker
         self.settings.update(mode="database-online", lock_timeout=0)

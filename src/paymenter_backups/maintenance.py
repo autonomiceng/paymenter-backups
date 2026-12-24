@@ -9,7 +9,7 @@ import time
 
 from .common import BackupError, atomic_json, identity, read_json
 from .config import billing_fingerprint
-from .process import app_workers, group_members
+from .process import app_workers, ask_bounded_workers_to_finish, group_members
 
 
 DATABASE_LOCK_WAIT = 60
@@ -126,6 +126,7 @@ def database_coordination_paths(state, envelope, inventory=None):
 @contextlib.contextmanager
 def coordination(state, envelope, *, required=True):
     descriptors = []
+    asked = set()
     entered = False
     try:
         paths = coordination_paths(state, envelope) if required else database_coordination_paths(state, envelope)
@@ -154,6 +155,8 @@ def coordination(state, envelope, *, required=True):
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
                         raise BackupError("job-lock-busy")
+                    if required:
+                        ask_bounded_workers_to_finish(state.app, asked)
                     time.sleep(0.05)
         for path, descriptor in zip(sorted(set(paths)), descriptors):
             current = os.stat(path, follow_symlinks=False)
