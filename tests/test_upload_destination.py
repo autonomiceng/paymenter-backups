@@ -100,13 +100,17 @@ class UploadDestination(unittest.TestCase):
     def cleanup(self):
         return retention.retention(self.state, self.envelope, execute=True)
 
-    def test_cleanup_removes_a_cancelled_upload_with_its_copy_once_s3_is_off(self):
+    def test_cleanup_removes_a_cancelled_upload_with_its_copy_once_s3_is_off_and_repeats_after_an_error(self):
         from paymenter_backups import requests
         self.s3.fail = '.recovery.json.gpg'
         requests.cancel(self.state, self.own_upload('old')['request_id'])
         self.archive('newer')
         self.envelope['settings'].update(destination='local', upload_s3=False, retention_keep_database=1)
-        self.cleanup()
+        with patch.object(remote_artifacts, 'discard_preparation', side_effect=OSError('disk')):
+            result = self.cleanup()
+        self.assertEqual([(skip['run_id'], skip['location']) for skip in result['skipped']], [('old', 'local')])
+        self.assertTrue(os.path.exists(artifacts.journal(self.state, 'old')['archive_path']))
+        self.cleanup()  # Nothing was half removed, so the next one finishes both.
         old = artifacts.journal(self.state, 'old')
         self.assertEqual((old['local_complete'], os.path.exists(old['archive_path']), self.upload_state('old')), (False, False, (None, False, [])))
         self.assertTrue(artifacts.journal(self.state, 'newer')['local_complete'])
