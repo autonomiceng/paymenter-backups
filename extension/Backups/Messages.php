@@ -274,7 +274,7 @@ final class Messages
         'remote-archive-checksum-mismatch' => 'S3 checksum mismatch',
         'remote-scope-changed' => 'This copy is in an old S3 bucket or folder. Switch back to those S3 settings to use it.',
         'remote-location-unbound' => 'This older S3 copy hasn\'t been checked against your current S3 settings. Verify it.',
-        'delivery-destination-changed' => 'S3 settings changed during an upload. Switch back to the old settings to finish it, or cancel the upload.',
+        'delivery-destination-changed' => 'S3 settings changed during an upload. Use Upload to S3 to send it with the current settings.',
         'delete-no-verified-local-survivor' => 'No other verified backup on this server. Create or verify one first.',
         'delete-no-verified-s3-survivor' => 'No other verified backup in S3. Upload one first.',
         'delete-last-s3-backup' => 'This is the newest backup in S3. Upload a newer one first.',

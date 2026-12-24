@@ -230,6 +230,13 @@ def discard_preparation(state, item):
     state.save(item)
 
 
+def abandon(state, item):
+    """Drop what an upload that never finished prepared. Parts it sent stay in their bucket for its lifecycle rule."""
+    if item.get('delivery_intent') and not item.get('remote_delivered'):
+        item.pop('multipart', None)
+        discard_preparation(state, item)
+
+
 class HashReader:
     def __init__(self, source, expected):
         self.source, self.expected = source, expected

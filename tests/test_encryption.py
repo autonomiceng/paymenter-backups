@@ -185,11 +185,6 @@ class Encryption(unittest.TestCase):
         keys = self.envelope['archive_encryption_credentials']
         keys['keys'][fp] = next_key
         keys['active_fingerprint'] = fp
-        self.envelope['settings']['s3_bucket'] = 'changed-destination'
-        trace = list(self.s3.trace)
-        self.assertEqual(work()['error'], 'delivery-destination-changed')
-        self.assertEqual(self.s3.trace, trace)
-        self.envelope['settings']['s3_bucket'] = 'synthetic'
         self.s3.fail = None
         self.assertEqual(work()['status'], 'complete')
         current = artifacts.journal(self.state, item['run_id'])
@@ -198,6 +193,74 @@ class Encryption(unittest.TestCase):
         self.assertEqual(self.s3.objects[prepared['archive_key']], frozen[prepared['archive_key']])
         self.assertEqual(len(self.state.journals()), 1)
         self.assertNotIn('error', read_json(requests.path(self.state, request['request_id'])))
+    def test_upload_for_a_changed_destination_ends_and_staff_start_it_again(self):
+        from paymenter_backups import requests
+        from paymenter_backups.common import read_json
+        from paymenter_backups.engine import storage_usage
+        settings = self.envelope['settings']
+        settings['automatic_retention'] = False
+        def work(request):
+            saved = requests.path(self.state, request['request_id'])
+            atomic_json(saved, dict(read_json(saved), status='launching'))
+            requests.worker(self.state, self.envelope, request['request_id'])
+            return read_json(saved)
+        def press(run_id):
+            return work(requests.create(self.state, action='deliver', arguments={'run_id': run_id}))
+        def own_upload(run_id):
+            """A backup's own upload, prepared for the current destination and stopped by S3."""
+            request = requests.create(self.state, arguments={'mode': 'database-online'})
+            item = self.archive(run_id, os.urandom(262144))
+            item.update(request_id=request['request_id'], capture_complete=True, delivery_required=True,
+                        delivery_scope=storage.remote_scope(self.state, self.envelope))
+            self.state.save(item)
+            self.assertEqual(work(request)['status'], 'deferred')
+            return request
+        def state_of(run_id):
+            item = artifacts.journal(self.state, run_id)
+            encrypted = sorted(path.name for path in self.state.run_path(run_id).glob('delivery.*'))
+            return (item.get('delivery_intent') or item.get('remote') or {}).get('bucket'), bool(item.get('remote_delivered')), encrypted
+        def used():
+            # Journals and task records change by a few hundred bytes; an archive or its encrypted copy is 256 KiB.
+            return round(storage_usage(self.state, settings) / 262144)
+        both = ['delivery.archive.gpg', 'delivery.recovery.gpg']
+
+        # Nothing was sent before the bucket changed.
+        self.s3.fail = '.tar.gz.gpg'
+        request = own_upload('unsent')
+        self.assertEqual((state_of('unsent'), used()), (('synthetic', False, both), 2))
+        settings['s3_bucket'] = 'second'
+        trace = list(self.s3.trace)
+        ended = work(request)
+        self.assertEqual((ended['status'], ended['error']), ('failed', 'delivery-destination-changed'))
+        self.assertEqual((state_of('unsent'), used(), self.s3.trace), (('synthetic', False, both), 2, trace))
+        self.s3.fail = None
+        with self.state.lock():
+            waiting = press('unsent')  # A backup is running, so the try staff asked for hasn't begun.
+        self.assertEqual((waiting['status'], state_of('unsent')), ('deferred', ('synthetic', False, both)))
+        self.assertEqual(work(waiting)['status'], 'complete')
+        self.assertEqual((state_of('unsent'), used()), (('second', True, []), 1))
+        storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, 'unsent'))
+
+        # The archive was sent before the bucket changed.
+        self.s3.fail = '.recovery.json.gpg'
+        request = own_upload('part-sent')
+        self.assertEqual((state_of('part-sent'), used()), (('second', False, both), 3))
+        settings['s3_bucket'] = 'third'
+        self.assertEqual(work(request)['status'], 'failed')
+        waiting = press('part-sent')
+        self.assertEqual((waiting['status'], state_of('part-sent'), used()), ('deferred', ('third', False, both), 3))
+        requests.cancel(self.state, waiting['request_id'])
+        self.assertEqual((state_of('part-sent'), used()), ((None, False, []), 2))
+        # Staff ask again. Their upload waits, the bucket changes, and its own next try moves nothing.
+        waiting = press('part-sent')
+        settings['s3_bucket'] = 'fourth'
+        ended = work(waiting)
+        self.assertEqual((ended['status'], ended['error']), ('failed', 'delivery-destination-changed'))
+        self.assertEqual((state_of('part-sent'), used()), (('third', False, both), 3))
+        retention.delete_run(self.state, self.envelope, 'part-sent', location='local')
+        self.assertEqual((state_of('part-sent'), used()), ((None, False, []), 1))
+        self.assertTrue(artifacts.journal(self.state, 'part-sent')['retained_deleted'])
+
     def test_missing_frozen_spool_refuses_and_remote_survivor_needs_key(self):
         item = self.archive()
         self.s3.fail = '.recovery.json.gpg'

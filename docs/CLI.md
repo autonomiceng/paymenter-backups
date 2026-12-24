@@ -38,7 +38,7 @@ field/detail diagnostics to stderr and exit 1.
 | `overview [--offline]` | Whitelisted backups, tasks and readiness; no archive paths, manifests or results |
 | `verify ID [--show]` | Offline whole archive, gzip trailer and payload verification |
 | `verify ID --record` | Same check under the run lock; records the identity that enables admin download |
-| `deliver ID` | Idempotent S3 delivery; repairs missing/corrupt remote markers |
+| `deliver ID` | Idempotent S3 delivery; repairs missing/corrupt remote markers; prepares an unfinished upload again after a destination change |
 | `retention plan`, `retention apply` | Preview or explicitly delete verified owned artifacts |
 | `delete ID [--location local\|s3\|all] [--execute]` | Preview or remove selected copies, protecting a survivor at each location |
 | `retrieve ID [--execute]` | Preview or retrieve and verify an S3-only backup for local download |

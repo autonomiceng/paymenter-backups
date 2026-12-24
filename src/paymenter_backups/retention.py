@@ -230,7 +230,8 @@ def remote_survivor(state, envelope, items, excluded, checked=None, mode=None):
 
 def finish_copy_state(state, item):
     item["copy_state_version"] = 2
-    if not item.get("local_complete") and not item.get("remote_delivered") and not item.get("delivery_intent"):
+    if not item.get("local_complete") and not item.get("remote_delivered"):
+        remote_artifacts.abandon(state, item)  # An upload that never finished has lost its source.
         item["retained_deleted"] = True
     else:
         item.pop("retained_deleted", None)

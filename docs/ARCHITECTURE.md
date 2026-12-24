@@ -479,7 +479,11 @@ identity-checked spools are removed and immutable transport metadata remains;
 an idempotent retry accepts missing spools only if all required remote bytes
 already match and decrypt again. Nothing reaches S3 before preparation ends, so a failed or
 interrupted preparation drops its owned unpublished spools and the next attempt
-encrypts again. Upload/readback order is archive,
+encrypts again. An undelivered generation drops its spools and intent the same
+way when its upload is cancelled, when its local source is deleted, and when
+staff ask for an upload after the destination changed, which then prepares
+again for the current destination. Automatic retries never do this: they end
+as failed at a changed destination. Upload/readback order is archive,
 encrypted recovery document, then descriptor. Deletion reverses publication:
 descriptor first, recovery document next, archive last, with journaled resumable
 absence handling. An interrupted uncommitted generation can be removed only

@@ -185,6 +185,8 @@ def cancel(state, request_id):
             else:
                 journal["delivery_required"] = False
                 state.save(journal)
+                from .remote_artifacts import abandon
+                abandon(state, journal)
     return {"request_id": request_id, "status": "cancelled"}
 
 
@@ -517,8 +519,10 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
             reconcile_coverage(state, envelope)
         if action == "deliver":
             item["delivery_attempts"] = item.get("delivery_attempts", 0) + 1
+            # Staff asked for this try; a backup's own upload and every later try keep the destination they began with.
             result = deliver(state, envelope, arguments["run_id"], envelope_loader=envelope_loader,
-                             expected_scope=item.get("delivery_scope"))
+                             expected_scope=item.get("delivery_scope"),
+                             restart="delivery_scope" not in item and item["delivery_attempts"] == 1)
         elif action == "verify":
             # Recording a verification needs the run lock; busy work defers.
             with state.lock():
@@ -545,9 +549,9 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
             raise
         item["status"] = "deferred" if error.code in TRANSIENT_ERRORS else "failed"
         if item["action"] == "deliver":
-            # Another try can't repair a copy S3 answered for.
+            # Another try can't repair a copy S3 answered for, or reach a destination that changed.
             answered = error.code.startswith("remote-") and remote_state(error.code) in ("missing", "damaged")
-            item["status"] = "failed" if answered else "deferred"
+            item["status"] = "failed" if answered or error.code == "delivery-destination-changed" else "deferred"
         elif item["action"] == "run" and error.code in CAPTURE_RETRY_ERRORS and item.get("capture_attempts", 0) < CAPTURE_ATTEMPTS:
             item["status"] = "deferred"
         if item["action"] == "run" and item.get("slot") and error.code == "extension-files-changed":
@@ -557,9 +561,10 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
         item["error"] = error.code
         if tested is not None:
             item["result"] = destination_test_binding(state, tested)
-        if item["action"] == "run" and error.code in TRANSIENT_ERRORS:
-            # Waiting for admission did not consume a capture attempt.
-            item["capture_attempts"] = max(0, item.get("capture_attempts", 0) - 1)
+        if item["action"] in ("run", "deliver") and error.code in TRANSIENT_ERRORS:
+            # Waiting for admission did not consume an attempt.
+            attempts = "capture_attempts" if item["action"] == "run" else "delivery_attempts"
+            item[attempts] = max(0, item.get(attempts, 0) - 1)
         if error.code in ("job-lock-busy", "job-coordination-unverified"):
             item.setdefault("job_wait_since", time.time())
         if item["status"] == "deferred":

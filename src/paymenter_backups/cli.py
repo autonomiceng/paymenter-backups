@@ -652,7 +652,7 @@ def dispatch(args):
         apply_automatic_retention(state, envelope, result, envelope_loader=lambda: load(args))
         return result
     if command == "deliver":
-        result = deliver(state, envelope, args.run_id, envelope_loader=lambda: load(args))
+        result = deliver(state, envelope, args.run_id, envelope_loader=lambda: load(args), restart=True)
         apply_automatic_retention(state, envelope, result, envelope_loader=lambda: load(args))
         return result
     if command == "retention":

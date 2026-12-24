@@ -60,14 +60,19 @@ restart recovers this transition from the completed journal. Delivery obligation
 survive schedule edits/supersession and request expiry. Failed delivery retries
 with 60-second exponential backoff capped at one hour, using storage's frozen
 ciphertext, provider scope and recovery-key generation. A changed destination
-refuses before provider calls. Missing/changed spools never authorize regeneration.
+refuses before provider calls and ends that upload as failed, once: no retry
+moves a backup to another destination. Only a new **Upload to S3** from staff,
+or `deliver` in the terminal, drops what was prepared for the old destination
+and prepares again for the current one. Objects and parts already sent stay in
+the old bucket for its lifecycle rule. For one destination, missing/changed
+spools never authorize regeneration.
 No upload failure calls capture again. Undelivered generations remain protected
 from automatic retention even after storage settings change, and their archive
 and spools continue to count toward disk admission budgets.
 Successful delivery or explicit cancellation clears that delivery obligation.
-Cancelling stops retries; it does not delete a backup or abandon prepared
-provider work. A frozen delivery intent still protects its files until delivery
-finishes or the existing explicit Delete action safely removes the run.
+Cancelling stops retries and drops the prepared spools; it does not delete a
+backup. Deleting the copy on this server of a backup that never reached S3
+drops its spools too, and the run ends as deleted.
 
 Retryable capture-tool failures have a budget of at most three attempts within
 the existing request age. Database-online requests carrying `job_wait_since`

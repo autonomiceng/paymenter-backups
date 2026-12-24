@@ -156,7 +156,7 @@ class PageEngineContracts(PrivateFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def test_deferred_delivery_history_shows_current_destination_error(self):
+    def test_ended_delivery_history_shows_current_destination_error(self):
         self.remote(automatic_retention=False)
         request = requests.create(self.state, arguments={'mode': 'database-online'})
         self.backup('captured')
@@ -168,12 +168,11 @@ class PageEngineContracts(PrivateFixture):
         atomic_json(requests.path(self.state, request['request_id']), dict(request, status='launching'))
         self.settings['s3_bucket'] = 'changed-bucket'
         result = requests.worker(self.state, self.envelope, request['request_id'])
-        self.assertEqual((result['status'], result['error']), ('deferred', 'delivery-destination-changed'))
+        self.assertEqual((result['status'], result['error']), ('failed', 'delivery-destination-changed'))
         overview = presentation.overview(self.state, self.envelope)
         row = self.page(overview['configuration'], method='historyRows', overview=overview)[0]
-        self.assertIn('Switch back to the old settings', row['detail'])
-        self.assertNotIn("didn't match after upload", row['detail'])
-        self.assertEqual(row['cancel_request'], request['request_id'])
+        self.assertEqual(row['failed_task']['error'], 'delivery-destination-changed')
+        self.assertIsNone(row['cancel_request'])
         self.assertEqual(len(self.state.journals()), 1)
 
     def configuration(self, **changes):
