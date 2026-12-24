@@ -519,10 +519,12 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
             reconcile_coverage(state, envelope)
         if action == "deliver":
             item["delivery_attempts"] = item.get("delivery_attempts", 0) + 1
-            # Staff asked for this try; a backup's own upload and every later try keep the destination they began with.
+            def bind(scope):  # Staff asked for this upload. Its later tries keep the destination of the first one that held the lock.
+                item["delivery_scope"] = scope
+                with state.lock("requests.lock"):
+                    atomic_json(path(state, request_id), item)
             result = deliver(state, envelope, arguments["run_id"], envelope_loader=envelope_loader,
-                             expected_scope=item.get("delivery_scope"),
-                             restart="delivery_scope" not in item and item["delivery_attempts"] == 1)
+                             expected_scope=item.get("delivery_scope"), asked=None if "delivery_scope" in item else bind)
         elif action == "verify":
             # Recording a verification needs the run lock; busy work defers.
             with state.lock():
@@ -561,10 +563,9 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
         item["error"] = error.code
         if tested is not None:
             item["result"] = destination_test_binding(state, tested)
-        if item["action"] in ("run", "deliver") and error.code in TRANSIENT_ERRORS:
-            # Waiting for admission did not consume an attempt.
-            attempts = "capture_attempts" if item["action"] == "run" else "delivery_attempts"
-            item[attempts] = max(0, item.get(attempts, 0) - 1)
+        if item["action"] == "run" and error.code in TRANSIENT_ERRORS:
+            # Waiting for admission did not consume a capture attempt.
+            item["capture_attempts"] = max(0, item.get("capture_attempts", 0) - 1)
         if error.code in ("job-lock-busy", "job-coordination-unverified"):
             item.setdefault("job_wait_since", time.time())
         if item["status"] == "deferred":

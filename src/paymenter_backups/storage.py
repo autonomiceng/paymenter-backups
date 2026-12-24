@@ -374,25 +374,26 @@ def recover_legacy_delivery_source(state, item):
     state.save(item)
 
 
-def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, restart=False):
+def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, asked=None):
     """Delivery and optional staging removal share one run-lock attempt.
 
     Refresh key selection under the lock. Staging cleanup always requires a
     complete current proof of the recorded format, including decryption.
-    With restart, an upload prepared for another destination starts again for this one.
+    When staff asked, asked gets the destination under the lock and an upload prepared for another one starts again.
     """
     from .retention import staging_removal
     with state.lock():
         if envelope_loader is not None:
             envelope = envelope_loader()
-        if expected_scope is not None and (envelope['settings']['destination'] != 's3'
-                or expected_scope != remote_scope(state, envelope)):
-            item = artifacts.journal(state, run_id)
+        scope = remote_scope(state, envelope) if envelope['settings']['destination'] == 's3' else None
+        if asked and scope:
+            asked(scope)
+        item = artifacts.journal(state, run_id)
+        if expected_scope is not None and expected_scope != scope:
             if not item.get('remote_delivered'):  # The row shows why its upload ended.
                 item['delivery_error'] = 'delivery-destination-changed'
                 state.save(item)
             raise BackupError('delivery-destination-changed')
-        item = artifacts.journal(state, run_id)
         if envelope['settings']['destination'] == 's3' and item.get('remote_delivered') and scope_matches(state, envelope, item):
             # Remote-only retries cannot require a local source.
             try:
@@ -406,7 +407,7 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, 
                 state.save(item)
                 return {'run_id': run_id, 'remote_delivered': True, 'already_delivered': True,
                         'local_complete': item.get('local_complete', False)}
-        if restart and envelope['settings']['destination'] == 's3' and not scope_matches(state, envelope, item):
+        if asked and scope and not scope_matches(state, envelope, item):
             remote_artifacts.abandon(state, item)
         result = deliver_payload(state, envelope, run_id)
         item = artifacts.journal(state, run_id)

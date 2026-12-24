@@ -63,9 +63,10 @@ ciphertext, provider scope and recovery-key generation. A changed destination
 refuses before provider calls and ends that upload as failed, once: no retry
 moves a backup to another destination. Only a new **Upload to S3** from staff,
 or `deliver` in the terminal, drops what was prepared for the old destination
-and prepares again for the current one. Objects and parts already sent stay in
-the old bucket for its lifecycle rule. For one destination, missing/changed
-spools never authorize regeneration.
+and prepares again for the current one. That upload then keeps the destination
+of its first try that held the run lock, like a backup's own upload. Objects and
+parts already sent stay in the old bucket for its lifecycle rule. For one
+destination, missing/changed spools never authorize regeneration.
 No upload failure calls capture again. Undelivered generations remain protected
 from automatic retention even after storage settings change, and their archive
 and spools continue to count toward disk admission budgets.

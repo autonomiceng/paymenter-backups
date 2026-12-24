@@ -312,6 +312,48 @@ class Encryption(unittest.TestCase):
         self.assertEqual(self.press('kept')['status'], 'complete')
         self.assertEqual(self.upload_state('kept'), ('second', True, []))
 
+    def test_staff_upload_keeps_the_destination_of_its_first_real_try(self):
+        settings = self.envelope['settings']
+        self.archive('waited')
+        with self.state.lock():
+            waiting = self.press('waited')  # A backup is running: this try never began.
+        settings['s3_bucket'] = 'second'
+        self.assertEqual(self.work(waiting)['status'], 'complete')
+        self.assertEqual(self.upload_state('waited'), ('second', True, []))
+
+        # A try that stops before it prepares anything has still begun.
+        self.archive('began')
+        acknowledged, self.record['acknowledgement'] = self.record['acknowledgement'], None
+        waiting = self.press('began')
+        self.assertEqual(waiting['status'], 'deferred')
+        self.record['acknowledgement'] = acknowledged
+        settings['s3_bucket'] = 'third'
+        trace = list(self.s3.trace)
+        ended = self.work(waiting)
+        self.assertEqual((ended['status'], ended['error']), ('failed', 'delivery-destination-changed'))
+        self.assertEqual((self.upload_state('began'), self.s3.trace), ((None, False, []), trace))
+
+    def test_staff_upload_with_a_part_sent_ends_when_the_destination_changes(self):
+        settings = self.envelope['settings']
+        settings.update(s3_encryption=False, plaintext_offsite_acknowledged=True)
+        sent = []
+        def part(Bucket, Key, UploadId, PartNumber, Body, ContentLength):
+            if PartNumber > 1:
+                raise RuntimeError('synthetic part failure')
+            sent.append(Bucket)
+            return {'ETag': 'one'}
+        self.s3.create_multipart_upload = lambda Bucket, Key: {'UploadId': 'unfinished'}
+        self.s3.upload_part = part
+        self.s3.abort_multipart_upload = unittest.mock.Mock(side_effect=RuntimeError('synthetic abort failure'))
+        self.archive('parts', os.urandom(9 * 1024**2))
+        waiting = self.press('parts')
+        self.assertEqual((waiting['status'], sent), ('deferred', ['synthetic']))
+        self.assertEqual(artifacts.journal(self.state, 'parts')['multipart']['upload_id'], 'unfinished')
+        settings['s3_bucket'] = 'second'
+        ended = self.work(waiting)
+        self.assertEqual((ended['status'], ended['error'], sent), ('failed', 'delivery-destination-changed', ['synthetic']))
+        self.assertEqual(artifacts.journal(self.state, 'parts')['delivery_error'], 'delivery-destination-changed')
+
     def test_missing_frozen_spool_refuses_and_remote_survivor_needs_key(self):
         item = self.archive()
         self.s3.fail = '.recovery.json.gpg'
