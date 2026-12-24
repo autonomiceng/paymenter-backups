@@ -120,16 +120,17 @@ if ($input['case'] === 'health') {
             $rows[$entry][] = ['name' => $component->getName(), 'label' => $component->getLabel(), 'url' => $component->getUrl()];
         }
     }
-    $verify = [];
+    $verify = $upload = [];
     foreach ($page->table(Filament\Tables\Table::make($page))->getRecordActions() as $action) {
         // The table binds the record to the group before evaluating any child.
         $action->record($record);
         $actions = $action instanceof Filament\Actions\ActionGroup ? $action->getActions() : [$action];
         foreach ($actions as $item) {
             if (in_array($item->getName(), ['verifyFirst', 'verify'], true)) $verify[$item->getName()] = $item->isVisible();
+            if (in_array($item->getName(), ['retryUpload', 'copy'], true) && $item->isVisible()) $upload[] = $item->getName();
         }
     }
-    echo json_encode(['rows' => $rows, 'verify' => $verify, 'kept' => $kept]);
+    echo json_encode(['rows' => $rows, 'verify' => $verify, 'kept' => $kept, 'upload' => $upload]);
 } elseif ($input['case'] === 'head') {
     $head = $call('head');
     echo json_encode([$part($head, 'state')?->value, $part($head, 'link')['url'] ?? null]);
@@ -361,6 +362,13 @@ class ClickReview(unittest.TestCase):
         self.assertEqual({name: len(texts) for name, texts in seen.items()}, dict.fromkeys(cases, 1), seen)
         self.assertEqual(len(set.union(*seen.values())), len(cases), seen)
         self.assertEqual([name for name, texts in seen.items() if re.search(r'\b11\b', *texts)], ['limit'])
+
+    def test_upload_to_s3_is_offered_only_where_a_new_upload_can_help(self):
+        # A copy in an old bucket or folder can't be sent again: the engine keeps it bound to where it is.
+        states = {'none': ['copy'], 'failed': ['retryUpload'], 'scope-changed': []}
+        seen = pages(self, [{'case': 'detail-rows', 'run': {'status': 'ready', 'download': 'ready', 'remote': remote, 'delivery_error': None},
+                             'settings': {'upload_s3': True}, 'storage': {'upload_s3': True}} for remote in states])
+        self.assertEqual({remote: result['upload'] for remote, result in zip(states, seen)}, states)
 
     def test_details_offer_verify_wherever_the_row_does(self):
         # A damaged copy shows Verify on its row; its Details must offer it too.

@@ -261,10 +261,10 @@ trait BuildsHistoryTable
                         ->visible(fn (array $record) => $isRun($record) && self::verifiesInMenu($record['run']) && !$this->activeRequest('verify', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('verify', ['run_id' => $record['run_id']], 'Verification queued')),
                     Action::make('copy')->label('Upload to S3')->icon('ri-upload-cloud-2-line')
-                        // A new upload never replaces an encrypted copy, so it can't repair one.
+                        // A new upload never replaces an encrypted copy, so it can't repair one or move one out of an old folder.
                         ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$inS3($record)
                             && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
-                            && $record['run']['remote'] !== 'failed' && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
+                            && !in_array($record['run']['remote'], ['failed', 'scope-changed'], true) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
                     Action::make('cancelTask')->label(fn (array $record) => 'Cancel ' . strtolower($this->pendingTaskLabel($record)))->icon('ri-close-circle-line')
                         ->visible(fn (array $record) => $isRun($record) && $record['cancel_request'] !== null)
