@@ -102,7 +102,7 @@ namespace {
 
     $GLOBALS['fixture_config'] = new FixtureConfig();
     require __DIR__ . '/../../extension/Backups/Settings.php';
-    require __DIR__ . '/../../extension/Backups/Messages.php';
+    require __DIR__ . '/../../extension/Backups/Messages/Codes.php';
     require __DIR__ . '/../../extension/Backups/Runtime.php';
 
     set_error_handler(static function (int $severity, string $message): never {

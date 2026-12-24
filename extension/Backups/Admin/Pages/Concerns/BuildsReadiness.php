@@ -1,7 +1,8 @@
 <?php
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
-use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
+use Paymenter\Extensions\Others\Backups\Messages\Readiness;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 
 trait BuildsReadiness
@@ -62,14 +63,14 @@ trait BuildsReadiness
         $configuration = $this->configuration();
         $privateRootProblem = $this->privateRootProblem();
         if ($privateRootProblem !== null) {
-            $problem = Messages::readinessItem($privateRootProblem['code'], [], ['private_root_problem' => Messages::privateRootProblem($privateRootProblem)]);
+            $problem = Readiness::readinessItem($privateRootProblem['code'], [], ['private_root_problem' => Codes::privateRootProblem($privateRootProblem)]);
             $groups['all'][] = $problem + ['code' => $privateRootProblem['code'], 'id' => 'private-root-problem', 'page' => true, 'advisory' => false];
             return $groups;
         }
         if ($this->overviewError !== null) { return $groups; }
         $context = $this->readinessContext();
         $render = static function (array $item) use ($context): array {
-            $rendered = Messages::readinessItem($item['code'], is_array($item['detail'] ?? null) ? $item['detail'] : [], $context + ['field' => $item['field'] ?? null]);
+            $rendered = Readiness::readinessItem($item['code'], is_array($item['detail'] ?? null) ? $item['detail'] : [], $context + ['field' => $item['field'] ?? null]);
             // The one place that decides an item is about Paymenter's cron job: its own codes, a finding on the
             // scheduler's line (such as its lock file) or a fix that is the scheduler line. The Cron job check reads it.
             $job = $item['detail']['job'] ?? null;
@@ -81,7 +82,7 @@ trait BuildsReadiness
             $groups['all'][] = $render(['code' => 'installation-not-initialized', 'page' => true]);
         } elseif (($configuration['available'] ?? false) && !($configuration['valid'] ?? false)) {
             $groups['all'][] = $render(['code' => $configuration['error'] ?: 'config-invalid',
-                'field' => $configuration['error_field'] ?? Messages::field((string) $configuration['error']), 'page' => true]);
+                'field' => $configuration['error_field'] ?? Codes::field((string) $configuration['error']), 'page' => true]);
         }
         $byMode = [];
         // Nothing runs without Paymenter's cron job: its items become one item, first, and
@@ -179,8 +180,8 @@ trait BuildsReadiness
         $configuration = $this->configuration();
         if ($this->overviewError !== null || !($configuration['available'] ?? false)) {
             $problem = $this->privateRootProblem();
-            return [Messages::readinessItem($problem['code'] ?? ($configuration['error'] ?? 'engine-unavailable'), [],
-                $problem ? ['private_root_problem' => Messages::privateRootProblem($problem)] : [])];
+            return [Readiness::readinessItem($problem['code'] ?? ($configuration['error'] ?? 'engine-unavailable'), [],
+                $problem ? ['private_root_problem' => Codes::privateRootProblem($problem)] : [])];
         }
         $groups = $this->setupGroups();
         $items = [...$groups['all'], ...$groups[$mode]];
@@ -189,16 +190,16 @@ trait BuildsReadiness
         if (array_key_exists($mode, $configuration['admission'] ?? [])) {
             $admission = $configuration['admission'][$mode];
             if (!is_array($admission) || !array_is_list($admission) || array_filter($admission, static fn ($code) => !is_string($code))) {
-                return [Messages::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
+                return [Readiness::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
             }
             $admission = array_values(array_filter($admission, static fn ($code) => !in_array($code, self::TRANSIENT, true)));
             if (!$admission) { return []; }
             $blocking = array_values(array_filter($items, static fn ($item) => in_array($item['code'], $admission, true)));
-            return $blocking ?: array_map(static fn ($code) => Messages::readinessItem($code, []) + ['code' => $code], $admission);
+            return $blocking ?: array_map(static fn ($code) => Readiness::readinessItem($code, []) + ['code' => $code], $admission);
         }
         if (!in_array($this->readiness($mode)['state'], ['needs-setup', 'needs-recovery'], true)) { return []; }
         $blocking = array_values(array_filter($items, static fn ($item) => !($item['advisory'] ?? false) && !in_array($item['code'], self::ADVISORY, true)));
-        return $blocking ?: [Messages::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
+        return $blocking ?: [Readiness::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
     }
 
     private function nothingCanStart(): bool
@@ -226,6 +227,6 @@ trait BuildsReadiness
             $readiness['state'] === 'needs-recovery' && $this->initialized() => 'needs-recovery',
             default => 'needs-setup',
         };
-        return ['state' => $state, 'wait' => $wait === null ? null : Messages::error($wait)];
+        return ['state' => $state, 'wait' => $wait === null ? null : Codes::error($wait)];
     }
 }

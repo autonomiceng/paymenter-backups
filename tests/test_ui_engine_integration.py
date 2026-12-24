@@ -84,6 +84,7 @@ function filled($value) { return $value !== null && $value !== '' && $value !== 
 function abort_unless($condition, $status) { if (!$condition) { throw new \RuntimeException('unauthorized'); } }
 require $argv[1] . '/extension/Backups/Settings.php';
 require $argv[1] . '/extension/Backups/Messages.php';
+foreach (['Codes', 'Statuses', 'Readiness'] as $part) { require $argv[1] . '/extension/Backups/Messages/' . $part . '.php'; }
 require $argv[1] . '/extension/Backups/ArchiveEncryption.php';
 require $argv[1] . '/extension/Backups/CredentialInput.php';
 foreach (glob($argv[1] . '/extension/Backups/Admin/Pages/Concerns/*.php') as $concern) { require $concern; }

@@ -82,7 +82,7 @@ def emitted_codes():
     # Include native Runtime/bridge refusals, bounded fallback codes and command
     # errors. No Laravel, native database, filesystem mutation or transfer runs.
     for path in (ROOT / 'extension/Backups').rglob('*.php'):
-        if path.name == 'Messages.php':
+        if path.name == 'Messages.php' or path.parent.name == 'Messages':
             continue
         source = path.read_text()
         expressions = re.findall(r'throw new \\?RuntimeException\(([^;]+)\);', source)
@@ -114,12 +114,12 @@ class EmittedMessageTests(unittest.TestCase):
 require $argv[1];
 $result = [];
 foreach (json_decode(stream_get_contents(STDIN), true) as $code) {
-    $result[$code] = [\Paymenter\Extensions\Others\Backups\Messages::known($code),
-                      \Paymenter\Extensions\Others\Backups\Messages::error($code)];
+    $result[$code] = [\Paymenter\Extensions\Others\Backups\Messages\Codes::known($code),
+                      \Paymenter\Extensions\Others\Backups\Messages\Codes::error($code)];
 }
 echo json_encode($result, JSON_THROW_ON_ERROR);
 '''
-        result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Messages.php')],
+        result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Messages/Codes.php')],
                                 input=json.dumps(sorted(codes)).encode(), capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
         return json.loads(result.stdout)
@@ -150,7 +150,7 @@ echo json_encode($result, JSON_THROW_ON_ERROR);
             self.assertIn('unrecognized error', text)
 
     def test_database_driver_and_database_name_errors_are_distinct(self):
-        source = (ROOT / 'extension/Backups/Messages.php').read_text()
+        source = (ROOT / 'extension/Backups/Messages/Codes.php').read_text()
         driver = re.search(r"'database-driver-unsupported'\s*=>\s*'([^']*)'", source).group(1)
         name = re.search(r"'unsupported-database'\s*=>\s*'([^']*)'", source).group(1)
         self.assertNotEqual(driver, name)
@@ -166,16 +166,16 @@ echo json_encode($result, JSON_THROW_ON_ERROR);
         script = r'''
 require $argv[1];
 echo json_encode([
-    \Paymenter\Extensions\Others\Backups\Messages::withWriterCause('Settings were not saved.', 'busy'),
-    \Paymenter\Extensions\Others\Backups\Messages::withWriterCause('Settings were not saved.', null),
-    \Paymenter\Extensions\Others\Backups\Messages::withWriterCause(
-        \Paymenter\Extensions\Others\Backups\Messages::error('credentials-unreadable'),
+    \Paymenter\Extensions\Others\Backups\Messages\Codes::withWriterCause('Settings were not saved.', 'busy'),
+    \Paymenter\Extensions\Others\Backups\Messages\Codes::withWriterCause('Settings were not saved.', null),
+    \Paymenter\Extensions\Others\Backups\Messages\Codes::withWriterCause(
+        \Paymenter\Extensions\Others\Backups\Messages\Codes::error('credentials-unreadable'),
         'credentials-unreadable',
         'credentials-unreadable'
     ),
 ], JSON_THROW_ON_ERROR);
 '''
-        result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Messages.php')],
+        result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Messages/Codes.php')],
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
         self.assertEqual(json.loads(result.stdout), [
@@ -189,11 +189,15 @@ echo json_encode([
 require $argv[1];
 require $argv[2];
 require $argv[3];
+require $argv[4];
 function filled($value) { return !($value === null || $value === '' || $value === false || $value === []); }
 $result = [
-    'config' => \Paymenter\Extensions\Others\Backups\Messages::error('config-invalid'),
-    'timezone' => \Paymenter\Extensions\Others\Backups\Messages::error('timezone-data-unavailable'),
-    'gzip' => \Paymenter\Extensions\Others\Backups\Messages::readinessItem('gzip-busybox', [])['text'],
+    'config' => \Paymenter\Extensions\Others\Backups\Messages\Codes::error('config-invalid'),
+    'timezone' => \Paymenter\Extensions\Others\Backups\Messages\Codes::error('timezone-data-unavailable'),
+    'gzip' => \Paymenter\Extensions\Others\Backups\Messages\Readiness::readinessItem('gzip-busybox', [])['text'],
+    // A missing program is named as its setting is.
+    'tool' => [\Paymenter\Extensions\Others\Backups\Messages\Readiness::readinessItem('tool-unavailable', ['tool' => 'python'])['title'],
+               \Paymenter\Extensions\Others\Backups\Settings::LABELS['python'][0]],
     'details' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-invalid","field":"full_time","detail":{"value":"secret"}}'),
     'database_cause' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"database-pdo-driver-unavailable"}}'),
     'timezone_cause' => \Paymenter\Extensions\Others\Backups\Runtime::errorDetails('{"error":"config-invalid","field":"schedule_timezone","detail":{"writer_cause":"validation:schedule_timezone:timezone"}}'),
@@ -202,8 +206,9 @@ $result = [
 ];
 echo json_encode($result, JSON_THROW_ON_ERROR);
 '''
-        result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Messages.php'),
-                                 str(ROOT / 'extension/Backups/Runtime.php'), str(ROOT / 'extension/Backups/Settings.php')],
+        result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Messages/Codes.php'),
+                                 str(ROOT / 'extension/Backups/Runtime.php'), str(ROOT / 'extension/Backups/Settings.php'),
+                                 str(ROOT / 'extension/Backups/Messages/Readiness.php')],
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
         value = json.loads(result.stdout)
@@ -213,6 +218,7 @@ echo json_encode($result, JSON_THROW_ON_ERROR);
         self.assertNotIn('highlighted setting', self.messages(('schedule-field-invalid',))['schedule-field-invalid'][1])
         self.assertIn('tzdata', value['timezone'])
         self.assertEqual(value['gzip'], 'gzip on this server is BusyBox; Backups needs GNU gzip')
+        self.assertTrue(value['tool'][0].startswith(value['tool'][1]), value['tool'])
         self.assertEqual(value['details'], {'code': 'config-invalid', 'field': 'full_time', 'cause': None})
         self.assertEqual(value['database_cause']['cause'], 'database-pdo-driver-unavailable')
         self.assertEqual(value['timezone_cause']['cause'], 'validation:schedule_timezone:timezone')
@@ -298,13 +304,13 @@ echo json_encode([
     'redacted' => $redacted,
     'actor_failure' => $actorFailure,
     'logs' => \Illuminate\Support\Facades\Log::$calls,
-    'message' => \Paymenter\Extensions\Others\Backups\Messages::error('command-not-registered'),
+    'message' => \Paymenter\Extensions\Others\Backups\Messages\Codes::error('command-not-registered'),
 ], JSON_THROW_ON_ERROR);
 }
 '''
         result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Runtime.php'),
                                  str(ROOT / 'extension/Backups/Settings.php'),
-                                 str(ROOT / 'extension/Backups/Messages.php')],
+                                 str(ROOT / 'extension/Backups/Messages/Codes.php')],
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
         value = json.loads(result.stdout)

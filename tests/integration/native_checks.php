@@ -401,7 +401,7 @@ if ($mode === 'upload') {
     check($refused->instance()->getErrorBag()->isEmpty(), 'unreadable-store scenario stopped at form validation');
     $refusalNotices = $notices();
     check(array_filter($refusalNotices, static fn ($n) => $n['status'] === 'danger' && $n['title'] === 'Settings not saved'
-        && $n['body'] === Paymenter\Extensions\Others\Backups\Messages::error('credentials-unreadable')) !== [],
+        && $n['body'] === Paymenter\Extensions\Others\Backups\Messages\Codes::error('credentials-unreadable')) !== [],
         'unreadable store did not report its complete cause-free Save refusal');
     check(array_filter($refusalNotices, static fn ($n) => $n['status'] === 'success') === [], 'unreadable-store refusal reported success');
     check($nativeRows() === $beforeRefusal, 'unreadable-store refusal changed native settings');
@@ -547,7 +547,7 @@ if ($mode === 'upload') {
         chmod($coordinationPath, 0600);
         $waiting = Livewire\Livewire::test($page);
         check(str_contains($text($waiting), Paymenter\Extensions\Others\Backups\Messages::JOB_COORDINATION_UNVERIFIED)
-            && str_contains($text($waiting), Paymenter\Extensions\Others\Backups\Messages::error('job-uncoordinated')),
+            && str_contains($text($waiting), Paymenter\Extensions\Others\Backups\Messages\Codes::error('job-uncoordinated')),
             'Unverified database job locks did not show the specific repair immediately');
     } finally {
         if ($coordinationBefore === null) { unlink($coordinationPath); }
@@ -562,7 +562,7 @@ if ($mode === 'upload') {
             throw new RuntimeException('relative Python command accepted');
         } catch (RuntimeException $error) { check($error->getMessage() === 'python-binary-invalid', 'relative Python refusal not explicit'); }
         $broken = Livewire\Livewire::test($page);
-        check(str_contains($text($broken), 'Backups can\'t start') && str_contains($text($broken), Paymenter\Extensions\Others\Backups\Messages::error('python-binary-invalid'))
+        check(str_contains($text($broken), 'Backups can\'t start') && str_contains($text($broken), Paymenter\Extensions\Others\Backups\Messages\Codes::error('python-binary-invalid'))
             && str_contains($text($broken), 'paymenter_backups overview --offline') && !str_contains($broken->html(), 'CREDENTIAL-CANARY'), 'engine failure not explained');
     } finally {
         $record->settings()->where('key', 'python')->update(['value' => $configuredPython]);

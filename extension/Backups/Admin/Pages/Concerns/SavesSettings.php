@@ -3,7 +3,7 @@ namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Filament\Notifications\Notification;
 use Paymenter\Extensions\Others\Backups\Backups as Extension;
-use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
 use Paymenter\Extensions\Others\Backups\Runtime;
 use Paymenter\Extensions\Others\Backups\Settings;
@@ -128,8 +128,8 @@ trait SavesSettings
             }
             if (in_array($code, ['config-save-outcome-unknown', 'config-write-outcome-unknown'], true)) {
                 Notification::make()->title('Save outcome unknown')->warning()
-                    ->body(Messages::withWriterCause(
-                        Messages::error('config-save-outcome-unknown'), $cause
+                    ->body(Codes::withWriterCause(
+                        Codes::error('config-save-outcome-unknown'), $cause
                     ))->send();
             } else {
                 $field = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException ? $error->field : null;
@@ -149,7 +149,7 @@ trait SavesSettings
         if (!$checked) {
             (new Extension)->configurationUpdated($record);
             $this->overview();
-            $body = $this->overviewError ? 'Backups still can\'t start: ' . Messages::error($this->overviewError) : 'Backups can start again. Save your other changes now.';
+            $body = $this->overviewError ? 'Backups still can\'t start: ' . Codes::error($this->overviewError) : 'Backups can start again. Save your other changes now.';
             if ($secrets) { $body .= ' Keys you entered weren\'t saved; enter them again.'; }
             Notification::make()->title('Setup settings saved')->warning()->body($body)->send();
             return;
@@ -169,12 +169,12 @@ trait SavesSettings
             $field = is_string($saved['field'] ?? null) && array_key_exists($saved['field'], Settings::LABELS)
                 ? $saved['field'] : null;
             if ($field !== null) {
-                $this->addError('settings.' . $field, Messages::error('config-invalid'));
+                $this->addError('settings.' . $field, Codes::error('config-invalid'));
                 $this->dispatch('form-validation-error', livewireId: $this->getId());
             }
             Notification::make()->title('Save incomplete')->warning()
-                ->body(Messages::withWriterCause((($saved['outcome_unknown'] ?? false)
-                    ? Messages::error('config-save-outcome-unknown')
+                ->body(Codes::withWriterCause((($saved['outcome_unknown'] ?? false)
+                    ? Codes::error('config-save-outcome-unknown')
                     : (($saved['concurrent_settings_preserved'] ?? false)
                         ? 'Someone else changed settings at the same time, and those changes were kept. Keys you entered weren\'t saved. Open Settings again and check them before trying again.'
                         : 'Some settings couldn\'t be restored, so backups are paused. Keys you entered weren\'t saved. Open Settings again, check them, enter the new keys and save.')), $writerCause))->send();
@@ -182,10 +182,10 @@ trait SavesSettings
         }
         $problems = [];
         if (is_string($saved['local_storage_error'] ?? null)) {
-            $problems[] = Messages::error($saved['local_storage_error']);
+            $problems[] = Codes::error($saved['local_storage_error']);
         }
         if ($saved['partial'] ?? false) {
-            $problems[] = 'Settings and keys were saved, but setup didn\'t finish: ' . Messages::error($saved['error'] ?? 'config-save-failed') . ' Check setup on the Backups tab.';
+            $problems[] = 'Settings and keys were saved, but setup didn\'t finish: ' . Codes::error($saved['error'] ?? 'config-save-failed') . ' Check setup on the Backups tab.';
         }
         $created = false;
         if ($keySetup !== null) {
@@ -197,7 +197,7 @@ trait SavesSettings
                 $created = true;
                 if ($keySetup['source'] === 'passphrase') { $this->secretsSaved['passphrase'] = true; }
             } catch (\Throwable $error) {
-                $problems[] = 'The recovery key wasn\'t created: ' . Messages::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-invalid');
+                $problems[] = 'The recovery key wasn\'t created: ' . Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-invalid');
             } finally {
                 unset($keySetup);
             }
@@ -228,23 +228,23 @@ trait SavesSettings
 
     private function refuseSettings(string $code, bool $environment = false, ?string $field = null, ?string $cause = null): void
     {
-        $field = $field !== null && array_key_exists($field, Settings::LABELS) ? $field : Messages::field($code);
+        $field = $field !== null && array_key_exists($field, Settings::LABELS) ? $field : Codes::field($code);
         $message = $code === 'schedule-overlaps-billing' && ($window = $this->billingWindow())
             ? 'This time is too close to Paymenter\'s daily billing at ' . $window['time'] . ' ' . $window['timezone'] . '. Pick a time outside ' . $window['start'] . ' to ' . $window['end'] . '.'
-            : Messages::error($code);
+            : Codes::error($code);
         if ($field) {
             $this->addError('settings.' . $field, $message);
             // Opens a collapsed section and scrolls to the field, as for form validation.
             $this->dispatch('form-validation-error', livewireId: $this->getId());
         }
         $body = $environment ? $message . ' Fix Binary paths under Advanced, save, then save your other changes.' : $message;
-        $body = Messages::withWriterCause($body, $cause, $code);
+        $body = Codes::withWriterCause($body, $cause, $code);
         Notification::make()->title('Settings not saved')->danger()->body($body)->send();
     }
 
     private function refusePrivateRootProblem(array $problem): void
     {
-        $message = Messages::privateRootProblem($problem);
+        $message = Codes::privateRootProblem($problem);
         $this->addError('settings.private_root', $message);
         $this->dispatch('form-validation-error', livewireId: $this->getId());
     }

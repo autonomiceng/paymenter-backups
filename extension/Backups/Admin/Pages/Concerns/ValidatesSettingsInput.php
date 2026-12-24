@@ -6,7 +6,7 @@ use Filament\Schemas\Components\Form;
 use Illuminate\Validation\ValidationException;
 use Paymenter\Extensions\Others\Backups\ArchiveEncryption;
 use Paymenter\Extensions\Others\Backups\CredentialInput;
-use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Settings;
 
 trait ValidatesSettingsInput
@@ -115,12 +115,12 @@ trait ValidatesSettingsInput
                 CredentialInput::merge([], $s3Keys);
                 if (strlen(json_encode($s3Keys, JSON_THROW_ON_ERROR)) > 65536) { throw new \RuntimeException('credentials-invalid'); }
             } catch (\JsonException|\RuntimeException $error) {
-                foreach (array_keys($s3Keys) as $field) { $errors['s3Keys.' . $field] = [Messages::error('credentials-invalid')]; }
+                foreach (array_keys($s3Keys) as $field) { $errors['s3Keys.' . $field] = [Codes::error('credentials-invalid')]; }
             }
         }
         if (($keySetup['source'] ?? null) === 'passphrase') {
             try { ArchiveEncryption::secret($keySetup['passphrase']); }
-            catch (\RuntimeException $error) { $errors['encryptionInput.passphrase'] = [Messages::error($error->getMessage())]; }
+            catch (\RuntimeException $error) { $errors['encryptionInput.passphrase'] = [Codes::error($error->getMessage())]; }
         }
         if ($errors) {
             Notification::make()->title('Settings not saved')->body('Fix the highlighted fields.')->danger()->send();

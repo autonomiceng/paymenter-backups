@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PHP = os.environ.get('PAYMENTER_BACKUPS_TEST_PHP') or shutil.which('php')
 PROGRAM = r'''
 require $argv[1] . '/extension/Backups/Messages.php';
+require $argv[1] . '/extension/Backups/Messages/Codes.php';
 require $argv[1] . '/extension/Backups/Panel/Presentation/StaffTime.php';
 require $argv[1] . '/extension/Backups/Admin/Pages/Concerns/BuildsPageContent.php';
 function config($key) { return 'America/Los_Angeles'; }

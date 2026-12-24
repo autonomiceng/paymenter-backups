@@ -4,7 +4,7 @@ namespace Paymenter\Extensions\Others\Backups\Http;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
 use Paymenter\Extensions\Others\Backups\Admin\Pages\Backups as BackupsPage;
-use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Runtime;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -23,7 +23,7 @@ final class DownloadController
             [$process, $stdout, $stderr, $header] = Runtime::openArtifact($run, Auth::id() === null ? null : (int) Auth::id());
         } catch (\Throwable $error) {
             $code = $error instanceof \RuntimeException ? $error->getMessage() : 'engine-unavailable';
-            Notification::make()->title('Download not started')->danger()->body(Messages::error($code))->send();
+            Notification::make()->title('Download not started')->danger()->body(Codes::error($code))->send();
             return redirect()->to(BackupsPage::getUrl());
         }
         $stopped = false;

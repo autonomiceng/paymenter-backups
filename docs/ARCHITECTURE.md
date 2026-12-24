@@ -699,6 +699,8 @@ runs[]: existing fields plus remote_format:plaintext-v1|
         awaits_upload:boolean (a copy here that cleanup leaves until it is in S3),
         in_s3:boolean (a copy is in S3), s3_usable:boolean (and it can be used
         as it is; false while its recovery key is not on this server)
+        With --offline both come from the last recorded upload or check. S3,
+        the current destination and the recovery key are not checked.
 ```
 
 `configuration.destination` and `admission` remain. V1 retains singleton
