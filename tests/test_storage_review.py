@@ -152,7 +152,7 @@ class DamagedRetentionTests(PrivateFixture):
 
 
 class LatestRemoteIntentTests(PrivateFixture):
-    def check_latest_intent(self, per_copy=False):
+    def test_latest_remote_per_copy_retention_intent_is_cleared(self):
         self.remote(retention_keep_database=1,
                     s3_retention_policy_database='count', s3_retention_keep_database=1)
         older, _ = self.backup('older', created_at=1, deliver=True)
@@ -160,9 +160,7 @@ class LatestRemoteIntentTests(PrivateFixture):
         item = self.item('latest')
         intent = {'manifest': item['manifest'], 'remote_verified': True, 'reason': 'retention'}
         item['retention_delete_intent'] = intent
-        if per_copy:
-            item['remote_delete_intent'] = intent
-            item['copy_state_version'] = 2
+        item['remote_delete_intent'] = intent
         self.state.save(item)
         result = retention.retention(self.state, self.envelope, execute=True)
         kept = self.item('latest')
@@ -173,9 +171,3 @@ class LatestRemoteIntentTests(PrivateFixture):
         self.assertNotIn('latest', result['remote_delete'])
         self.assertEqual(result['removed']['s3'], ['older'])
         self.assertFalse(older.exists())
-
-    def test_latest_remote_retention_intent_is_cleared(self):
-        self.check_latest_intent()
-
-    def test_latest_remote_per_copy_retention_intent_is_cleared(self):
-        self.check_latest_intent(per_copy=True)

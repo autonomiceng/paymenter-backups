@@ -13,7 +13,7 @@ import uuid
 
 from . import artifacts, encryption, remote_artifacts
 from .common import BackupError, atomic_json, json_bytes, read_json
-from .engine import check_archive, verify
+from .engine import check_archive, destination_path, verify
 
 # What unpacking says about bytes that are not the backup.
 CONTENT_ERRORS = frozenset(("archive-integrity-failed", "archive-unreadable", "archive-layout-invalid",
@@ -112,7 +112,8 @@ def remote_scope(state, envelope):
 
 
 def destination_id(state, envelope):
-    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": envelope["settings"].get("local_path") or str(state.root / "backups")}
+    # The folder capture writes to, so spellings of one folder share one id.
+    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": str(destination_path(state, envelope["settings"]).resolve())}
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:32]
 
 
@@ -143,8 +144,6 @@ def found(status):
 def remote_readiness(state, envelope, item):
     if not item.get("remote_delivered"):
         return "none"
-    if not (item.get("remote") or {}).get("scope"):
-        return "unbound"
     if envelope is not None and not scope_matches(state, envelope, item):
         return "scope-changed"
     observation = item.get("remote_observation") or {}
@@ -244,7 +243,7 @@ def checked_remote(state, envelope, item, record=False, save=None):
     remote = item.get("remote") or item.get("delivery_intent") or {}
     encrypted = remote_artifacts.format_of(remote) == encryption.FORMAT
     if not scope_matches(state, envelope, item):
-        raise BackupError("remote-scope-changed" if (item.get("remote") or {}).get("scope") else "remote-location-unbound")
+        raise BackupError("remote-scope-changed")
     manifest = owned_manifest(state, item)
     try:
         s3 = client(envelope)
@@ -328,57 +327,6 @@ def upload(s3, bucket, key, path, journal=None, state=None):
             raise
 
 
-def recover_legacy_delivery_source(state, item):
-    """Explicit delivery may recover a checked source from a legacy removal intent."""
-    intent = item.get("retention_delete_intent")
-    if not intent or item.get("copy_state_version") == 2 or item.get("retained_deleted"):
-        return
-    manifest = intent.get("manifest")
-    artifacts.validate_manifest(state, item, manifest)
-    location = artifacts.locations(state, item)
-    with artifacts.open_owned(location, location[1].name) as (descriptor, info):
-        artifact = artifacts.Artifact(item, manifest, descriptor, info)
-        if info.st_size != manifest["archive"]["size"] or artifact.digest() != manifest["archive"]["sha256"]:
-            raise BackupError("legacy-local-source-damaged")
-        check_archive(artifact.reader, manifest)
-        if not artifact.unchanged():
-            raise BackupError("legacy-local-source-damaged")
-    repaired = False
-    try:
-        if artifacts.read_manifest(state, item, location) != manifest:
-            raise BackupError("legacy-local-source-damaged")
-    except BackupError as error:
-        if error.code != "artifact-missing":
-            raise
-        directory_fd = artifacts.open_directory(location[0])
-        name = ".legacy-manifest-" + uuid.uuid4().hex
-        try:
-            current = os.fstat(directory_fd)
-            if (current.st_dev, current.st_ino) != location.key:
-                raise BackupError("artifact-location-invalid")
-            descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
-            with os.fdopen(descriptor, "wb") as output:
-                output.write(json_bytes(manifest))
-                output.flush()
-                os.fsync(output.fileno())
-            try:
-                os.link(name, location[2].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
-            except FileExistsError:
-                raise BackupError("legacy-manifest-replaced") from None
-            os.fsync(directory_fd)
-            repaired = True
-        finally:
-            try:
-                os.unlink(name, dir_fd=directory_fd)
-            except FileNotFoundError:
-                pass
-            os.close(directory_fd)
-    item.update({"manifest": manifest, "copy_state_version": 2, "local_complete": True,
-                 "legacy_retention_recovery": {"at": time.time(), "metadata_repaired": repaired}})
-    item.pop("retention_delete_intent", None)
-    state.save(item)
-
-
 def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, bind=None):
     """Delivery and optional staging removal share one run-lock attempt.
 
@@ -432,8 +380,6 @@ def deliver_payload(state, envelope, run_id):
     if envelope['settings']['destination'] != 's3':
         return _deliver_plaintext(state, envelope, run_id, locked=True)
     remote = item.get('remote') or item.get('delivery_intent')
-    if item.get('multipart') and not item['multipart'].get('scope'):
-        raise BackupError('multipart-location-unbound')
     format = remote_artifacts.format_of(remote) if remote else (
         remote_artifacts.multipart_format(item['multipart']) if item.get('multipart') else
         encryption.FORMAT if encryption.enabled(envelope) else remote_artifacts.PLAINTEXT)
@@ -456,12 +402,9 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
         source = artifacts.journal(state, run_id)
         old = source.get("multipart")
         if old and envelope["settings"]["destination"] == "s3":
-            if not old.get("scope"):
-                raise BackupError("multipart-location-unbound")
-            if (old["scope"] != remote_scope(state, envelope) or old.get("bucket") != envelope["settings"]["s3_bucket"]
+            if (old.get("scope") != remote_scope(state, envelope) or old.get("bucket") != envelope["settings"]["s3_bucket"]
                     or old.get("key") != prefix(state, envelope) + run_id + ".tar.gz"):
                 raise BackupError("multipart-destination-mismatch")
-        recover_legacy_delivery_source(state, source)
         manifest = verify(state, run_id, show=True)
         journal = artifacts.journal(state, run_id)
         if envelope["settings"]["destination"] != "s3":
@@ -475,10 +418,8 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
         proof = {"source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}
         recorded = journal.get("delivery_intent") or journal.get("remote")
         if recorded:
-            if any(recorded.get(key) != target[key] for key in ("bucket", "archive_key", "manifest_key")) or (recorded.get("scope") and recorded["scope"] != target["scope"]):
+            if any(recorded.get(key) != target[key] for key in ("bucket", "archive_key", "manifest_key")) or recorded.get("scope") != target["scope"]:
                 raise BackupError("delivery-destination-changed")
-            if not recorded.get("scope"):
-                journal["legacy_remote_location_unrecorded"] = True
         s3 = client(envelope)
         journal["manifest"] = manifest
         journal["delivery_intent"] = target

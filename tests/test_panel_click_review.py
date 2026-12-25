@@ -8,11 +8,9 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
 
-from paymenter_backups import artifacts, commissioning, config, discovery, presentation, tools
-from paymenter_backups.common import State, atomic_json
-from test_engine_schedules import VERSION_03_ROWS, PrivateFixture, tool_reports
+from paymenter_backups import discovery, presentation
+from paymenter_backups.common import State
 
 ROOT = Path(__file__).resolve().parents[1]
 PHP = r'''
@@ -657,35 +655,3 @@ class ClickReview(unittest.TestCase):
                 result = self.page('checks', checks={'jobs': jobs})
                 html = ''.join(result['diagnostics'][0]['html'])
                 self.assertIn(expected, html)
-
-
-@unittest.skipUnless(os.environ.get('PHP_BINARY') and os.environ.get('PAYMENTER_TEST_APP'),
-                     'PHP_BINARY and PAYMENTER_TEST_APP required')
-class StoreFromVersion03(PrivateFixture):
-    def test_the_page_shows_no_schedule_and_still_offers_the_old_backup(self):
-        now = time.time()
-        self.backup('old', created_at=now - 86400, folder='artifacts')
-        rows = dict(VERSION_03_ROWS, no_concurrent_ddl_acknowledged='1')
-        config.normalize(rows)
-        self.envelope['settings'] = rows
-        # The cron job runs and everything else is in order.
-        atomic_json(self.state.root / 'incidents.json', {'schema_version': 1, 'installation_uuid': self.state.uuid, 'checked_at': now, 'active': {}})
-        atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': now, 'scheduled_tick_at': now})
-        atomic_json(self.state.root / 'billing-guard.json', {'fingerprint': config.billing_fingerprint(self.envelope['billing']),
-                                                             'generated_at': now, 'instants': [now + 2 * 86400]})
-        cron = discovery.suggestions(self.state, self.envelope)['scheduler']
-        self.envelope['tools']['crontab'] = self.script('crontab', 'print(' + repr(cron) + ')')
-        (self.state.root / 'scheduler.lock').touch(0o600)
-        discovery.refresh_cache(self.state, self.envelope)
-        with patch.object(tools, 'checks', side_effect=tool_reports):
-            fresh = json.loads(json.dumps(presentation.overview(self.state, self.envelope)))
-            commissioning.local_storage(self.state, self.envelope, prepare=True)
-            overview = json.loads(json.dumps(presentation.overview(self.state, self.envelope)))
-        before, rows, head = pages(self, [{'case': 'head', 'overview': fresh}, {'case': 'rows', 'overview': overview}, {'case': 'head', 'overview': overview}])
-        self.assertEqual(before, ['needs_review', '/admin/backups?tab=settings'], 'The first Save makes the new backup folder')
-        schedule = {row['label']: row['kind'] for row in rows['schedule'] if row['label']}
-        self.assertEqual((schedule['Full backups'], schedule['Database backups']), ('plain', 'plain'))
-        self.assertEqual(head, ['no_schedule', '/admin/backups?tab=settings#schedule'])
-        self.assertEqual([(run['run_id'], run['download']) for run in overview['runs']], [('old', 'ready')])
-        with tempfile.TemporaryFile() as output:
-            self.assertEqual(artifacts.stream(self.state, 'old', output.fileno())['run_id'], 'old')

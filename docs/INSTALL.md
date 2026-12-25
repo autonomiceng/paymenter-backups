@@ -49,10 +49,6 @@ enables, disables and uninstalls. If the saved list of public web folders is dam
 enter the complete list again in Backups settings and confirm it; leave it empty only
 if the account has no other public web folder.
 
-Installing over version 0.3 keeps its old rows but reads none of its schedule, storage
-or count settings: enter them again. Its backups stay listed in
-`PRIVATE_ROOT/artifacts`.
-
 ## Scheduler and job locks
 
 Paymenter's own server setup runs `schedule:run` every minute, from cron or a systemd
@@ -67,7 +63,8 @@ schedule:run` or `queue:work` directly, or `cd APP && flock PATH php artisan …
 `-x`, `-n`, `-w N` and `-E N` recognized. Shared locks, compound shell lines, fd locks
 and other cron forms refuse full backups. A systemd timer service can use the same
 flock command. A continuous queue service must become bounded, locked work before
-full backups can run; database backups still work without any lock setup.
+full backups can run. Database backups need no lock setup while no discovered job takes a
+lock and `job_lock_paths` is empty; once one job is locked, lock every bounded worker too.
 
 Copy cron lines exactly: cron needs `\%` for a literal `%`, even inside quotes, because
 it sends everything after a bare `%` to standard input. Terminal commands and systemd
@@ -178,8 +175,10 @@ future archive size, hosting quota, capture or restore.
 
 The cron job check needs a tick from Paymenter's scheduled event within five minutes;
 a manual `tick --execute` doesn't count. The health check must have run within
-15 minutes with this installation's ledger, and incident mail must not stay unsent for
-15 minutes. A manual run proves it ran once, not that the cron job exists.
+15 minutes with this installation's ledger. Incident mail unsent for 15 minutes shows as
+`staff-mail-not-configured` on that check, a warning that never stops a schedule, so
+read the check itself, not only `ready` or the exit status. A manual run proves it ran
+once, not that the cron job exists.
 
 Commission in this order: prepare with schedules off; fix any tool or storage item;
 set up Paymenter's scheduler and the health check cron job; run `backups:observe` once;

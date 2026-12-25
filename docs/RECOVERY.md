@@ -30,9 +30,8 @@ acknowledgement activates the replacement under the short run lock and retains
 the old key as retired. Prepared deliveries keep their original key. Keep every
 exported recovery key:
 older copies, bucket versions and offline exports still need their original
-keys. APP_KEY rewrapping preserves all archive keys and the S3 credentials and
-drops a site password saved by an earlier version; complete it before removing a
-previous APP_KEY.
+keys. APP_KEY rewrapping preserves all archive keys and the S3 credentials;
+complete it before removing a previous APP_KEY.
 
 The standalone CLI provides `encryption-key generate|import|acknowledge|
 discard-pending|status`, `recovery-key export --output /absolute/private/file`
@@ -160,7 +159,7 @@ Each backup tracks its local and S3 copies independently. Expiring a local copy
 does not expire its S3 copy. Use **Get from S3** on the page, or `retrieve ID
 --execute` from the CLI, to verify and restore a local copy before downloading.
 New retrievals use the current **Backup folder**, even if the old mount
-point still exists. An interrupted transfer resumes in its original folder.
+point still exists. An interrupted transfer starts again in its original folder.
 Retrieval respects disk limits and protects the resulting local copy from
 automatic retention for 24 hours. It never overwrites an existing archive or
 manifest. Verification and retrieval require the recorded S3 destination and
@@ -173,17 +172,8 @@ only after all known copies are removed. Each affected location must retain
 another fully verified backup. Cleanup reports damaged, missing and out-of-scope
 copies rather than treating them as deleted or blocking unrelated retention.
 
-For legacy unbound remote records, an explicit delivery retry with a surviving
-verified local archive can establish the current destination. A missing local
-manifest can be reconstructed from a recorded legacy deletion intent only after
-full archive verification. If neither a safe local source nor a known provider
-location survives, preserve the journal and resolve the remote location with
-the operator. The extension cannot infer it safely. Fully deleted historical
-records remain unchanged and do not cause provider calls.
-Legacy unfinished multipart uploads without a provider binding also remain
-untouched. Resolve those uploads through their original provider or an
-AbortIncompleteMultipartUpload rule. The extension cannot safely abort them
-by assuming the current endpoint owns them.
+Fully deleted historical records remain unchanged and do not cause provider
+calls.
 
 The engine records capture, service recovery, local completion and remote
 delivery independently. A delivery error does not imply the site is down.
@@ -297,8 +287,7 @@ Failed payloads and journals remain for investigation and quota accounting.
    Separately record the original values of every
    setting you change below. Keep this record apart from the step 5 checks.
    Set `full_schedule` and `database_schedule` to `off`, `keep_local` to true
-   and `upload_s3` to false. A backup of a site with Backups 0.3 has no such
-   settings: set `enabled` to false and `destination` to `local` instead.
+   and `upload_s3` to false.
    Point `private_root` and `local_path` at
    new private directories outside web roots. Correct any copied lock path
    overrides. The archive excludes host configuration, cron, Redis, remote

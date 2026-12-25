@@ -43,7 +43,7 @@ def recent(path, field, now, maximum, installation_uuid=None):
         return False
 
 
-def local_storage(state, envelope, prepare=False):
+def local_storage(state, envelope, prepare=False, used=None):
     """Probe only our own temporary file, never change permissions on existing storage."""
     from .engine import destination, space
     if not state.initialized:
@@ -54,7 +54,7 @@ def local_storage(state, envelope, prepare=False):
         raise BackupError('local-storage-not-ready' if envelope['settings'].get('local_path') else 'backup-folder-not-created')
     if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
         raise BackupError('local-storage-not-ready')
-    space(state, envelope['settings'])
+    space(state, envelope['settings'], used)
     if prepare:
         # NamedTemporaryFile deletes only its own exclusive file, even on failure.
         with tempfile.NamedTemporaryFile(prefix='.readiness-', dir=path) as probe:
@@ -67,7 +67,7 @@ def local_storage(state, envelope, prepare=False):
 
 
 def check(state, envelope, prepare=False, inventory=None, now=None, mode_readiness=None,
-          destination_binding=None, encryption_key_status=None, report_local_test=True):
+          destination_binding=None, encryption_key_status=None, report_local_test=True, used=None):
     from . import discovery, tools
     from .engine import plan
     from .presentation import storage_test
@@ -105,7 +105,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
         observer_code = 'staff-mail-not-configured'
     item('observer', observer_code)
     try:
-        local_storage(state, envelope, prepare)
+        local_storage(state, envelope, prepare, used)
         item('local_storage')
     except (OSError, BackupError) as failure:
         item('local_storage', failure.code if isinstance(failure, BackupError) else 'local-storage-not-ready')

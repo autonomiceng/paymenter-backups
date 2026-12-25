@@ -2,7 +2,6 @@
 import contextlib
 import os
 import re
-import stat
 import time
 import uuid
 
@@ -12,8 +11,8 @@ from .engine import DiskReserve, check_archive, destination, output_limit, space
 
 
 def target_paths(state, envelope, item, *, create=False):
-    """Only an interrupted transfer is bound to its original directory."""
-    if item.get("retrieve_intent") or item.get("retrieve_work"):
+    """Only a stopped Get is bound to its original directory, where its files are removed."""
+    if item.get("retrieve_work"):
         return artifacts.locations(state, item)[1:]
     folder = destination(state, envelope, create=create)
     return folder / (item["run_id"] + artifacts.ARCHIVE_SUFFIX), folder / (item["run_id"] + artifacts.MANIFEST_SUFFIX)
@@ -22,7 +21,7 @@ def target_paths(state, envelope, item, *, create=False):
 def target_refusal(state, envelope, item):
     try:
         paths = target_paths(state, envelope, item)
-        if not item.get("retrieve_intent") and any(os.path.lexists(path) for path in paths):
+        if not item.get("retrieve_work") and any(os.path.lexists(path) for path in paths):
             return "retrieve-local-copy-exists"
     except BackupError as error:
         return error.code
@@ -40,128 +39,42 @@ def retrieve_plan(state, envelope, run_id):
         refusal = "remote-copy-unavailable"
     else:
         readiness = storage.remote_readiness(state, envelope, item)
-        refusal = {"scope-changed": "remote-scope-changed", "unbound": "remote-location-unbound",
-                   "archive-key-unavailable": "archive-key-unavailable"}.get(readiness)
+        refusal = {"scope-changed": "remote-scope-changed", "archive-key-unavailable": "archive-key-unavailable"}.get(readiness)
         refusal = refusal or target_refusal(state, envelope, item)
-    return {"run_id": run_id, "refusal": refusal, "resuming": bool(item.get("retrieve_intent")), "execute_required": True}
+    return {"run_id": run_id, "refusal": refusal, "resuming": bool(item.get("retrieve_work")), "execute_required": True}
 
 
-def complete_retrieval(state, item, manifest):
-    item.update({"local_complete": True, "local_download_until": time.time() + 86400, "manifest": manifest})
-    item.pop("local_pruned", None)
-    item.pop("verification_error", None)
-    item.pop("retrieve_intent", None)
-    item.pop("retrieve_work", None)
-    state.save(item)
-    verify(state, item["run_id"], record=True)
-    return {"run_id": item["run_id"], "retrieved": True, "local_complete": True, "download_available_until": item["local_download_until"]}
-
-
-def cleanup_retrieve_work(state, item, directory_fd):
-    work = item.get("retrieve_work")
-    if not work:
-        return
-    name = work.get("temporary", "")
-    if not re.fullmatch(r"\.remote-[0-9a-f]{32}\.partial", name) or work.get("scope") != (item.get("remote") or {}).get("scope"):
-        raise BackupError("retrieve-intent-invalid")
+def remove_own(name, expected, directory_fd, temporary):
+    """Remove a name a stopped Get made, only while it is still the file it made."""
     try:
         info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
     except FileNotFoundError:
-        info = None
-    if info is not None:
-        expected = work.get("identity")
-        if (not artifacts.owned_file(info) or (expected is not None and (info.st_dev, info.st_ino) != (expected.get("device"), expected.get("inode")))
-                or (expected is None and info.st_size != 0)):
-            raise BackupError("retrieve-spool-changed")
-        checked = artifacts.identity(info)
-        current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-        if artifacts.identity(current) != checked:
+        return
+    if expected is not None and artifacts.owned_file(info) and (info.st_dev, info.st_ino) == (expected["device"], expected["inode"]):
+        os.unlink(name, dir_fd=directory_fd)
+    elif temporary:
+        # A work file made before its identity was saved is still empty.
+        if expected is not None or not artifacts.owned_file(info) or info.st_size != 0:
             raise BackupError("retrieve-spool-changed")
         os.unlink(name, dir_fd=directory_fd)
-        os.fsync(directory_fd)
+
+
+def cleanup_retrieve_work(state, item, location, directory_fd):
+    """A Get that stopped starts again: its partial file, and any name it published, go first."""
+    work = item.get("retrieve_work")
+    if not work:
+        return
+    temporary = work.get("temporary", "")
+    if not re.fullmatch(r"\.remote-[0-9a-f]{32}\.partial", temporary) or work.get("scope") != (item.get("remote") or {}).get("scope"):
+        raise BackupError("retrieve-intent-invalid")
+    for name, expected, is_temporary in ((temporary, work.get("identity"), True),
+                                         (temporary + ".manifest", work.get("manifest_identity"), True),
+                                         (location[1].name, work.get("identity"), False),
+                                         (location[2].name, work.get("manifest_identity"), False)):
+        remove_own(name, expected, directory_fd, is_temporary)
+    os.fsync(directory_fd)
     item.pop("retrieve_work", None)
     state.save(item)
-
-
-def resume_retrieval(state, item, location, directory_fd):
-    """Finish an already published, identity-bound archive after a worker crash."""
-    intent = item.get("retrieve_intent")
-    if not intent:
-        return None
-    try:
-        descriptor = os.open(location[1].name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory_fd)
-    except FileNotFoundError:
-        return None
-    try:
-        info = os.fstat(descriptor)
-        expected = intent.get("archive") or {}
-        current = artifacts.identity(info)
-        # Hardlink publication changes ctime/nlink; all immutable source fields
-        # and full bytes still must match the pre-publication receipt.
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600
-                or info.st_nlink not in (1, 2) or any(current[key] != expected.get(key) for key in ("device", "inode", "size", "mtime_ns"))):
-            raise BackupError("retrieve-local-copy-exists")
-        manifest = intent["manifest"]
-        artifacts.validate_manifest(state, item, manifest)
-        artifact = artifacts.Artifact(item, manifest, descriptor, info)
-        if artifact.digest() != manifest["archive"]["sha256"]:
-            raise BackupError("retrieve-local-copy-changed")
-        check_archive(artifact.reader, manifest)
-        if not artifact.unchanged():
-            raise BackupError("retrieve-local-copy-changed")
-        temporary = intent.get("temporary", "")
-        if not re.fullmatch(r"\.remote-[0-9a-f]{32}\.partial", temporary):
-            raise BackupError("retrieve-intent-invalid")
-        try:
-            linked = os.stat(temporary, dir_fd=directory_fd, follow_symlinks=False)
-            if (linked.st_dev, linked.st_ino) != (info.st_dev, info.st_ino):
-                raise BackupError("retrieve-local-copy-changed")
-            os.unlink(temporary, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
-        pending_name = temporary + ".manifest"
-        try:
-            pending_fd = os.open(pending_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pending_fd = None
-        if pending_fd is not None:
-            try:
-                pending_info = os.fstat(pending_fd)
-                expected_data = json_bytes(manifest)
-                if (not stat.S_ISREG(pending_info.st_mode) or pending_info.st_uid != os.getuid()
-                        or stat.S_IMODE(pending_info.st_mode) != 0o600 or pending_info.st_nlink not in (1, 2)
-                        or pending_info.st_size != len(expected_data) or os.read(pending_fd, len(expected_data) + 1) != expected_data
-                        or artifacts.identity(os.fstat(pending_fd)) != artifacts.identity(pending_info)):
-                    raise BackupError("retrieve-local-copy-changed")
-                current_pending = os.stat(pending_name, dir_fd=directory_fd, follow_symlinks=False)
-                if artifacts.identity(current_pending) != artifacts.identity(pending_info):
-                    raise BackupError("retrieve-local-copy-changed")
-                os.unlink(pending_name, dir_fd=directory_fd)
-            finally:
-                os.close(pending_fd)
-        try:
-            if artifacts.read_manifest(state, item, location) != manifest:
-                raise BackupError("retrieve-local-copy-changed")
-        except BackupError as error:
-            if error.code != "artifact-missing":
-                raise
-            name = ".retrieve-manifest-" + uuid.uuid4().hex
-            try:
-                manifest_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
-                with os.fdopen(manifest_fd, "wb") as output:
-                    output.write(json_bytes(manifest))
-                    output.flush()
-                    os.fsync(output.fileno())
-                os.link(name, location[2].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
-            finally:
-                try:
-                    os.unlink(name, dir_fd=directory_fd)
-                except FileNotFoundError:
-                    pass
-        os.fsync(directory_fd)
-        return complete_retrieval(state, item, manifest)
-    finally:
-        os.close(descriptor)
 
 
 def save_archive(state, envelope, item, location, directory_fd, archive, manifest):
@@ -198,40 +111,33 @@ def check_saved(item, location, manifest):
 
 
 def publish(state, item, location, directory_fd, manifest):
-    """Give the checked file its final name beside its manifest, or leave nothing behind."""
-    temporary = item["retrieve_work"]["temporary"]
-    info = check_saved(item, location, manifest)
-    item["retrieve_intent"] = {"at": time.time(), "manifest": manifest, "archive": artifacts.identity(info),
-                              "temporary": temporary, "scope": item["remote"]["scope"]}
-    state.save(item)
-    manifest_temporary = temporary + ".manifest"
+    """Give the checked file its final name beside its manifest, then record the local copy in one save."""
+    work = item["retrieve_work"]
+    check_saved(item, location, manifest)
+    pending = work["temporary"] + ".manifest"
+    descriptor = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
+    with os.fdopen(descriptor, "wb") as output:
+        work["manifest_identity"] = artifacts.identity(os.fstat(descriptor))
+        state.save(item)
+        output.write(json_bytes(manifest))
+        output.flush()
+        os.fsync(output.fileno())
     try:
-        data = json_bytes(manifest)
-        descriptor = os.open(manifest_temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
-        with os.fdopen(descriptor, "wb") as output:
-            output.write(data)
-            output.flush()
-            os.fsync(output.fileno())
-        try:
-            os.link(temporary, location[1].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
-            os.link(manifest_temporary, location[2].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
-        except FileExistsError:
-            raise BackupError("retrieve-local-copy-exists") from None
-    except Exception:
-        try:
-            current = os.stat(location[1].name, dir_fd=directory_fd, follow_symlinks=False)
-            if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
-                os.unlink(location[1].name, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
-        raise
-    finally:
-        try:
-            os.unlink(manifest_temporary, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
-    os.unlink(temporary, dir_fd=directory_fd)
+        os.link(work["temporary"], location[1].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+        os.link(pending, location[2].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+    except FileExistsError:
+        raise BackupError("retrieve-local-copy-exists") from None
+    os.unlink(pending, dir_fd=directory_fd)
+    os.unlink(work["temporary"], dir_fd=directory_fd)
     os.fsync(directory_fd)
+    record_local_copy(state, item, manifest)
+
+
+def record_local_copy(state, item, manifest):
+    item.update({"local_complete": True, "local_download_until": time.time() + 86400, "manifest": manifest})
+    for key in ("local_pruned", "verification_error", "retrieve_work"):
+        item.pop(key, None)
+    state.save(item)
 
 
 def retrieve(state, envelope, run_id, envelope_loader=None):
@@ -251,10 +157,7 @@ def retrieve(state, envelope, run_id, envelope_loader=None):
             info = os.fstat(directory_fd)
             if (info.st_dev, info.st_ino) != location.key:
                 raise BackupError("artifact-location-invalid")
-            resumed = resume_retrieval(state, item, location, directory_fd)
-            if resumed:
-                return resumed
-            cleanup_retrieve_work(state, item, directory_fd)
+            cleanup_retrieve_work(state, item, location, directory_fd)
             for path in (location[1], location[2]):
                 try:
                     os.stat(path.name, dir_fd=directory_fd, follow_symlinks=False)
@@ -271,7 +174,8 @@ def retrieve(state, envelope, run_id, envelope_loader=None):
             finally:
                 # Keep the first error. A file that can't be removed stays recorded for the next attempt.
                 with contextlib.suppress(BackupError, OSError):
-                    cleanup_retrieve_work(state, item, directory_fd)
+                    cleanup_retrieve_work(state, item, location, directory_fd)
         finally:
             os.close(directory_fd)
-        return complete_retrieval(state, item, manifest)
+        verify(state, item["run_id"], record=True)
+        return {"run_id": item["run_id"], "retrieved": True, "local_complete": True, "download_available_until": item["local_download_until"]}

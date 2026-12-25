@@ -103,7 +103,7 @@ try {
         if ($row['encrypted'] || preg_match('/access_key|secret_key|session_token|password|archive_encryption|passphrase|recovery_key|recovery_secret/i', $row['key'])) { throw new RuntimeException('native-secret-row-refused'); }
         $settings[$row['key']] = $row['value'];
     }
-    // Rows an older version saved under names this one does not know stay in the database, unread.
+    // Rows under names this version does not know stay in the database, unread.
     $settings = array_intersect_key($settings, \Paymenter\Extensions\Others\Backups\Settings::DEFAULTS);
     $settings = \Paymenter\Extensions\Others\Backups\Settings::normalize($settings, preserveInvalidJson: true);
     $root = PrivateStore::root($base, $arguments['--private-root'] ?? ($settings['private_root'] ?? null), false, $settings['extra_docroots']);
@@ -182,8 +182,6 @@ try {
             }
             $credentials = json_decode($encrypter->decryptString($stored['payload']), true, 8, JSON_THROW_ON_ERROR);
             if (!is_array($credentials)) { throw new RuntimeException('credentials-unreadable'); }
-            // Older versions stored a site password. Nothing uses it, so the next write drops it.
-            unset($credentials['maintenance_probe']);
             if (array_key_exists('archive_encryption', $credentials)) {
                 if (!is_array($credentials['archive_encryption'])) { throw new RuntimeException('credentials-unreadable'); }
                 \Paymenter\Extensions\Others\Backups\ArchiveEncryption::namespace($credentials['archive_encryption']);

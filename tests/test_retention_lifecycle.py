@@ -110,28 +110,6 @@ class RetentionLifecycle(unittest.TestCase):
     def object(self, run_id, suffix=".tar.gz"):
         return ("fixture", storage.prefix(self.state, self.envelope) + run_id + suffix)
 
-    def test_new_backups_use_the_default_folder_when_an_older_version_used_another(self):
-        old = self.state.root / "artifacts"
-        self.assertEqual(destination(self.state, self.envelope), self.state.root / "backups")
-        self.assertTrue(old.is_dir())
-
-    def test_unbound_legacy_multipart_refuses_before_remote_work_or_journal_write(self):
-        archive, _ = self.backup("legacy-multipart", 10, deliver=False)
-        journal = self.item("legacy-multipart")
-        journal["multipart"] = {"bucket": "fixture", "key": self.object("legacy-multipart")[1],
-            "upload_id": "legacy-provider-upload"}
-        journal_path = self.state.run_path("legacy-multipart") / "journal.json"
-        atomic_json(journal_path, journal)
-        before = journal_path.read_bytes()
-        source = archive.read_bytes()
-        with patch.object(storage, "client") as client:
-            with self.assertRaisesRegex(BackupError, "multipart-location-unbound"):
-                storage.deliver(self.state, self.envelope, "legacy-multipart")
-            client.assert_not_called()
-        self.assertEqual(self.store.trace, [])
-        self.assertEqual(journal_path.read_bytes(), before)
-        self.assertEqual(archive.read_bytes(), source)
-
     def test_usage_keeps_counting_old_external_directories_after_settings_change(self):
         first = self.fixture.base / "first-external-directory"
         second = self.fixture.base / "second-external-directory"
@@ -209,17 +187,6 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertFalse(older.exists())
         self.assertEqual(self.store.objects, remote)
         self.assertTrue(self.item("older")["remote_delivered"])
-
-    def test_unbound_legacy_remote_cannot_authorize_destruction(self):
-        self.backup("older", 10)
-        self.backup("newer", 20)
-        item = self.item("older")
-        item["remote"].pop("scope")
-        self.state.save(item)
-        self.store.trace.clear()
-        with self.assertRaises(BackupError):
-            retention.delete_run(self.state, self.envelope, "older", location="s3")
-        self.assertEqual(self.store.trace, [])
 
     def test_failed_upload_source_survives_independent_local_retention(self):
         older, _ = self.backup("failed", 10, deliver=False)

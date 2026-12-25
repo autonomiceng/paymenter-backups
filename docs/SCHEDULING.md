@@ -60,10 +60,10 @@ the scheduler and its locks is in [installation](INSTALL.md#scheduler-and-job-lo
   eight days of billing times in a private guard. Full backups, and database backups
   that take job locks, need a fresh matching guard; one older than 180 seconds refuses.
   `artisan backups:guard` refreshes it from a terminal.
-- The hold around the billing minute is `lock_timeout + capture_timeout + 30` seconds
-  for full backups and `max(lock_timeout, 60) + capture_timeout + 30` for database
-  backups, plus `billing_margin_seconds`. The 30 seconds cover stopping processes and
-  releasing locks.
+- No backup starts from `lock_timeout + capture_timeout + 30` seconds (full) or
+  `max(lock_timeout, 60) + capture_timeout + 30` seconds (database) before the billing
+  minute until 60 seconds after it, both widened by `billing_margin_seconds`. The 30
+  seconds cover stopping processes and releasing locks.
 - A database backup checks the billing window before taking locks and again after
   waiting. Its inventory and dump share `capture_timeout`; compression, hashing and
   upload come after the locks are released.
@@ -159,7 +159,7 @@ snapshot while pages can still write.
 - Don't add dump options that need `mysql.proc` privileges. There is one dump; live
   changes never start a second.
 
-A backup keeps `.env` and APP_KEY, Passport keys, native storage, release and extension
-files, ACLs, extended attributes and symlinks. Its work and output stay outside the app
-and every web root. It is not a backup of host settings, cron, Redis, object storage or
-provider actions.
+A full backup keeps `.env` and APP_KEY, Passport keys, native storage, release and
+extension files, ACLs, extended attributes and symlinks. Its work and output stay
+outside the app and every web root. It is not a backup of host settings, cron, Redis,
+object storage or provider actions.

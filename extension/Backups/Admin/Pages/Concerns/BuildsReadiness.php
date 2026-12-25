@@ -7,23 +7,12 @@ use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 
 trait BuildsReadiness
 {
-    /** Engine readiness for a run mode. Falls back to admission codes from engines without readiness. */
+    /** Engine readiness for a run mode. */
     private function readiness(string $mode): array
     {
-        $configuration = $this->configuration();
-        $readiness = $configuration['readiness'][$mode] ?? $configuration['readiness'][self::KINDS[$mode]] ?? null;
-        if (is_array($readiness) && isset($readiness['items']) && is_array($readiness['items'])) {
-            return ['state' => (string) ($readiness['state'] ?? 'needs-setup'), 'items' => array_values(array_filter($readiness['items'], static fn ($item) => is_array($item) && is_string($item['code'] ?? null)))];
-        }
-        $codes = $configuration['admission'][$mode] ?? [];
-        $items = array_map(static fn ($code) => ['code' => (string) $code, 'field' => null, 'detail' => []], $codes);
-        $blocking = array_filter($codes, static fn ($code) => !in_array($code, self::TRANSIENT, true));
-        if (($configuration['valid'] ?? false) && $this->uploadsToS3() && !$this->savedS3Keys()) {
-            $items[] = ['code' => 's3-credentials-required', 'field' => null, 'detail' => []];
-            $blocking[] = 's3-credentials-required';
-        }
-        $state = $blocking ? (in_array('recovery-required', $codes, true) ? 'needs-recovery' : 'needs-setup') : ($codes ? 'waiting' : 'ready');
-        return ['state' => $state, 'items' => $items];
+        $readiness = $this->configuration()['readiness'][$mode] ?? null;
+        if (!is_array($readiness) || !is_array($readiness['items'] ?? null)) { return ['state' => 'needs-setup', 'items' => []]; }
+        return ['state' => (string) ($readiness['state'] ?? 'needs-setup'), 'items' => array_values(array_filter($readiness['items'], static fn ($item) => is_array($item) && is_string($item['code'] ?? null)))];
     }
 
     /** Display data for setup items. Never contains secrets. */
@@ -187,19 +176,14 @@ trait BuildsReadiness
         $items = [...$groups['all'], ...$groups[$mode]];
         $page = array_values(array_filter($items, static fn ($item) => $item['page'] ?? false));
         if ($page) { return $page; }
-        if (array_key_exists($mode, $configuration['admission'] ?? [])) {
-            $admission = $configuration['admission'][$mode];
-            if (!is_array($admission) || !array_is_list($admission) || array_filter($admission, static fn ($code) => !is_string($code))) {
-                return [Readiness::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
-            }
-            $admission = array_values(array_filter($admission, static fn ($code) => !in_array($code, self::TRANSIENT, true)));
-            if (!$admission) { return []; }
-            $blocking = array_values(array_filter($items, static fn ($item) => in_array($item['code'], $admission, true)));
-            return $blocking ?: array_map(static fn ($code) => Readiness::readinessItem($code, []) + ['code' => $code], $admission);
+        $admission = $configuration['admission'][$mode] ?? null;
+        if (!is_array($admission) || !array_is_list($admission) || array_filter($admission, static fn ($code) => !is_string($code))) {
+            return [Readiness::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
         }
-        if (!in_array($this->readiness($mode)['state'], ['needs-setup', 'needs-recovery'], true)) { return []; }
-        $blocking = array_values(array_filter($items, static fn ($item) => !($item['advisory'] ?? false) && !in_array($item['code'], self::ADVISORY, true)));
-        return $blocking ?: [Readiness::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
+        $admission = array_values(array_filter($admission, static fn ($code) => !in_array($code, self::TRANSIENT, true)));
+        if (!$admission) { return []; }
+        $blocking = array_values(array_filter($items, static fn ($item) => in_array($item['code'], $admission, true)));
+        return $blocking ?: array_map(static fn ($code) => Readiness::readinessItem($code, []) + ['code' => $code], $admission);
     }
 
     private function nothingCanStart(): bool

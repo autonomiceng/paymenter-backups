@@ -91,18 +91,23 @@ class HistoryPaging(PrivateFixture):
                     self.assertEqual(row['status'], status)
                     self.assertNotIn(row['download'], (None, 'ready', 'verify'))
 
-    def test_recent_run_moves_to_cold_at_13_months_without_changing_its_manifest(self):
+    def test_recent_run_leaves_after_the_window_only_without_open_work(self):
         original = self.deleted_run(at=fixture.NOW - 86400)
         self.sweep()
         root = history.layout(self.state)
-        self.assertEqual(len(list((root / 'recent-runs').glob('*.json'))), 1)
         self.assertNotIn('old-run', [row['run_id'] for row in self.state.journals()])
-        page = history.recent_page(self.state, 'runs')
-        self.assertEqual(page['items'][0], original)
-        self.sweep(fixture.NOW + 450 * 86400)
+        self.assertEqual(history.recent_page(self.state, 'runs')['items'][0], original)
+        # Work still open for that backup keeps its entry past the window.
+        work = self.complete_request(fixture.NOW)
+        work.update(status='pending', arguments={'run_id': original['run_id']})
+        atomic_json(requests.path(self.state, work['request_id']), work)
+        later = fixture.NOW + 450 * 86400
+        history.maintain(self.state, later)
+        self.assertEqual(len(list((root / 'recent-runs').glob('*.json'))), 1)
+        requests.path(self.state, work['request_id']).unlink()
+        history.maintain(self.state, later)
         self.assertEqual(list((root / 'recent-runs').glob('*.json')), [])
-        cold = history.recent_page(self.state, 'runs', cold=True)
-        self.assertEqual(cold['items'][0], original)
+        self.assertTrue((root / 'run-keys' / (original['run_id'] + '.json')).exists())
 
     def test_overview_reads_only_its_request_page_and_reports_recent_run_metadata(self):
         items = self.recent_requests(35)
@@ -428,16 +433,6 @@ class HistoryPaging(PrivateFixture):
         self.assertEqual(value['hidden'], 1)
         self.assertTrue(value['deleted'])
 
-    def test_cold_page_errors_are_local_and_private_permissions_are_checked(self):
-        self.complete_request(slot='cold-damage')
-        self.sweep()
-        root = history.layout(self.state)
-        path = next((root / 'requests').glob('*.json'))
-        path.chmod(0o644)
-        page = history.recent_page(self.state, 'requests', cold=True)
-        self.assertEqual(page['items'], [])
-        self.assertEqual(page['errors'][0]['code'], 'private-state-permissions')
-        self.assertEqual(self.tick(fixture.NOW)['launched'], [])
 
 
 if __name__ == '__main__':

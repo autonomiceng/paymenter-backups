@@ -163,7 +163,9 @@ def storage_test(state, envelope, binding):
     return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}
 
 
-def configuration(state, envelope, error=None, encryption_key_status=None, writer_cause=None, destination_binding=None):
+def configuration(state, envelope, error=None, encryption_key_status=None, writer_cause=None, destination_binding=None,
+                  journals=None):
+    """journals: every backup read just now. Without them each check reads its own, so an unreadable one refuses."""
     writer_cause = safe_writer_cause(writer_cause, fields=DEFAULTS)
     if envelope is None:
         result = {"available": False, "valid": False, "error": code(error) or "unknown"}
@@ -254,10 +256,12 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         'configured': settings.get('gpg', ''),
         'resolved': tool_status['path'], 'ok': tool_status['ok'], 'code': tool_status['code']}
     result['readiness'] = {}
+    used = storage_usage(state, settings, journals=journals) if journals is not None else None
     for mode in MODES.values():
         proposed = dict(envelope, settings=dict(settings, mode=mode), tool_checks=tool_reports)
         try:
-            proposed_plan = plan(state, proposed, jobs, encryption_key_status={'code': result['encryption']['readiness_code']})
+            proposed_plan = plan(state, proposed, jobs, encryption_key_status={'code': result['encryption']['readiness_code']},
+                                 journals=journals, used=used)
             items = proposed_plan['readiness_items']
             admission = proposed_plan['admission_errors']
         except BackupError as failure:
@@ -271,9 +275,10 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         result['readiness'][mode] = {'state': state_for(items), 'items': items}
     from .commissioning import check as installation_check
     result['installation'] = installation_check(state, envelope, inventory=jobs, mode_readiness=result['readiness'],
-        destination_binding=destination_binding, encryption_key_status={'code': result['encryption']['readiness_code']})
+        destination_binding=destination_binding, encryption_key_status={'code': result['encryption']['readiness_code']},
+        used=used)
     if state.root.exists():
-        used = storage_usage(state, settings, unreadable=[])
+        used = storage_usage(state, settings, unreadable=[]) if used is None else used
         result["space"]["used"] = used
         result["space"]["state"] = "full" if used >= settings["local_byte_budget"] else "ok"
     result["retention"]["pending"] = {kind: {"local": None, "s3": None} for kind in ("full", "database")}
@@ -290,9 +295,10 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         from .storage import destination_id
         result["destination"]["id"] = destination_id(state, envelope)
         try:
-            preview = retention(state, envelope)
+            preview = retention(state, envelope, journals=journals)
             result['retention']['pending'] = {kind: {'local': len(part['local_delete']), 's3': len(part['remote_delete'])} for kind, part in preview['by_kind'].items()}
-            journal_kinds = {item['run_id']: 'full' if item.get('mode') == 'full-quiesced' else 'database' for item in state.journals()}
+            journal_kinds = {item['run_id']: 'full' if item.get('mode') == 'full-quiesced' else 'database'
+                             for item in (state.journals() if journals is None else journals)}
             for run_id in preview.get('staging_removal', []):
                 kind = journal_kinds[run_id]
                 if run_id not in preview['by_kind'][kind]['local_delete']:
@@ -308,8 +314,8 @@ def billing_window(settings, billing):
     try:
         daily = datetime.datetime.strptime(value['time'], '%H:%M')
         from .maintenance import billing_window as protected
-        # The wider of the two backup types' windows.
-        before, after = protected(dict(settings, mode='database-online'))
+        # The page says when full backups won't start.
+        before, after = protected(dict(settings, mode='full-quiesced'))
         value['window_before'] = (daily - datetime.timedelta(seconds=before)).strftime('%H:%M')
         value['window_after'] = (daily + datetime.timedelta(seconds=after)).strftime('%H:%M')
     except (TypeError, ValueError, OverflowError):
@@ -355,6 +361,7 @@ def database_job_coordination(state):
 def overview(state, envelope=None, error=None, writer_cause=None):
     unreadable = []
     journals = state.journals(unreadable=unreadable) if state.initialized else []
+    readable = journals if state.initialized and not unreadable else None
     requests = list_requests(state, history=False, unreadable=unreadable) if state.initialized else []
     from .history import recent_page, recent_index
     page = recent_page(state, 'requests') if state.initialized else {'items': [], 'errors': []}
@@ -381,7 +388,8 @@ def overview(state, envelope=None, error=None, writer_cause=None):
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
             "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
             "configuration": configuration(state, envelope, error, encryption_key_status=destination_binding.get("key_status"),
-                                            writer_cause=writer_cause, destination_binding=destination_binding), "runs": runs,
+                                            writer_cause=writer_cause, destination_binding=destination_binding,
+                                            journals=readable), "runs": runs,
             "last_good": last_good,
             "recent_runs": [{'run_id': row['id'], 'created_at': row['created_at']} for row in recent_index(state, 'runs') if row['id'] is not None] if state.initialized else [],
             "history_errors": page['errors'], "unreadable": unreadable,

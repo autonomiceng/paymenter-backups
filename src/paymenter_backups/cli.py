@@ -12,7 +12,7 @@ from . import __version__
 from .artifacts import journal as artifact_journal, stream
 from .common import MODES, BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
-from .engine import capture, export, plan, verify
+from .engine import capture, destination, destination_location, export, plan, verifies_remotely, verify
 from .maintenance import recover
 from .presentation import overview, scheduler
 from .requests import cancel, create, list_requests, terminal_destination_test, tick, worker
@@ -100,7 +100,6 @@ def parser():
     sub.add_argument("family", choices=("runs", "requests"))
     sub.add_argument("--limit", type=int, default=30)
     sub.add_argument("--offset", type=int, default=0)
-    sub.add_argument("--cold", action="store_true")
     sub.add_argument("--ids", help="Comma-separated IDs within the selected history family")
     commands.add_parser("history-maintain", help="Apply local history retention without configuration or provider access")
     commands.add_parser("observe", help="Read independent scheduler and backup freshness checks")
@@ -531,8 +530,7 @@ def dispatch(args):
     if command == "history-page":
         from .history import recent_page
         from .presentation import run_entry, request_entry
-        page = recent_page(state, args.family, args.limit, args.offset, args.cold,
-                           args.ids.split(',') if args.ids else None)
+        page = recent_page(state, args.family, args.limit, args.offset, args.ids.split(',') if args.ids else None)
         page['items'] = [run_entry(state, item, set()) if args.family == 'runs' else request_entry(item) for item in page['items']]
         return page
     if command == "history-maintain":
@@ -548,7 +546,7 @@ def dispatch(args):
                 "maintenance": (state.app / "storage/framework/down").exists(), "requests": list_requests(state, history=False, unreadable=unreadable)}
     if command == "verify":
         item = artifact_journal(state, args.run_id)
-        envelope = load(args) if not item.get("local_complete") and item.get("remote_delivered") else None
+        envelope = load(args) if verifies_remotely(item) else None
         if args.record:
             if not state.initialized:
                 raise BackupError("installation-not-initialized")
@@ -701,18 +699,21 @@ def check_config(args, state, changes):
 
 def proposed(args, state, original, settings):
     """The envelope a save of these settings would write, refused as the save refuses it."""
-    require_fresh_plaintext_ack(original.get("settings", {}), settings)
-    envelope = {**original, "settings": {**DEFAULTS, **original.get("settings", {}), **settings}}
+    from .commissioning import chosen_schedules
+    saved = original.get("settings", {})
+    require_fresh_plaintext_ack(saved, settings)
+    envelope = {**original, "settings": {**DEFAULTS, **saved, **settings}}
     normalize(envelope["settings"])
     override_tools(envelope, settings, getattr(args, "php", envelope.get("tools", {}).get("php", "/usr/bin/php")))
     validate(envelope)
     state.apply_policy(envelope["settings"])
-    if envelope["settings"]["local_path"]:
-        # The same location rule capture applies, checked before anything is saved.
-        local = pathlib.Path(envelope["settings"]["local_path"]).resolve()
-        if local == state.app or state.app in local.parents:
-            raise BackupError("destination-unsafe")
-        state.guard_location(local, "destination-inside-docroot")
+    path = envelope["settings"]["local_path"]
+    if path and (path != {**DEFAULTS, **saved}["local_path"] or chosen_schedules(saved, envelope["settings"], settings)):
+        # Capture's folder rule, for a new folder or a schedule this edit turns on or changes.
+        destination(state, envelope, create=False)
+    elif path:
+        # A saved folder that went wrong stays an advisory, so schedules can still be turned Off.
+        destination_location(state, envelope["settings"])
     return envelope
 
 

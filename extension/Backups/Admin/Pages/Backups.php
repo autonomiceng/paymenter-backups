@@ -84,10 +84,6 @@ class Backups extends Page implements HasTable
     private const CRON_CODES = ['scheduler-missing', 'billing-guard-stale'];
     /** Checks that only a running cron job refreshes. */
     private const CRON_QUIET = ['job-discovery-unknown', 'job-discovery-stale', 'discovery-stale'];
-    /** Setup items that inform but never stop Create backup. */
-    private const ADVISORY = ['billing-window-protected', 'job-lock-busy', 'busy', 'storage-untested',
-        // Uploads wait for these; backups on this server still run.
-        'archive-key-required', 'archive-key-save-required', 'archive-encryption-tool-missing', 'archive-encryption-tool-unusable'];
 
     /** Nonsecret settings form state. */
     public ?array $settings = [];

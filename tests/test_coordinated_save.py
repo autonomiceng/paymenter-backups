@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from paymenter_backups import cli, config, requests
 from paymenter_backups.common import BackupError, atomic_json, read_json
-from test_engine_schedules import PHP, ROOT, VERSION_03_ROWS, PrivateFixture
+from test_engine_schedules import PHP, ROOT, PrivateFixture
 
 
 class CoordinatedSnapshotTests(PrivateFixture):
@@ -273,9 +273,6 @@ class NativeSeedTests(unittest.TestCase):
         current = seed_native_rows({'full_schedule': 'daily'})
         self.assertEqual(current['full_schedule'], 'daily')
         self.assertEqual(set(current), set(fresh))
-        # Rows from version 0.3 stay as they are and turn nothing on.
-        old = seed_native_rows(VERSION_03_ROWS)
-        self.assertEqual(old, fresh | VERSION_03_ROWS)
 
 class CoordinatedSaveTests(PrivateFixture):
     def setUp(self):

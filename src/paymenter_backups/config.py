@@ -295,7 +295,7 @@ def normalize(settings):
                 settings[key] = value
         except (TypeError, ValueError):
             raise BackupError("config-invalid", key) from None
-    # Set here for each run, never read from a stored row. Version 0.3 saved rows with these names.
+    # Set here for each run, never read from a stored row.
     settings["mode"] = "full-quiesced"
     settings["destination"] = "s3" if settings["upload_s3"] else "local"
 

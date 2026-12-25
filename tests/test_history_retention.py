@@ -42,7 +42,8 @@ class HistoryRetention(PrivateFixture):
         replay = requests.create(self.state, 'destination-test', slot='historic-slot')
         self.assertEqual(replay['request_id'], item['request_id'])
         self.assertEqual(replay['status'], 'complete')
-        self.assertEqual(len(list((self.state.root / 'history/v1/requests').glob('*.json'))), 1)
+        # Older than the window, so its entry is gone and only the replay receipt stays.
+        self.assertEqual(list((self.state.root / 'history/v1/recent-requests').glob('*.json')), [])
         self.assertFalse(requests.path(self.state, item['request_id']).exists())
 
     def test_latest_passing_storage_test_survives_retention_and_failed_retests(self):
@@ -107,12 +108,12 @@ class HistoryRetention(PrivateFixture):
         self.assertFalse(marker.exists())
 
     def test_deleted_recovered_run_moves_with_its_authoritative_manifest(self):
-        original = self.deleted_run()
+        original = self.deleted_run(at=NOW)
         self.sweep()
         self.assertNotIn('old-run', [row['run_id'] for row in self.state.journals()])
-        cold = list((self.state.root / 'history/v1/runs').glob('*.json'))
-        self.assertEqual(len(cold), 1)
-        self.assertEqual(read_json(cold[0]), original)
+        moved = list((self.state.root / 'history/v1/recent-runs').glob('*.json'))
+        self.assertEqual(len(moved), 1)
+        self.assertEqual(read_json(moved[0]), original)
 
     def test_calendar_month_boundary_and_terminal_date_control_age(self):
         boundary = datetime.datetime(2025, 10, 11, tzinfo=datetime.timezone.utc).timestamp()
@@ -145,7 +146,7 @@ class HistoryRetention(PrivateFixture):
 
     def test_incomplete_intents_and_extra_work_prevent_run_archival(self):
         original = self.deleted_run()
-        for key in ('delivery_intent', 'retrieve_intent', 'local_delete_intent',
+        for key in ('delivery_intent', 'retrieve_work', 'local_delete_intent',
                     'remote_delete_intent', 'retention_delete_intent', 'staging_removal_intent', 'multipart'):
             with self.subTest(key=key):
                 row = dict(original, **{key: {'at': OLD}})
@@ -157,21 +158,21 @@ class HistoryRetention(PrivateFixture):
         self.sweep()
         self.assertTrue((self.state.run_path(original['run_id']) / 'journal.json').exists())
 
-    def test_cold_payload_expires_after_three_years_but_replay_key_survives(self):
+    def test_finished_entries_leave_after_the_window_but_replay_key_survives(self):
         very_old = datetime.datetime(2023, 11, 10, tzinfo=datetime.timezone.utc).timestamp()
         item = self.complete_request(very_old, slot='expired-slot')
         self.deleted_run(at=very_old)
         report = self.sweep()
         self.assertEqual(report['deleted'], 2)
         for family in ('runs', 'requests'):
-            self.assertEqual(list((self.state.root / 'history/v1' / family).glob('*.json')), [])
+            self.assertEqual(list((self.state.root / 'history/v1' / ('recent-' + family)).glob('*.json')), [])
         replay = requests.create(self.state, 'destination-test', slot='expired-slot')
         self.assertEqual(replay['request_id'], item['request_id'])
         self.assertEqual(replay['status'], 'complete')
 
     def test_crash_after_key_or_move_resumes_without_reexecution_or_lost_record(self):
         from paymenter_backups import history
-        item = self.complete_request(slot='crash-slot')
+        item = self.complete_request(NOW, slot='crash-slot')
         original = history.move
         for after in (False, True):
             def interrupted(source, target):
@@ -183,10 +184,10 @@ class HistoryRetention(PrivateFixture):
             replay = requests.create(self.state, 'destination-test', slot='crash-slot')
             self.assertEqual(replay['status'], 'complete')
             self.assertTrue(requests.path(self.state, item['request_id']).exists()
-                            or list((self.state.root / 'history/v1/requests').glob('*.json')))
+                            or list((self.state.root / 'history/v1/recent-requests').glob('*.json')))
         self.sweep()
-        self.assertFalse(requests.path(self.state, item['request_id']).exists())
-        self.assertEqual(len(list((self.state.root / 'history/v1/requests').glob('*.json'))), 1)
+        self.assertFalse(requests.path(self.state, item['request_id'], history=False).exists())
+        self.assertEqual(len(list((self.state.root / 'history/v1/recent-requests').glob('*.json'))), 1)
 
     def test_history_parents_are_durable_before_receipt_and_move_even_on_retry(self):
         from paymenter_backups import history
@@ -198,7 +199,7 @@ class HistoryRetention(PrivateFixture):
         def durable():
             self.assertIn(self.state.root, synced)
             self.assertIn(root.parent, synced)
-            self.assertGreaterEqual(synced.count(root), 6)
+            self.assertGreaterEqual(synced.count(root), 4)
 
         def receipt(path, value):
             durable()
@@ -220,35 +221,17 @@ class HistoryRetention(PrivateFixture):
         history.maintain(self.state, NOW)
         self.assertEqual(requests.create(self.state, 'destination-test', slot='durable-slot')['status'], 'complete')
 
-    def test_receipt_retry_crossing_cold_boundary_keeps_recorded_destination(self):
-        from paymenter_backups import history
-        at = datetime.datetime(2025, 10, 11, tzinfo=datetime.timezone.utc).timestamp()
-        item = self.complete_request(at, slot='boundary-crash-slot')
-        with patch.object(history, 'move', side_effect=OSError('controlled crash before move')):
-            history.maintain(self.state, NOW)
-        root = history.layout(self.state)
-        key = root / 'request-keys' / (item['request_id'] + '.json')
-        receipt = read_json(key)
-        self.assertIn('recent_name', receipt)
-        report = history.maintain(self.state, NOW + 86400)
-        self.assertEqual(report['unclassified'], [])
-        self.assertEqual(report['damaged'], [])
-        self.assertFalse(requests.path(self.state, item['request_id']).exists())
-        self.assertEqual(read_json(root / 'requests' / receipt['cold_name']), item)
-        self.assertEqual(read_json(key), receipt)
-        self.assertEqual(requests.create(self.state, 'destination-test', slot='boundary-crash-slot')['status'], 'complete')
-
-    def test_damaged_or_foreign_cold_records_are_retained_and_reported(self):
-        self.complete_request(slot='damaged-slot')
+    def test_damaged_entries_past_the_window_are_kept_and_reported(self):
+        self.complete_request(NOW, slot='damaged-slot')
         self.sweep()
-        cold = next((self.state.root / 'history/v1/requests').glob('*.json'))
-        cold.write_text('{damaged')
+        damaged = next((self.state.root / 'history/v1/recent-requests').glob('*.json'))
+        damaged.write_text('{damaged')
         later = datetime.datetime(2029, 11, 11, tzinfo=datetime.timezone.utc).timestamp()
         report = self.sweep(later)
-        self.assertTrue(cold.exists())
-        self.assertEqual(report['damaged'][0]['code'], 'state-unreadable')
+        self.assertTrue(damaged.exists())
+        self.assertEqual(report['damaged'][0]['code'], 'history-payload-conflict')
         requests.create(self.state, 'destination-test', slot='new-active-slot')
-        self.assertEqual(len(requests.list_requests(self.state)), 1)
+        self.assertEqual(len(requests.list_requests(self.state, history=False)), 1)
 
     def test_tick_expiry_records_terminal_time_and_can_archive(self):
         with patch.object(requests.time, 'time', return_value=OLD):
@@ -299,7 +282,7 @@ class HistoryRetention(PrivateFixture):
         self.assertFalse(requests.path(self.state, item['request_id']).exists())
 
     def test_fractional_terminal_timestamp_can_expire(self):
-        item = self.complete_request(OLD + 0.1234567, slot='fractional-slot')
+        item = self.complete_request(NOW + 0.1234567, slot='fractional-slot')
         self.sweep()
         later = datetime.datetime(2029, 11, 11, tzinfo=datetime.timezone.utc).timestamp()
         report = self.sweep(later)
