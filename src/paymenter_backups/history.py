@@ -13,7 +13,9 @@ from .common import BackupError, atomic_json, digest, private_file, read_json
 
 TERMINAL = frozenset({'complete', 'satisfied', 'cancelled', 'expired', 'skipped'})
 OPEN = frozenset({'pending', 'deferred', 'launching', 'running'})
-RECENT_NAME = re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json')
+# A recent request's name also carries its action and status, so a search opens only the receipts it selects.
+RECENT_NAMES = {'runs': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json'),
+                'requests': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.([a-z-]{1,40})\.([a-z-]{1,40})\.json')}
 COLD_NAME = re.compile(r'([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json')
 INTENTS = ('delivery_intent', 'retrieve_intent', 'local_delete_intent',
            'remote_delete_intent', 'retention_delete_intent', 'staging_removal_intent', 'multipart')
@@ -172,7 +174,10 @@ def move(source, target):
 def archive(state, root, family, source, item, at, recent=False):
     identifier = item['request_id' if family == 'requests' else 'run_id']
     name = f'{int(at * 1000000):020d}-{identifier}.json'
-    recent_name = f'{int(item["created_at"] * 1000000):020d}-{int(at * 1000000):020d}-{identifier}.json'
+    selectors = f'.{item.get("action")}.{item.get("status")}' if family == 'requests' else ''
+    recent_name = f'{int(item["created_at"] * 1000000):020d}-{int(at * 1000000):020d}-{identifier}{selectors}.json'
+    if not RECENT_NAMES[family].fullmatch(recent_name):
+        raise BackupError('history-name-invalid')
     key_family = 'request-keys' if family == 'requests' else 'run-keys'
     key_path = root / key_family / (identifier + '.json')
     checksum = digest(source)
@@ -309,12 +314,14 @@ def recent_index(state, family, cold=False):
         return []
     entries = []
     for path in folder.iterdir():
-        match = (COLD_NAME if cold else RECENT_NAME).fullmatch(path.name)
+        match = (COLD_NAME if cold else RECENT_NAMES[family]).fullmatch(path.name)
         if not match:
             entries.append({'id': None, 'created_at': 0, 'terminal_at': None, 'name': path.name})
             continue
         entries.append({'id': match[2] if cold else match[3], 'created_at': int(match[1]) / 1000000,
                         'terminal_at': int(match[1] if cold else match[2]) / 1000000, 'name': path.name})
+        if not cold and family == 'requests':
+            entries[-1].update(action=match[4], status=match[5])
     return sorted(entries, key=lambda row: (row['created_at'], row['id'] or ''), reverse=True)
 
 
@@ -360,7 +367,7 @@ def recent_path(state, family, identifier):
         return None
     receipt = owned(state, key, family, identifier)
     name = receipt.get('recent_name')
-    match = RECENT_NAME.fullmatch(name) if isinstance(name, str) else None
+    match = RECENT_NAMES[family].fullmatch(name) if isinstance(name, str) else None
     if match is None or match[3] != identifier:
         return None
     path = root / ('recent-' + family) / name
