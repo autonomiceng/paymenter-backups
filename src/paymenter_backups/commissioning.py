@@ -1,7 +1,5 @@
 """Installation readiness only; no capture, delivery, writer locks or host changes."""
 import os
-import pathlib
-import stat
 import tempfile
 import time
 
@@ -50,20 +48,10 @@ def local_storage(state, envelope, prepare=False):
     from .engine import destination, space
     if not state.initialized:
         raise BackupError('installation-not-initialized')
-    if prepare:
-        path = destination(state, envelope)
-    else:
-        value = envelope['settings'].get('local_path')
-        path = pathlib.Path(value) if value else state.root / 'backups'
-        if path.is_symlink() or path.resolve() == state.app or state.app in path.resolve().parents:
-            raise BackupError('destination-unsafe')
-        state.guard_location(path)
-        if not path.exists():
-            # Save makes the default folder. A chosen folder that is gone may be a lost disk.
-            raise BackupError('local-storage-not-ready' if value else 'backup-folder-not-created')
-    info = path.stat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise BackupError('destination-unsafe')
+    path = destination(state, envelope, create=prepare)
+    if not path.exists():
+        # Save makes the default folder. A chosen folder that is gone may be a lost disk.
+        raise BackupError('local-storage-not-ready' if envelope['settings'].get('local_path') else 'backup-folder-not-created')
     if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
         raise BackupError('local-storage-not-ready')
     space(state, envelope['settings'])
