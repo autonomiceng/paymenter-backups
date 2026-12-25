@@ -246,7 +246,13 @@ def set_config(args, state, changes):
         # switch, so a stopped Save leaves the old settings and keys or the new.
         name = None if credentials is None else bridge(args, "credentials-stage", credentials, lock_fd=credential_fd)["name"]
         values = {key: json.dumps(value) if isinstance(value, list) else value for key, value in settings.items()}
-        native_settings(args, state, values, (config_fd, tick_fd), actor, credentials_file=name)
+        try:
+            native_settings(args, state, values, (config_fd, tick_fd), actor, credentials_file=name)
+        except BackupError as refusal:
+            # A definite refusal named no file. Its keys go too, or a first Save's would be found as the only ones.
+            if name is not None and refusal.code != "config-write-outcome-unknown":
+                (state.root / name).unlink(missing_ok=True)
+            raise
         try:
             if name is not None:
                 remove_unnamed_credentials(state, name)

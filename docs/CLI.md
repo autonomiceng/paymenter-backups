@@ -64,9 +64,9 @@ refuse with `database-tls-unsupported`; don't remove a TLS requirement to get pa
 
 `config set`, the page's Save and `artisan backups:config-set` share one ten-second
 lock; `busy` means nothing was written. S3 keys go to a new private file, and the
-transaction that writes the changed rows also names that file, so a save that is
-refused or stopped keeps the old settings and keys. After the commit, key files no row
-names are deleted. Only the writer's checks before its transaction refuse for certain.
+transaction that writes the changed rows also names that file, so a stopped save leaves
+the old settings and keys or the new ones, never a mix. After the commit, key files no
+row names are deleted; a refused save deletes its own. Only the writer's checks before its transaction refuse for certain.
 Any later failure, including one after the commit, is `config-write-outcome-unknown`:
 check the current settings and repeat `config set` with the intended settings and keys.
 

@@ -373,7 +373,8 @@ class CoordinatedSaveTests(PrivateFixture):
             deadline = time.monotonic() + 15
             while not (self.state.root / 'paused').exists():
                 if owner.poll() is not None or time.monotonic() > deadline:
-                    self.fail('Save never reached ' + point + ': ' + owner.stderr.read().decode())
+                    owner.kill()
+                    self.fail('Save never reached ' + point + ': ' + owner.communicate(timeout=5)[1].decode())
                 time.sleep(0.02)
             self.assertEqual((self.state.root / 'paused').read_text(), point)
             owner.kill()
@@ -714,6 +715,7 @@ class CoordinatedSaveTests(PrivateFixture):
         before_schedule = (self.state.root / 'schedule.json').read_bytes()
         request_path = requests.path(self.state, item['request_id'])
         before_request = request_path.read_bytes()
+        before_keys = self.key_files()
         with patch.object(cli, 'native_settings', side_effect=BackupError('database-connection-invalid')):
             with self.assertRaisesRegex(BackupError, 'database-connection-invalid'):
                 cli.set_config(self.args, self.state, {'settings': {'database_schedule': 'daily'},
@@ -721,6 +723,7 @@ class CoordinatedSaveTests(PrivateFixture):
         self.assertEqual((self.state.root / 'schedule.json').read_bytes(), before_schedule)
         self.assertEqual(request_path.read_bytes(), before_request)
         self.assertEqual(self.credentials, {'access_key': 'fake-old', 'secret_key': 'fake-old'})
+        self.assertEqual(self.key_files(), before_keys)
 
 class NativeWriterContainmentTests(PrivateFixture):
     def setUp(self):

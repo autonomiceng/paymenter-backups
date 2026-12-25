@@ -85,8 +85,8 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
 3. **One Save, checked before writing.** Save checks every field and every entered
    secret group in one pass, so one response shows every problem, then runs the engine's
    `config check`, then writes only changed rows. The rows and the keys change in one
-   database transaction, so a Save that fails or stops keeps the old settings and keys
-   ([saving settings](CLI.md#saving-settings)).
+   database transaction, so a Save that fails or stops leaves the old settings and keys
+   or the new ones, never a mix ([saving settings](CLI.md#saving-settings)).
 4. **Secrets are write-only.** S3 keys and the passphrase are cleared on every response,
    including failed saves. Fields show and hide in the browser, so choosing an option
    never clears typed secrets; when a response does clear them, an inline note asks for
