@@ -12,7 +12,7 @@ from . import __version__
 from .artifacts import journal as artifact_journal, stream
 from .common import MODES, BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
-from .engine import capture, destination, export, plan, verify
+from .engine import capture, destination, export, plan, verifies_remotely, verify
 from .maintenance import recover
 from .presentation import overview, scheduler
 from .requests import cancel, create, list_requests, terminal_destination_test, tick, worker
@@ -548,7 +548,7 @@ def dispatch(args):
                 "maintenance": (state.app / "storage/framework/down").exists(), "requests": list_requests(state, history=False, unreadable=unreadable)}
     if command == "verify":
         item = artifact_journal(state, args.run_id)
-        envelope = load(args) if not item.get("local_complete") and item.get("remote_delivered") else None
+        envelope = load(args) if verifies_remotely(item) else None
         if args.record:
             if not state.initialized:
                 raise BackupError("installation-not-initialized")

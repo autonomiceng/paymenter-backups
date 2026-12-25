@@ -722,10 +722,15 @@ def check_archive(path, manifest):
     return True
 
 
+def verifies_remotely(journal):
+    """A backup kept only in S3 is verified there, which needs the remote configuration."""
+    return bool(not journal.get("local_complete") and journal.get("remote_delivered") and not artifacts.deleted(journal))
+
+
 def verify(state, run_id, show=False, record=False, envelope=None):
     """Fully check one owned archive. record=True requires the caller's run lock."""
     journal = artifacts.journal(state, run_id)
-    if not journal.get("local_complete") and journal.get("remote_delivered") and not artifacts.deleted(journal):
+    if verifies_remotely(journal):
         if envelope is None:
             raise BackupError("remote-configuration-required")
         from .storage import checked_remote
