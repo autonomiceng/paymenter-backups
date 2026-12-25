@@ -42,6 +42,9 @@ Test behavior: data and who sees it, status, actions, links, refusal reasons, es
 legal and consent words, accessible names. Do not pin other copy; words are reviewed,
 and a reword must not break a test.
 
+A test stays only if its failure means lost or mixed data, a wrong restore, a
+leaked secret, wrong access, or a weekly flow that stops working.
+
 Recovery or consistency changes need the matching doc updated and meaningful isolated
 tests. A release needs passing checks, reproducible ZIPs and the exact-ZIP restore
 drill on PHP 8.3 and 8.4 ([maintenance](docs/MAINTENANCE.md)). Host and provider

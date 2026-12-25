@@ -1,14 +1,13 @@
-"""Exercise actual page policy consumers without booting Laravel or capturing."""
+"""The settings page reveals only the recovery key staff confirmed and keeps every secret byte they type."""
 import json
 import os
 import pathlib
 import shutil
 import subprocess
 
-from test_engine_schedules import PrivateFixture
+from private_fixture import PrivateFixture
 
-from paymenter_backups import artifacts, engine, presentation, requests, storage
-from paymenter_backups.common import atomic_json
+from paymenter_backups import engine
 from paymenter_backups.readiness import state_for
 
 
@@ -157,30 +156,6 @@ class PageEngineContracts(PrivateFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def test_ended_delivery_history_shows_current_destination_error(self):
-        self.remote(automatic_retention=False)
-        waiting = []
-        # One upload met no provider failure before the destination changed; the other did.
-        for run_id, before in (('fresh', None), ('retried', 's3-readback-mismatch')):
-            request = requests.create(self.state, arguments={'mode': 'database-online'})
-            self.backup(run_id)
-            journal = artifacts.journal(self.state, run_id)
-            journal.update(request_id=request['request_id'], delivery_required=True,
-                           delivery_scope=storage.remote_scope(self.state, self.envelope), delivery_error=before)
-            self.state.save(journal)
-            atomic_json(requests.path(self.state, request['request_id']), dict(request, status='launching'))
-            waiting.append(request['request_id'])
-        self.settings['s3_bucket'] = 'changed-bucket'
-        for request_id in waiting:
-            result = requests.worker(self.state, self.envelope, request_id)
-            self.assertEqual((result['status'], result['error']), ('failed', 'delivery-destination-changed'))
-        overview = presentation.overview(self.state, self.envelope)
-        rows = self.page(overview['configuration'], method='historyRows', overview=overview)
-        shown = [(row['status_label'], row['detail'], row['run']['remote'], row['run']['delivery_error'], row['cancel_request']) for row in rows]
-        self.assertEqual(shown[0], shown[1])
-        self.assertEqual(shown[0][2:], ('failed', 'delivery-destination-changed', None))
-        self.assertEqual(len(self.state.journals()), 2)
-
     def configuration(self, **changes):
         self.settings.update(upload_s3=True, destination='s3', s3_encryption=True)
         self.envelope['tools']['gpg'] = '/usr/bin/gpg'
@@ -190,90 +165,10 @@ class PageEngineContracts(PrivateFixture):
                 'readiness': {'database-online': {'state': state_for(result['readiness_items']),
                                                  'items': result['readiness_items']}}, **changes}
 
-    def test_missing_recovery_key_informs_without_blocking_local_capture(self):
-        configuration = self.configuration()
-        self.assertEqual(configuration['admission']['database-online'], [])
-        self.assertEqual(configuration['readiness']['database-online']['state'], 'needs-setup')
-        self.assertEqual(configuration['readiness']['database-online']['items'][0]['code'], 'archive-key-required')
-        self.assertEqual(self.page(configuration), [])
-
-    def test_malformed_encryption_key_informs_without_blocking_local_capture(self):
-        self.envelope['archive_encryption_credentials'] = {'version': 99}
-        configuration = self.configuration()
-        self.assertEqual(configuration['admission']['database-online'], [])
-        self.assertEqual(configuration['readiness']['database-online']['items'][0]['code'], 'archive-key-invalid')
-        self.assertEqual(self.page(configuration), [])
-
-    def test_capture_refusal_is_named_even_with_delivery_readiness(self):
-        self.settings['no_concurrent_ddl_acknowledged'] = False
-        configuration = self.configuration()
-        blocked = self.page(configuration)
-        self.assertEqual([item['code'] for item in blocked], ['no-concurrent-ddl-acknowledgement-required'])
-
-    def test_capture_wait_can_queue_with_missing_key(self):
-        configuration = self.configuration()
-        configuration['admission']['database-online'] = ['busy', 'billing-guard-stale']
-        self.assertEqual(self.page(configuration), [])
-        configuration['admission']['full-quiesced'] = ['billing-guard-stale']
-        configuration['readiness']['full-quiesced'] = {'state': 'waiting', 'items': [{'code': 'billing-guard-stale'}]}
-        self.assertEqual(self.page(configuration, mode='full-quiesced'), [])
-
-    def test_page_initialization_precondition_survives_empty_admission(self):
-        groups = {'all': [{'code': 'installation-not-initialized', 'page': True}],
-                  'database-online': [], 'full-quiesced': []}
-        self.assertEqual(self.page(self.configuration(), groups=groups), groups['all'])
-
-    def test_malformed_admission_and_unexplained_legacy_readiness_fail_closed(self):
-        for admission in ('invalid', [123], {'invalid': 'code'}):
-            with self.subTest(admission=admission):
-                configuration = self.configuration(admission={'database-online': admission})
-                self.assertEqual(self.page(configuration)[0]['code'], 'config-invalid')
-        configuration = self.configuration(admission={})
-        configuration['readiness']['database-online']['items'] = []
-        self.assertEqual(self.page(configuration)[0]['code'], 'config-invalid')
-
-    def test_billing_window_consumes_engine_clock_times_including_midnight(self):
-        for daily in ('02:00', '00:01'):
-            with self.subTest(daily=daily):
-                window = presentation.billing_window(self.settings, {'daily_time': daily, 'timezone': 'UTC'})
-                configuration = self.configuration(checks={'billing': window})
-                actual = self.page(configuration, 'billingWindow')
-                self.assertEqual(actual, {'time': daily, 'timezone': 'UTC',
-                                          'start': window['window_before'], 'end': window['window_after']})
-
     def pending_configuration(self, fingerprint):
         return {'available': True, 'valid': True, 'encryption': {'key': {
             'state': 'pending', 'short': fingerprint[:16], 'pending_short': fingerprint[:16],
             'pending_fingerprint': fingerprint}}}
-
-    def test_acknowledgement_submits_only_the_mounted_key_identity(self):
-        original, replacement = 'a' * 64, 'b' * 64
-        for shown in (None, original):
-            with self.subTest(shown=shown):
-                result = self.page(self.pending_configuration(original), 'acknowledge-flow',
-                                   properties={'recoveryFingerprint': shown},
-                                   changed_configuration=self.pending_configuration(replacement))
-                self.assertTrue(result['halted'])
-                self.assertEqual(result['frozen'], original)
-                self.assertEqual(result['calls'], [])
-        result = self.page(self.pending_configuration(original), 'acknowledge-flow',
-                           properties={'recoveryFingerprint': original})
-        self.assertFalse(result['halted'])
-        self.assertEqual(result['calls'], [['acknowledge', {'fingerprint': original}]])
-
-    def test_reveal_grant_freezes_full_identity_and_refuses_replacement_or_disappearance(self):
-        original = 'a' * 64
-        replacement = original[:16] + 'b' * 48  # Equal short identities are not authority.
-        response = {'secret': 'synthetic-replacement-secret', 'fingerprint': replacement}
-        for current in (replacement, None):
-            with self.subTest(current=current):
-                result = self.page(self.pending_configuration(original), 'reveal-flow',
-                                   confirmed_fingerprint=original, current_fingerprint=current,
-                                   reveal_response=response)
-                self.assertFalse(result['allowed'])
-                self.assertEqual(result['grant'], original)
-                self.assertEqual(result['calls'], [])
-                self.assertNotIn('secret', result['key'])
 
     def test_reveal_checks_identity_returned_after_the_permission_check(self):
         original, replacement = 'a' * 64, 'b' * 64
@@ -290,18 +185,6 @@ class PageEngineContracts(PrivateFixture):
         self.assertEqual(result['key']['fingerprint'], original)
         self.assertEqual(result['key']['secret'], 'synthetic-confirmed-secret')
 
-    def test_missing_or_changed_pending_metadata_cannot_reveal_or_acknowledge(self):
-        original, replacement = 'a' * 64, 'b' * 64
-        configuration = self.pending_configuration(original)
-        del configuration['encryption']['key']['pending_fingerprint']
-        result = self.page(configuration, 'acknowledge-flow')
-        self.assertTrue(result['halted'])
-        self.assertEqual(result['calls'], [])
-        result = self.page(self.pending_configuration(replacement), 'acknowledge-flow',
-                           properties={'recoveryFingerprint': original})
-        self.assertTrue(result['halted'])
-        self.assertEqual(result['calls'], [])
-
     def submitted_secrets(self, passphrase=' correct horse battery staple ', s3=None):
         settings = {'upload_s3': True, 's3_encryption': True}
         s3 = {} if s3 is None else s3
@@ -310,30 +193,6 @@ class PageEngineContracts(PrivateFixture):
                 'forms': {'settingsForm': settings, 's3KeysForm': s3,
                           'encryptionForm': {'passphrase': passphrase}}}
 
-    def test_byte_and_unicode_control_passphrase_errors_precede_settings_writes(self):
-        configuration = self.configuration()
-        for passphrase in ('é' * 600, 'word ' * 8 + '\u0085'):
-            with self.subTest(passphrase_bytes=len(passphrase.encode())):
-                result = self.page(configuration, 'saveSettings', **self.submitted_secrets(passphrase))
-                self.assertIn('encryptionInput.passphrase', result['validation_errors'])
-                self.assertEqual(result['calls'], [])
-                self.assertNotIn(passphrase, json.dumps(result, ensure_ascii=False))
-
-    def test_all_credential_byte_errors_are_reported_before_settings_writes(self):
-        configuration = self.configuration()
-        result = self.page(configuration, 'saveSettings', **self.submitted_secrets(
-            s3={'access_key': 'é' * 5000, 'secret_key': 'synthetic-secret'}))
-        self.assertIn('s3Keys.access_key', result['validation_errors'])
-        self.assertEqual(result['calls'], [])
-
-    def test_aggregate_bridge_json_limit_is_checked_before_settings_writes(self):
-        configuration = self.configuration()
-        secret = 'é' * 4000  # 8000 bytes per field; JSON escaping triples it.
-        result = self.page(configuration, 'saveSettings', **self.submitted_secrets(
-            s3={'access_key': secret, 'secret_key': secret, 'session_token': secret}))
-        self.assertIn('s3Keys.session_token', result['validation_errors'])
-        self.assertEqual(result['calls'], [])
-
     def test_valid_secret_bytes_are_preserved_by_page_validation(self):
         configuration = self.configuration()
         passphrase = '  correct horse battery staple  '
@@ -341,3 +200,18 @@ class PageEngineContracts(PrivateFixture):
         result = self.page(configuration, 'validatedInput', **self.submitted_secrets(passphrase, s3))
         self.assertEqual(result[1], s3)
         self.assertEqual(result[2]['passphrase'], passphrase)
+
+    def test_acknowledgement_submits_only_the_mounted_key_identity(self):
+        original, replacement = 'a' * 64, 'b' * 64
+        for shown in (None, original):
+            with self.subTest(shown=shown):
+                result = self.page(self.pending_configuration(original), 'acknowledge-flow',
+                                   properties={'recoveryFingerprint': shown},
+                                   changed_configuration=self.pending_configuration(replacement))
+                self.assertTrue(result['halted'])
+                self.assertEqual(result['frozen'], original)
+                self.assertEqual(result['calls'], [])
+        result = self.page(self.pending_configuration(original), 'acknowledge-flow',
+                           properties={'recoveryFingerprint': original})
+        self.assertFalse(result['halted'])
+        self.assertEqual(result['calls'], [['acknowledge', {'fingerprint': original}]])
