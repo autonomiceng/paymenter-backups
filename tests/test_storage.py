@@ -287,22 +287,33 @@ class S3ProtocolTests(unittest.TestCase):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])
             retention(fixture.state, fixture.envelope, True)
-            # A killed worker records nothing after publishing and cleans up nothing.
-            with patch("paymenter_backups.retrieval.record_local_copy", side_effect=BackupError("stopped")), \
-                    patch("paymenter_backups.retrieval.cleanup_retrieve_work"):
-                with self.assertRaisesRegex(BackupError, "stopped"):
-                    retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])
-            pending = artifacts.journal(fixture.state, first["run_id"])
-            archive = pathlib.Path(pending["archive_path"])
-            self.assertFalse(pending["local_complete"])
-            self.assertTrue(archive.exists())
-            self.trace.clear()
-            result = retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])
-            self.assertTrue(any(verb == "GET" for verb, _, _, _ in self.trace))
-        self.assertTrue(result["retrieved"])
-        self.assertNotIn("retrieve_work", artifacts.journal(fixture.state, first["run_id"]))
-        self.assertEqual(sorted(path.name for path in archive.parent.iterdir() if first["run_id"] in path.name or ".remote-" in path.name),
-                         sorted((archive.name, pathlib.Path(pending["manifest_path"]).name)))
+            before = json.dumps(artifacts.journal(fixture.state, first["run_id"]))
+            unlink = os.unlink
+
+            def stop_before_work_names_go(path, **options):
+                if str(path).startswith(".remote-"):
+                    raise BackupError("stopped")
+                unlink(path, **options)
+            # A killed worker cleans up nothing: its work names are still there, or only the local copy isn't recorded.
+            for name, stop in (("os.unlink", stop_before_work_names_go), ("record_local_copy", BackupError("stopped"))):
+                with self.subTest(stop=name):
+                    fixture.state.save(json.loads(before))
+                    with patch("paymenter_backups.retrieval." + name, side_effect=stop), \
+                            patch("paymenter_backups.retrieval.cleanup_retrieve_work"):
+                        with self.assertRaisesRegex(BackupError, "stopped"):
+                            retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])
+                    pending = artifacts.journal(fixture.state, first["run_id"])
+                    archive = pathlib.Path(pending["archive_path"])
+                    self.assertFalse(pending["local_complete"])
+                    self.assertTrue(archive.exists())
+                    self.trace.clear()
+                    self.assertTrue(retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])["retrieved"])
+                    self.assertTrue(any(verb == "GET" for verb, _, _, _ in self.trace))
+                    self.assertNotIn("retrieve_work", artifacts.journal(fixture.state, first["run_id"]))
+                    copies = [path for path in archive.parent.iterdir() if first["run_id"] in path.name or ".remote-" in path.name]
+                    self.assertEqual(sorted(path.name for path in copies), sorted((archive.name, pathlib.Path(pending["manifest_path"]).name)))
+                    for path in copies:
+                        path.unlink()
 
     def test_retrieval_retry_reclaims_only_its_recorded_abandoned_spool(self):
         from paymenter_backups import artifacts, retrieval

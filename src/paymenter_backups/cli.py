@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import os
 import pathlib
@@ -6,11 +7,10 @@ import re
 import subprocess
 import sys
 import time
-import uuid
 
 from . import __version__
 from .artifacts import journal as artifact_journal, stream
-from .common import MODES, BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
+from .common import MODES, BackupError, State, atomic_json, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
 from .engine import capture, destination, destination_location, export, plan, verifies_remotely, verify
 from .maintenance import recover
@@ -20,17 +20,6 @@ from .native_writer import run as run_native_writer
 from .retention import delete_plan, delete_run, retention
 from .retrieval import retrieve, retrieve_plan
 from .storage import clean_environment, deliver
-
-
-WRITER_REFUSAL_CODES = frozenset({
-    "application-unavailable", "archive-key-change-busy", "billing-settings-unreadable",
-    "config-changed", "credentials-invalid", "credentials-unreadable",
-    "framework-store-context-invalid", "database-connection-failed", "database-connection-invalid", "database-driver-unsupported",
-    "database-pdo-driver-unavailable", "database-prefix-unsupported", "database-tls-unsupported",
-    "document-roots-invalid", "extension-uninstalled", "installation-mismatch", "installation-missing",
-    "native-secret-row-refused", "private-file-invalid",
-    "private-pipe-required", "private-root-invalid", "private-root-unavailable", "unsupported-database",
-})
 
 
 def native_writer_cause(stderr, stdout=b""):
@@ -152,15 +141,13 @@ def parser():
     return result
 
 
-def native_settings(args, state, values, descriptors, actor=None, restore=False, finalize=False):
-    """Audited native rows; inherited flocks prove the coordinator owns publication."""
+def native_settings(args, state, values, descriptors, actor=None, credentials_file=None):
+    """Audited native rows in one transaction; inherited flocks prove the coordinator owns publication."""
     command = [args.php, str(state.app / "artisan"), "backups:config-set", "--defer-init",
                "--config-lock-fd=" + str(descriptors[0]), "--tick-lock-fd=" + str(descriptors[1]),
                "--coordination-root=" + str(state.root)]
-    if restore:
-        command.append("--restore")
-    if finalize:
-        command.append("--finalize")
+    if credentials_file is not None:
+        command.append("--credentials-file=" + credentials_file)
     if actor is not None:
         command.append("--actor=" + str(actor))
     try:
@@ -190,10 +177,12 @@ def native_settings(args, state, values, descriptors, actor=None, restore=False,
                 field = None
             if cause == "command-not-registered":
                 raise BackupError("command-not-registered", detail={"writer_cause": cause})
-            if code in WRITER_REFUSAL_CODES and (finalize or code in {"database-connection-invalid", "database-driver-unsupported"}):
-                raise BackupError(code, field=field, detail={"writer_cause": cause})
-            raise BackupError("config-write-failed" if code == "config-coordination-required" else "config-write-outcome-unknown",
-                              field=field, detail={"writer_cause": cause})
+            # The writer answers config-write-outcome-unknown from its transaction on, so any
+            # other refusal came from its checks before it and wrote nothing.
+            if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", code):
+                raise BackupError("config-write-failed" if code == "config-coordination-required" else code,
+                                  field=field, detail={"writer_cause": cause})
+            raise BackupError("config-write-outcome-unknown", field=field, detail={"writer_cause": cause})
         output = json.loads(result.stdout)
         if not isinstance(output, dict) or output.get("ok") is not True:
             raise ValueError()
@@ -202,82 +191,6 @@ def native_settings(args, state, values, descriptors, actor=None, restore=False,
         raise BackupError("config-write-outcome-unknown", detail={"writer_cause": "writer-timeout"}) from None
     except (OSError, ValueError):
         raise BackupError("config-write-outcome-unknown", detail={"writer_cause": "writer-process-failed"}) from None
-
-
-def finish_config_save(state):
-    path = state.root / "config-save.json"
-    intent = configuration_file_snapshot(path)
-    path.unlink(missing_ok=True)
-    try:
-        descriptor = os.open(state.root, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-    except OSError:
-        if intent is not None:
-            restore_configuration_file(path, intent)
-        raise
-
-
-def retain_writer_cause(path, cause):
-    cause = safe_writer_cause(cause, fields=DEFAULTS)
-    if cause is None or not path.exists():
-        return
-    try:
-        private_file(path)
-        pending = read_json(path)
-        if (not isinstance(pending, dict) or pending.get("schema_version") != 1
-                or type(pending.get("s3_requested")) is not bool):
-            return
-        pending["writer_cause"] = cause
-        atomic_json(path, pending)
-    except (BackupError, OSError):
-        # A diagnostic must not change whether the durable uncertainty guard remains.
-        return
-
-
-def read_config_save_intent(path):
-    """Read a pending Save intent without weakening its private-file boundary."""
-    private_file(path)
-    try:
-        intent = read_json(path)
-    except BackupError as failure:
-        if failure.code != "state-unreadable":
-            raise
-        raise BackupError("config-save-outcome-unknown") from None
-    if not isinstance(intent, dict):
-        raise BackupError("config-save-outcome-unknown")
-    return intent
-
-
-def configuration_file_snapshot(path):
-    if path.exists() or path.is_symlink():
-        private_file(path)
-        return path.read_bytes()
-    return None
-
-
-def restore_configuration_file(path, snapshot):
-    """Restore exact private bytes/existence, with durable publication under locks."""
-    if snapshot is None:
-        path.unlink(missing_ok=True)
-    else:
-        temporary = path.parent / ("." + path.name + "." + uuid.uuid4().hex)
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(snapshot)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
-    descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def set_config(args, state, changes):
@@ -293,16 +206,18 @@ def set_config(args, state, changes):
     permitted = set(DEFAULTS) | {"private_root"}
     if set(settings) - permitted:
         raise BackupError("config-invalid")
-    # One deadline for both coordination locks. Neither native rows nor secrets
+    # One deadline for all coordination locks. Neither native rows nor secrets
     # are read for publication before the authoritative locked baseline.
     deadline = time.monotonic() + 10
-    with state.lock("config.lock", timeout=10) as config_fd, state.lock("tick.lock", timeout=max(0, deadline - time.monotonic())) as tick_fd:
-        descriptors = (config_fd, tick_fd)
+    def remaining():
+        return max(0, deadline - time.monotonic())
+    with state.lock("config.lock", timeout=10) as config_fd, state.lock("tick.lock", timeout=remaining()) as tick_fd, \
+            (state.lock("credentials.lock", timeout=remaining()) if credentials is not None else contextlib.nullcontext()) as credential_fd:
         original = bridge(args, "read-settings")
         if "private_root" in settings and pathlib.Path(settings["private_root"] or state.app.parent / "paymenter-backups-private").resolve() != state.root:
             raise BackupError("private-root-move-refused")
         envelope = proposed(args, state, original, settings)
-        from .commissioning import chosen_schedules, require_ready
+        from .commissioning import chosen_schedules, local_storage, require_ready
         kinds = chosen_schedules(original.get("settings", {}), envelope["settings"], settings)
         if kinds:
             # Current credentials are needed only when commissioning uploads.
@@ -316,120 +231,46 @@ def set_config(args, state, changes):
             require_ready(state, envelope, kinds)
         # Setup can be saved while schedules are Off. Actual capture still
         # rechecks billing windows and job locks when queued work runs.
-        if credentials is not None:
-            bridge(args, "credentials-check", credentials)
-        pending_path = state.root / "config-save.json"
-        previous_intent = configuration_file_snapshot(pending_path)
-        if previous_intent is not None:
-            pending = read_config_save_intent(pending_path)
-            if pending.get("s3_requested") and credentials is None:
-                raise BackupError("config-save-outcome-unknown")
-        derived_before = {state.root / name: configuration_file_snapshot(state.root / name)
-                          for name in ("schedule.json", "policy.json", "configuration-advisory.json")}
-        atomic_json(pending_path, {"schema_version": 1, "s3_requested": credentials is not None})
-        current_intent = pending_path.read_bytes()
-        receipt = {}
-        committed_credentials = False
-        credentials_attempted = False
+        State(state.app, state.root, initialize=True, extra_docroots=envelope["settings"]["extra_docroots"])
         local_storage_error = None
-        from .requests import _sync_schedule
         try:
-            values = {key: json.dumps(value) if isinstance(value, list) else value for key, value in settings.items()}
-            native = native_settings(args, state, values, descriptors, actor)
-            receipt, snapshot = native.get("receipt"), native.get("snapshot")
-            if not isinstance(receipt, dict) or not isinstance(snapshot, dict):
-                raise BackupError("config-write-outcome-unknown")
-            # Initialization/validation uses no credential read and holds the same
-            # coordination locks, so publication cannot expose an intermediate pair.
-            persisted = load(args, credential_free=True, coordinated=False)
-            if persisted["settings"] != envelope["settings"]:
-                raise BackupError("config-changed")
-            State(state.app, state.root, initialize=True, extra_docroots=persisted["settings"]["extra_docroots"])
-            state.apply_policy(persisted["settings"], write=True)
-            from .commissioning import local_storage
-            try:
-                local_storage(state, persisted, prepare=True)
-            except (BackupError, OSError) as failure:
-                if kinds:
-                    raise
-                # A storage problem must not prevent turning schedules Off or
-                # saving the repair. Report it after committing those settings.
-                local_storage_error = failure.code if isinstance(failure, BackupError) else "local-storage-not-ready"
-            if credentials is not None:
-                credentials_attempted = True
-                native_settings(args, state, {"snapshot": snapshot, "credentials": credentials}, descriptors, actor, finalize=True)
-                committed_credentials = True
-            _sync_schedule(state, persisted["settings"], time.time())
+            local_storage(state, envelope, prepare=True)
+        except (BackupError, OSError) as failure:
+            if kinds:
+                raise
+            # A storage problem must not prevent turning schedules Off or
+            # saving the repair. Report it with the saved settings.
+            local_storage_error = failure.code if isinstance(failure, BackupError) else "local-storage-not-ready"
+        # Nothing before the row transaction changes what workers read. New keys
+        # go to a file no row names yet; the transaction's row naming it is the
+        # switch, so a stopped Save leaves the old settings and keys or the new.
+        name = None if credentials is None else bridge(args, "credentials-stage", credentials, lock_fd=credential_fd)["name"]
+        values = {key: json.dumps(value) if isinstance(value, list) else value for key, value in settings.items()}
+        native_settings(args, state, values, (config_fd, tick_fd), actor, credentials_file=name)
+        try:
+            if name is not None:
+                remove_unnamed_credentials(state, name)
+            state.apply_policy(envelope["settings"], write=True)
+            from .requests import _sync_schedule
+            _sync_schedule(state, envelope["settings"], time.time())
             atomic_json(state.root / "configuration-advisory.json", {"schema_version": 1, "checked_at": time.time(), "valid": True})
-            finish_config_save(state)
-        except (BackupError, OSError) as error:
-            failure = error if isinstance(error, BackupError) else BackupError("config-save-failed")
-            writer_cause = failure.detail.get("writer_cause")
-
-            def partial(result):
-                if isinstance(writer_cause, str):
-                    result["writer_cause"] = writer_cause
-                    retain_writer_cause(pending_path, writer_cause)
-                if failure.field is not None:
-                    result["field"] = failure.field
-                return result
-
-            if failure.code == "config-write-outcome-unknown" or credentials_attempted and not committed_credentials and failure.code not in WRITER_REFUSAL_CODES:
-                # A child may have committed before timing out or losing stdout.
-                # Keep the guard durable: workers refuse either possibly mixed
-                # pair until a later complete Save supplies the uncertain groups.
-                return partial({"updated": False, "credentials_updated": False,
-                                "partial": True, "error": "config-save-outcome-unknown", "settings_restored": False, "outcome_unknown": True})
-            if committed_credentials:
-                # Credentials are durably committed. Restoring destination rows
-                # would publish an old destination/new-key pair instead.
-                try:
-                    finish_config_save(state)
-                except OSError:
-                    return partial({"updated": True, "credentials_updated": credentials is not None,
-                                    "partial": True, "error": "config-save-outcome-unknown", "outcome_unknown": True})
-                return partial({"updated": True, "credentials_updated": credentials is not None,
-                                "partial": True, "error": failure.code, "settings_restored": False})
-            try:
-                # Cleanup may unlink the intent before directory fsync fails.
-                # Reestablish it before rollback, which can itself fail.
-                if not pending_path.exists():
-                    restore_configuration_file(pending_path, previous_intent or current_intent)
-                skipped = native_settings(args, state, receipt, descriptors, actor, restore=True).get("skipped", []) if receipt else []
-                restored = load(args, credential_free=True, coordinated=False)
-                baseline = {**DEFAULTS, **original.get("settings", {})}
-                try:
-                    normalize(baseline)
-                except BackupError:
-                    baseline = None
-                concurrent_changes = restored["settings"] != baseline
-                for path, snapshot in derived_before.items():
-                    restore_configuration_file(path, snapshot)
-                state.apply_policy(restored["settings"], write=concurrent_changes)
-                if concurrent_changes:
-                    _sync_schedule(state, restored["settings"], time.time())
-                if previous_intent is not None:
-                    # A definite refusal in this attempt cannot establish what
-                    # an earlier writer committed. Only confirmed replacement
-                    # of every uncertain namespace resolves the earlier guard.
-                    restore_configuration_file(pending_path, previous_intent)
-                else:
-                    finish_config_save(state)
-            except (BackupError, OSError):
-                try:
-                    if not pending_path.exists():
-                        restore_configuration_file(pending_path, previous_intent or current_intent)
-                except OSError:
-                    return partial({"updated": False, "credentials_updated": False,
-                                    "partial": True, "error": "config-save-outcome-unknown", "settings_restored": False, "outcome_unknown": True})
-                return partial({"updated": False, "credentials_updated": False,
-                                "partial": True, "error": failure.code, "settings_restored": False})
-            if skipped:
-                return partial({"updated": False, "credentials_updated": False,
-                                "partial": True, "error": failure.code, "settings_restored": False, "concurrent_settings_preserved": True})
-            raise failure
+        except Exception as failure:
+            # The rows committed; staff see this as a Save to check, never as one not made.
+            raise BackupError("config-write-outcome-unknown") from failure
     return {"updated": True, "credentials_updated": credentials is not None,
             **({"local_storage_error": local_storage_error} if local_storage_error else {})}
+
+
+def remove_unnamed_credentials(state, name):
+    """After the switch, delete key files no row names: the old one and any a stopped Save left."""
+    for path in state.root.iterdir():
+        if path.name != name and re.fullmatch(r"credentials(-[0-9a-f]{32})?\.json", path.name):
+            path.unlink()
+    descriptor = os.open(state.root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def with_history(state, family, args, records, unreadable):
@@ -478,8 +319,6 @@ def dispatch(args):
     if command == "init":
         deadline = time.monotonic() + 10
         with state.lock("config.lock", timeout=10), state.lock("tick.lock", timeout=max(0, deadline - time.monotonic())):
-            if (state.root / "config-save.json").exists():
-                raise BackupError("config-save-outcome-unknown")
             current = load(args, credential_free=True, coordinated=False)
             state.apply_policy(current["settings"], write=True)
             from .requests import _sync_schedule
@@ -495,21 +334,10 @@ def dispatch(args):
             return check(state, envelope, prepare=args.prepare)
     if command == "overview":
         envelope, error = None, None
-        pending_save, pending_writer_cause = False, None
         if not args.offline:
             try:
                 with state.lock("config.lock", timeout=10, create=state.initialized):
                     envelope = bridge(args)
-                    pending_path = state.root / "config-save.json"
-                    pending_save = pending_path.exists()
-                    if pending_save:
-                        try:
-                            pending_intent = read_config_save_intent(pending_path)
-                        except BackupError as failure:
-                            if failure.code != "config-save-outcome-unknown":
-                                raise
-                        else:
-                            pending_writer_cause = safe_writer_cause(pending_intent.get("writer_cause"), fields=DEFAULTS)
                 envelope["settings"] = {**DEFAULTS, **envelope.get("settings", {})}
                 normalize(envelope["settings"])
             except BackupError as failure:
@@ -521,10 +349,7 @@ def dispatch(args):
                 except BackupError as failure:
                     error = failure.code
                     envelope["validation_error"] = {"field": failure.field, "detail": failure.detail}
-                if pending_save:
-                    error = "config-save-outcome-unknown"
-                    envelope["validation_error"] = {"field": None, "detail": {}}
-        return overview(state, envelope, error, writer_cause=pending_writer_cause)
+        return overview(state, envelope, error)
     if command == "artifact-stream":
         return stream_artifact(state, args)
     if command == "history-page":

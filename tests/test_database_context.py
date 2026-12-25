@@ -77,7 +77,7 @@ class DatabaseContextTests(unittest.TestCase):
             with self.assertRaises(BackupError) as raised:
                 cli.native_settings(args, state, {"retention_keep_full": "seven"}, (11, 12), actor=9)
 
-        self.assertEqual(raised.exception.code, "config-write-outcome-unknown")
+        self.assertEqual(raised.exception.code, "config-invalid")
         self.assertEqual(raised.exception.field, "retention_keep_full")
         self.assertEqual(raised.exception.detail,
                          {"writer_cause": "validation:retention_keep_full:integer"})
@@ -126,7 +126,7 @@ class DatabaseContextTests(unittest.TestCase):
                 "'DB_PREFIX','DB_CHARSET','DB_COLLATION','DB_STRICT','DB_ENGINE','DB_PREFIX_INDEXES')]\n"
                 "if actual != expected or extras or os.environ.get('AWS_SECRET_ACCESS_KEY') or os.environ.get('MYSQL_PWD') "
                 "or data['_database_connection']['connection']['driver'] != 'mariadb': sys.exit(31)\n"
-                "print(json.dumps({'ok': True, 'receipt': {}, 'snapshot': {}}))\n"
+                "print(json.dumps({'ok': True}))\n"
             )
             args = cli.parser().parse_args([
                 "--app", str(app), "--private-root", str(private), "--database-connection-stdin", "config", "set",

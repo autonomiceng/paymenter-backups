@@ -6,6 +6,25 @@ use RuntimeException;
 /** Owner-private atomic state. No native rows or web-visible paths. */
 final class PrivateStore
 {
+    /** The row naming the S3 key file, and the names a Save gives that file. Without the row it is credentials.json. */
+    public const CREDENTIALS_ROW = 'credentials_file';
+    public const CREDENTIALS_FILE = '/^credentials-[0-9a-f]{32}\.json$/D';
+    public const KEY_FILES = '/^credentials(-[0-9a-f]{32})?\.json$/D';
+
+    /** A lock the coordinator holds and handed down as an open descriptor; the same flock, never a second one. */
+    public static function inheritedLock(string $root, string $name, mixed $fd)
+    {
+        if (!is_string($fd) || !ctype_digit($fd)) { throw new \RuntimeException('config-coordination-required'); }
+        $handle = @fopen('php://fd/' . $fd, 'r+b');
+        $info = $handle ? fstat($handle) : false;
+        $path = $root . '/' . $name;
+        $expected = !is_link($path) ? @stat($path) : false;
+        if (!$info || !$expected || $info['dev'] !== $expected['dev'] || $info['ino'] !== $expected['ino']
+            || ($info['mode'] & 0170000) !== 0100000 || ($info['mode'] & 0777) !== 0600 || $info['nlink'] !== 1 || $info['uid'] !== posix_geteuid()
+            || !flock($handle, LOCK_EX | LOCK_NB)) { throw new \RuntimeException('config-coordination-required'); }
+        return $handle;
+    }
+
     public static function defaultPath(string $app): string
     {
         return rtrim(dirname($app), '/') . '/paymenter-backups-private';

@@ -60,10 +60,10 @@ the scheduler and its locks is in [installation](INSTALL.md#scheduler-and-job-lo
   eight days of billing times in a private guard. Full backups, and database backups
   that take job locks, need a fresh matching guard; one older than 180 seconds refuses.
   `artisan backups:guard` refreshes it from a terminal.
-- No backup starts from `lock_timeout + capture_timeout + 30` seconds (full) or
-  `max(lock_timeout, 60) + capture_timeout + 30` seconds (database) before the billing
-  minute until 60 seconds after it, both widened by `billing_margin_seconds`. The 30
-  seconds cover stopping processes and releasing locks.
+- No backup that takes job locks starts from `lock_timeout + capture_timeout + 30`
+  seconds (full) or `max(lock_timeout, 60) + capture_timeout + 30` seconds (database)
+  before the billing minute until 60 seconds after it, both widened by
+  `billing_margin_seconds`. The 30 seconds cover stopping processes and releasing locks.
 - A database backup checks the billing window before taking locks and again after
   waiting. Its inventory and dump share `capture_timeout`; compression, hashing and
   upload come after the locks are released.

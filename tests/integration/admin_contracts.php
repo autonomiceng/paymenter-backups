@@ -93,8 +93,9 @@ try {
     $initialRows = rowValues($record);
     $root = Paymenter\Extensions\Others\Backups\Runtime::privateRoot();
     testCheck($root === $metadata['private_root'], 'Use this fixture\'s private folder');
-    $credentialFile = $root . '/credentials.json';
-    $originalCredentials = is_file($credentialFile) ? file_get_contents($credentialFile) : null;
+    // The key file is the one its row names, credentials.json without a row.
+    $credentialFile = fn () => $root . '/' . ($record->settings()->where('key', 'credentials_file')->value('value') ?? 'credentials.json');
+    $originalCredentials = is_file($credentialFile()) ? file_get_contents($credentialFile()) : null;
     $originalUrl = App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->value('value');
     $identity = file_get_contents($root . '/installation.json');
     $admin = App\Models\User::where('email', $metadata['admin_email'])->firstOrFail();
@@ -293,8 +294,8 @@ try {
             $results['invalid_existing_store_stays_locked_for_repair'] = true;
         } finally { chmod($freshRoot, 0700); }
         testCheck(file_get_contents($root . '/installation.json') === $identity, 'First-use save changed original installation identity');
-        testCheck(($originalCredentials === null && !file_exists($credentialFile))
-                    || ($originalCredentials !== null && file_get_contents($credentialFile) === $originalCredentials), 'First-use save changed original encrypted credentials');
+        testCheck(($originalCredentials === null && !file_exists($credentialFile()))
+                    || ($originalCredentials !== null && file_get_contents($credentialFile()) === $originalCredentials), 'First-use save changed original encrypted credentials');
         $results['unchanged_first_use_save_initializes_only_private_state'] = true;
         } finally {
             foreach (['private_root', 'extra_docroots', 'full_schedule', 'database_schedule', 'upload_s3'] as $key) {
@@ -363,75 +364,10 @@ try {
         testCheck(App\Models\Audit::count() > $auditBefore, 'Native audited setting write did not emit an audit');
         testCheck((int) App\Models\Audit::orderByDesc('id')->first()->user_id === (int) Illuminate\Support\Facades\Auth::id(),
                     'Coordinated native writer lost the authenticated audit actor');
-        $writer = Paymenter\Extensions\Others\Backups\SettingsWriter::class;
         $auditBeforeUnchanged = App\Models\Audit::count();
-        testCheck($writer::write($record, ['retention_keep_full' => (string) $desired]) === [],
-                    'Native writer returned a results for an unchanged row');
+        Paymenter\Extensions\Others\Backups\SettingsWriter::write($record, ['retention_keep_full' => (string) $desired]);
         testCheck(App\Models\Audit::count() === $auditBeforeUnchanged, 'Unchanged native row emitted a write audit');
-        $databaseBefore = $record->settings()->where('key', 'retention_keep_database')->value('value');
-        $gpgBefore = $record->settings()->where('key', 'gpg')->first();
-        $gpgAttributes = $gpgBefore?->getAttributes();
-        if ($gpgBefore) { $gpgBefore->delete(); }
-        try {
-            $nativeReceipt = $writer::write($record, ['retention_keep_full' => (string) ($desired + 1),
-                'retention_keep_database' => (string) ((int) $databaseBefore + 1), 'gpg' => '/fixture/results-gpg']);
-            // A direct native-row writer does not take extension locks. Its
-            // later row publication must still survive our rollback.
-            $record->settings()->where('key', 'retention_keep_full')->first()->update(['value' => (string) ($desired + 2)]);
-            $auditsBeforeRestore = App\Models\Audit::count();
-            $skipped = $writer::restore($record, $nativeReceipt);
-            testCheck($skipped === ['retention_keep_full'], 'Native compare/restore did not distinguish a concurrent editor');
-            testCheck((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $desired + 2,
-                        'Native rollback overwrote a concurrent editor');
-            testCheck((string) $record->settings()->where('key', 'retention_keep_database')->value('value') === (string) $databaseBefore,
-                        'Native rollback failed to restore an unchanged published row');
-            testCheck(!$record->settings()->where('key', 'gpg')->exists(), 'Native rollback manufactured a formerly absent row');
-            testCheck(App\Models\Audit::count() > $auditsBeforeRestore, 'Native rollback bypassed Eloquent auditing');
-        } finally {
-            $writer::write($record, ['retention_keep_full' => (string) $desired]);
-            if ($gpgAttributes !== null) {
-                $record->settings()->updateOrCreate(['key' => 'gpg'], array_intersect_key($gpgAttributes, array_flip(['value', 'type', 'encrypted'])));
-            }
-        }
         $results['native_auditing'] = true;
-        $results['native_compare_restore_preserves_concurrent_and_absent_rows'] = true;
-        $snapshot = Illuminate\Support\Facades\DB::transaction(static fn () => $writer::snapshot($record));
-        $editor = null;
-        try {
-            $writer::finalize($record, $snapshot, function () use (&$editor, $base, $record, $desired) {
-                $script = <<<'PHP'
-require $argv[1] . '/vendor/autoload.php';
-$app = require $argv[1] . '/bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-$record = App\Models\Extension::findOrFail((int) $argv[2]);
-$row = $record->settings()->where('key', 'retention_keep_full')->firstOrFail();
-echo "editor-ready\n"; flush();
-$row->update(['value' => $argv[3]]);
-echo "editor-published\n";
-PHP;
-                $editor = new Symfony\Component\Process\Process([PHP_BINARY, '-r', $script, $base, (string) $record->id, (string) ($desired + 3)], $base);
-                $editor->setTimeout(10);
-                $editor->start();
-                $output = '';
-                $deadline = microtime(true) + 8;
-                while (!str_contains($output, 'editor-ready') && $editor->isRunning() && microtime(true) < $deadline) {
-                    $output .= $editor->getIncrementalOutput(); usleep(20000);
-                }
-                testCheck(str_contains($output, 'editor-ready'), 'Concurrent direct native-row writer did not reach its row update');
-                usleep(150000);
-                testCheck($editor->isRunning() && !str_contains($editor->getOutput(), 'editor-published'),
-                            'Native editor crossed the locked credential publication callback');
-            });
-            $editor->wait();
-            testCheck($editor->isSuccessful() && str_contains($editor->getOutput(), 'editor-published'),
-                        'Concurrent direct native-row writer did not resume after credential publication');
-            testCheck((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $desired + 3,
-                        'Concurrent direct native-row writer publication disappeared after finalization');
-        } finally {
-            if ($editor?->isRunning()) { $editor->stop(1); }
-            $writer::write($record, ['retention_keep_full' => (string) $desired]);
-        }
-        $results['direct_native_row_writer_waits_through_credential_publication_callback'] = true;
         }
 
         if (testPhase('credentials') || testPhase('root')) {
@@ -443,24 +379,23 @@ PHP;
         $s3 = ['settings.upload_s3' => true, 'settings.s3_bucket' => 'test-bucket', 'settings.s3_encryption' => false, 'settings.plaintext_offsite_acknowledged' => true];
         $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: [...$s3, 's3Keys' => $keys]);
         testSecretReset($page);
-        testCheck(is_file($credentialFile), 'S3 credentials were not saved');
-        testCheck(!str_contains(file_get_contents($credentialFile), 'TEST-SECRET-CANARY'), 'Credentials stored as plaintext');
-        $encrypted = file_get_contents($credentialFile);
+        testCheck(is_file($credentialFile()), 'S3 credentials were not saved');
+        testCheck(!str_contains(file_get_contents($credentialFile()), 'TEST-SECRET-CANARY'), 'Credentials stored as plaintext');
+        $encrypted = file_get_contents($credentialFile());
         $page->update(calls: [['method' => '$refresh', 'params' => []]], updates: ['s3Keys' => $keys]);
         testSecretReset($page);
         $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: ['s3Keys' => ['secret_key' => 'TEST-SECRET-CANARY-FAILURE']]);
         testSecretReset($page);
-        testCheck(file_get_contents($credentialFile) === $encrypted, 'Invalid key form changed saved keys');
+        testCheck(file_get_contents($credentialFile()) === $encrypted, 'Invalid key form changed saved keys');
         $results['encrypted_namespaces_and_secret_reset'] = true;
 
         // Unreadable stores must survive attempted replacement unchanged.
         $unreadable = json_decode($encrypted, true, 32, JSON_THROW_ON_ERROR);
         $unreadable['payload'] = 'unreadable-test-fixture';
-        Paymenter\Extensions\Others\Backups\PrivateStore::atomic($credentialFile, $unreadable);
-        $damaged = file_get_contents($credentialFile);
+        Paymenter\Extensions\Others\Backups\PrivateStore::atomic($credentialFile(), $unreadable);
+        $damaged = file_get_contents($credentialFile());
         $page = Livewire\Livewire::test($class);
         $beforeRefusal = rowValues($record);
-        testCheck(!is_file($root . '/config-save.json'), 'Unreadable-store scenario started with an earlier save guard');
         takeFixtureNotifications();
         $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: [
             'settings.retention_keep_full' => ((int) $beforeRefusal['retention_keep_full']) + 1,
@@ -475,10 +410,9 @@ PHP;
             'Unreadable store did not report complete Save refusal');
         testCheck(array_filter($refusalNotices, static fn ($n) => ($n['status'] ?? null) === 'success') === [], 'Unreadable-store refusal reported success');
         testCheck(rowValues($record) === $beforeRefusal, 'Unreadable-store refusal changed native settings');
-        testCheck(file_get_contents($credentialFile) === $damaged, 'Unreadable bound credentials were replaced');
-        testCheck(!is_file($root . '/config-save.json'), 'Definite unreadable-store refusal left an uncertain-save guard');
-        file_put_contents($credentialFile, $encrypted);
-        chmod($credentialFile, 0600);
+        testCheck(file_get_contents($credentialFile()) === $damaged, 'Unreadable bound credentials were replaced');
+        file_put_contents($credentialFile(), $encrypted);
+        chmod($credentialFile(), 0600);
         $results['unreadable_store_preserved'] = true;
         testCheck(!str_contains(json_encode(rowValues($record)), 'TEST-SECRET-CANARY'), 'Secret reached native settings');
         }
@@ -493,7 +427,7 @@ PHP;
         if ($effective !== $root) {
             testCheck(is_file($effective . '/installation.json') && file_get_contents($effective . '/installation.json') === $identity,
                         'Changing initialized private folder abandoned the installation UUID');
-            testCheck(is_file($effective . '/credentials.json') && file_get_contents($effective . '/credentials.json') === $encrypted,
+            testCheck(is_file($effective . '/' . basename($credentialFile())) && file_get_contents($effective . '/' . basename($credentialFile())) === $encrypted,
                         'Changing initialized private folder abandoned encrypted credentials');
         } else {
             testCheck(rowValues($record) === $before, 'Refused relocation partially changed native settings');
@@ -504,7 +438,7 @@ PHP;
         if (testPhase('repair')) {
         $currentPhase = 'repair';
         $defaults = Paymenter\Extensions\Others\Backups\Settings::DEFAULTS;
-        $credentialDigest = is_file($credentialFile) ? hash_file('sha256', $credentialFile) : null;
+        $credentialDigest = is_file($credentialFile()) ? hash_file('sha256', $credentialFile()) : null;
         $requestCount = count(glob($root . '/requests/*'));
         $runCount = count(glob($root . '/runs/*'));
         foreach (['retention_keep_full' => 'invalid-integer', 'automatic_retention' => 'invalid-boolean',
@@ -641,8 +575,8 @@ PHP;
         }
         $record->settings()->where('key', 'extra_docroots')->update(['value' => $initialRows['extra_docroots']]);
         testCheck(file_get_contents($root . '/installation.json') === $identity, 'Repair changed installation identity');
-        testCheck(($credentialDigest === null && !is_file($credentialFile))
-            || ($credentialDigest !== null && hash_file('sha256', $credentialFile) === $credentialDigest), 'Repair changed encrypted credentials');
+        testCheck(($credentialDigest === null && !is_file($credentialFile()))
+            || ($credentialDigest !== null && hash_file('sha256', $credentialFile()) === $credentialDigest), 'Repair changed encrypted credentials');
         testCheck(count(glob($root . '/requests/*')) === $requestCount && count(glob($root . '/runs/*')) === $runCount,
                     'Repair queued work or captured a backup');
         $results['malformed_native_rows_repaired_by_unchanged_visible_defaults'] = true;
@@ -651,7 +585,7 @@ PHP;
 
         if (testPhase('cli_config')) {
         $currentPhase = 'cli_config';
-        $credentialDigest = is_file($credentialFile) ? hash_file('sha256', $credentialFile) : null;
+        $credentialDigest = is_file($credentialFile()) ? hash_file('sha256', $credentialFile()) : null;
         $requestsBefore = count(glob($root . '/requests/*'));
         $runsBefore = count(glob($root . '/runs/*'));
         $desired = ((int) $record->settings()->where('key', 'retention_keep_full')->value('value')) + 1;
@@ -667,8 +601,8 @@ PHP;
         $advisory = json_decode(file_get_contents($root . '/configuration-advisory.json'), true, 16, JSON_THROW_ON_ERROR);
         testCheck(($advisory['valid'] ?? false) === true, 'Default native command no longer initializes and validates its advisory');
         testCheck(file_get_contents($root . '/installation.json') === $identity, 'Actual CLI configuration save changed installation identity');
-        testCheck(($credentialDigest === null && !is_file($credentialFile))
-            || ($credentialDigest !== null && hash_file('sha256', $credentialFile) === $credentialDigest), 'Actual CLI configuration save changed encrypted credentials');
+        testCheck(($credentialDigest === null && !is_file($credentialFile()))
+            || ($credentialDigest !== null && hash_file('sha256', $credentialFile()) === $credentialDigest), 'Actual CLI configuration save changed encrypted credentials');
         testCheck(count(glob($root . '/requests/*')) === $requestsBefore && count(glob($root . '/runs/*')) === $runsBefore,
                     'Actual CLI configuration save started backup work');
         $results['actual_python_native_configuration_save_completes_without_nested_lock'] = true;
@@ -978,8 +912,8 @@ JS;
         }
         App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => $originalUrl]);
         App\Providers\SettingsProvider::flushCache();
-        if ($originalCredentials === null) { @unlink($credentialFile); }
-        else { file_put_contents($credentialFile, $originalCredentials); chmod($credentialFile, 0600); }
+        if ($originalCredentials === null) { @unlink($credentialFile()); }
+        else { file_put_contents($credentialFile(), $originalCredentials); chmod($credentialFile(), 0600); }
         }
     }
     echo json_encode($results, JSON_THROW_ON_ERROR) . "\n";

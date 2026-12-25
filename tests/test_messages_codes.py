@@ -20,8 +20,8 @@ NON_ERRORS = {
     'history-maintain', 'history-page', 'recent-requests', 'recent-runs', 'request-keys', 'run-keys',
     # Incident states have their own staff mail copy in Messages::incidentMail.
     'backup-failed', 'backup-overdue', 'scheduler-stopped',
-    'archive-key-export', 'artifact-stream', 'credentials-check', 'credentials-rewrap',
-    'credentials-write', 'database-and-full-app-checkpoint', 'database-online',
+    'archive-key-export', 'artifact-stream', 'credentials-rewrap',
+    'credentials-stage', 'database-and-full-app-checkpoint', 'database-online',
     'delete-interrupted', 'destination-test', 'discard-pending', 'document-roots',
     'enabled-runtime', 'encryption-key', 'entering-maintenance', 'full-quiesced',
     'gpg-agent', 'agent-socket', 'keep-all', 'list-timers', 'list-unit-files', 'list-units', 'local-count',
@@ -173,16 +173,16 @@ echo json_encode([
         'credentials-unreadable',
         'credentials-unreadable'
     ),
+    \Paymenter\Extensions\Others\Backups\Messages\Codes::error('credentials-unreadable'),
 ], JSON_THROW_ON_ERROR);
 '''
         result = subprocess.run([PHP, '-r', script, str(ROOT / 'extension/Backups/Messages/Codes.php')],
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
-        self.assertEqual(json.loads(result.stdout), [
-            'Settings were not saved. Writer cause: busy.',
-            'Settings were not saved.',
-            'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep credentials.json. Replacing it can lose keys for earlier S3 backups.',
-        ])
+        with_cause, without_cause, same_cause, message = json.loads(result.stdout)
+        self.assertEqual([with_cause, without_cause], ['Settings were not saved. Writer cause: busy.', 'Settings were not saved.'])
+        # A cause that only repeats the code adds nothing to its message.
+        self.assertEqual(same_cause, message)
 
     def test_save_errors_keep_the_field_and_have_direct_repair_guidance(self):
         script = r'''
@@ -343,7 +343,6 @@ echo json_encode([
         self.assertIn("can't change that", legacy)
         self.assertNotIn('upload again', cipher + legacy)
         credential = messages['credentials-unreadable'][1]
-        self.assertIn('keep credentials.json', credential)
         self.assertIn('earlier S3 backups', credential)
 
 

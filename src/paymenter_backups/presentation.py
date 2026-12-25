@@ -10,8 +10,7 @@ import re
 import time
 
 from . import artifacts, retrieval
-from .common import MODES, BackupError, private_file, read_json, safe_writer_cause
-from .config import DEFAULTS
+from .common import MODES, BackupError, private_file, read_json
 from .engine import plan, storage_usage
 from .process import process_identity
 from .requests import ACTIVE, iter_evidence, list_requests, next_slot
@@ -163,15 +162,11 @@ def storage_test(state, envelope, binding):
     return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}
 
 
-def configuration(state, envelope, error=None, encryption_key_status=None, writer_cause=None, destination_binding=None,
+def configuration(state, envelope, error=None, encryption_key_status=None, destination_binding=None,
                   journals=None):
     """journals: every backup read just now. Without them each check reads its own, so an unreadable one refuses."""
-    writer_cause = safe_writer_cause(writer_cause, fields=DEFAULTS)
     if envelope is None:
-        result = {"available": False, "valid": False, "error": code(error) or "unknown"}
-        if writer_cause is not None:
-            result["writer_cause"] = writer_cause
-        return result
+        return {"available": False, "valid": False, "error": code(error) or "unknown"}
     settings = envelope["settings"]
     from .maintenance import web_origin
     from .tools import checks
@@ -194,8 +189,6 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
               "saved_keys": {"s3": bool((envelope.get("credentials") or {}).get("access_key") and (envelope.get("credentials") or {}).get("secret_key"))},
               "billing": {"time": (envelope.get("billing") or {}).get("daily_time"), "timezone": (envelope.get("billing") or {}).get("timezone")},
               "admission": {}}
-    if writer_cause is not None:
-        result["writer_cause"] = writer_cause
     validation = envelope.get("validation_error")
     field = validation.get("field") if isinstance(validation, dict) else None
     if isinstance(field, str) and field in settings:
@@ -358,7 +351,7 @@ def database_job_coordination(state):
     return {"state": "unknown", "checked_at": None, "error": None}
 
 
-def overview(state, envelope=None, error=None, writer_cause=None):
+def overview(state, envelope=None, error=None):
     unreadable = []
     journals = state.journals(unreadable=unreadable) if state.initialized else []
     readable = journals if state.initialized and not unreadable else None
@@ -388,7 +381,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
             "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
             "configuration": configuration(state, envelope, error, encryption_key_status=destination_binding.get("key_status"),
-                                            writer_cause=writer_cause, destination_binding=destination_binding,
+                                            destination_binding=destination_binding,
                                             journals=readable), "runs": runs,
             "last_good": last_good,
             "recent_runs": [{'run_id': row['id'], 'created_at': row['created_at']} for row in recent_index(state, 'runs') if row['id'] is not None] if state.initialized else [],

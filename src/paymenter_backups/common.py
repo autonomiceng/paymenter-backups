@@ -26,7 +26,7 @@ PREINSTALL_RUNTIME_FILES = frozenset({"identity.lock", "billing-guard.json"})
 WRITER_CAUSE_CODES = frozenset({
     "actor-login-failed", "actor-not-authorized", "archive-key-change-busy", "application-unavailable", "billing-settings-unreadable",
     "busy", "command-not-registered", "config-changed", "config-coordination-required", "config-save-incomplete",
-    "config-save-outcome-unknown", "config-write-failed", "config-write-outcome-unknown",
+    "config-write-failed", "config-write-outcome-unknown",
     "credentials-invalid", "credentials-unreadable", "document-roots-invalid", "extension-uninstalled",
     "installation-missing", "installation-mismatch", "native-secret-row-refused",
     "private-file-invalid", "private-pipe-required", "private-root-invalid", "private-root-unavailable",

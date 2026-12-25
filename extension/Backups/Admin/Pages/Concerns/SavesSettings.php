@@ -110,7 +110,7 @@ trait SavesSettings
         } catch (\Throwable $error) {
             $this->storedForm = null;
             $this->overviewCache = null;
-            $code = $error instanceof \RuntimeException ? $error->getMessage() : 'config-save-outcome-unknown';
+            $code = $error instanceof \RuntimeException ? $error->getMessage() : 'config-write-outcome-unknown';
             $cause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException
                 ? Runtime::safeWriterCause($error->cause) : null;
             if ($this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
@@ -118,11 +118,9 @@ trait SavesSettings
                 $this->overviewError = $code;
                 $this->overviewErrorCause = $cause;
             }
-            if (in_array($code, ['config-save-outcome-unknown', 'config-write-outcome-unknown'], true)) {
+            if ($code === 'config-write-outcome-unknown') {
                 Notification::make()->title('Save outcome unknown')->warning()
-                    ->body(Codes::withWriterCause(
-                        Codes::error('config-save-outcome-unknown'), $cause
-                    ))->send();
+                    ->body(Codes::withWriterCause(Codes::error($code), $cause))->send();
             } else {
                 $field = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException ? $error->field : null;
                 $this->refuseSettings($code, false, $field, $cause);
@@ -146,33 +144,9 @@ trait SavesSettings
             return;
         }
         if (($saved['credentials_updated'] ?? false) === true) { $this->secretsSaved['s3'] = true; }
-        if (($saved['updated'] ?? false) !== true) {
-            if ($this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
-            $writerCause = Runtime::safeWriterCause($saved['writer_cause'] ?? null);
-            if ($writerCause !== null) {
-                $this->overviewError = is_string($saved['error'] ?? null) ? $saved['error'] : 'config-save-outcome-unknown';
-                $this->overviewErrorCause = $writerCause;
-            }
-            $field = is_string($saved['field'] ?? null) && array_key_exists($saved['field'], Settings::LABELS)
-                ? $saved['field'] : null;
-            if ($field !== null) {
-                $this->addError('settings.' . $field, Codes::error('config-invalid'));
-                $this->dispatch('form-validation-error', livewireId: $this->getId());
-            }
-            Notification::make()->title('Save incomplete')->warning()
-                ->body(Codes::withWriterCause((($saved['outcome_unknown'] ?? false)
-                    ? Codes::error('config-save-outcome-unknown')
-                    : (($saved['concurrent_settings_preserved'] ?? false)
-                        ? 'Someone else changed settings at the same time, and those changes were kept. Keys you entered weren\'t saved. Open Settings again and check them before trying again.'
-                        : 'Some settings couldn\'t be restored, so backups are paused. Keys you entered weren\'t saved. Open Settings again, check them, enter the new keys and save.')), $writerCause))->send();
-            return;
-        }
         $problems = [];
         if (is_string($saved['local_storage_error'] ?? null)) {
             $problems[] = Codes::error($saved['local_storage_error']);
-        }
-        if ($saved['partial'] ?? false) {
-            $problems[] = 'Settings and keys were saved, but setup didn\'t finish: ' . Codes::error($saved['error'] ?? 'config-save-failed') . ' Check setup on the Backups tab.';
         }
         $created = false;
         if ($keySetup !== null) {
