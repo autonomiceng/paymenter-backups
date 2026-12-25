@@ -350,6 +350,17 @@ class SchedulerTests(PrivateFixture):
         changed = read_json(self.state.root / 'schedule.json')
         self.assertTrue(all(changed['kinds'][kind] != after['kinds'][kind] for kind in ('full', 'database')))
 
+    def test_a_schedule_file_from_an_older_version_starts_both_kinds_from_now(self):
+        self.enable()
+        target, now = self.state.root / 'schedule.json', instant('2026-10-02T00:00:00+00:00')
+        atomic_json(target, {'schema_version': 1, 'fingerprint': 'old', 'since': 1})
+        requests.sync_schedule(self.state, self.settings, now=now)
+        self.assertEqual({kind: item['since'] for kind, item in read_json(target)['kinds'].items()},
+                         {'full': now, 'database': now})
+        atomic_json(target, {'schema_version': 3, 'kinds': {}})
+        with self.assertRaises(BackupError):
+            requests.sync_schedule(self.state, self.settings, now=now)
+
     def test_edit_one_cancels_only_its_waiting_request(self):
         self.enable()
         at = instant('2026-10-02T03:00:00+00:00')

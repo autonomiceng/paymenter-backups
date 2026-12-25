@@ -375,7 +375,9 @@ def _sync_schedule(state, settings, now):
     if target.exists() or target.is_symlink():
         private_file(target)
         previous = read_json(target)
-        if not isinstance(previous, dict) or previous.get("schema_version") != 2:
+        if isinstance(previous, dict) and previous.get("schema_version") == 1:
+            previous = None  # Older versions kept one schedule for both kinds. Each kind starts from now.
+        elif not isinstance(previous, dict) or previous.get("schema_version") != 2:
             raise BackupError("private-state-permissions")
     old = previous.get("kinds", {}) if previous else {}
     result = {"schema_version": 2, "kinds": {}}
