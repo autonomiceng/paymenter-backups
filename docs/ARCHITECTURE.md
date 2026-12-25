@@ -128,9 +128,9 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 
 ## History
 
-- Finished requests and fully deleted runs move to recent history, then to cold
-  history after 13 calendar months, and are deleted three calendar years after they
-  finished (UTC). This never deletes a backup.
+- Finished requests and fully deleted runs move to history and are deleted 13
+  calendar months after they finished (UTC). An entry of a backup that still has a
+  copy or open work stays. This never deletes a backup.
 - Unfinished or unclear records stay active. The newest passing storage test stays
   active until a newer test passes.
 - Moves are crash-safe: a permanent receipt is fsynced before the rename, and request

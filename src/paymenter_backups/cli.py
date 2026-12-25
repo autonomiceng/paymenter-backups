@@ -100,7 +100,6 @@ def parser():
     sub.add_argument("family", choices=("runs", "requests"))
     sub.add_argument("--limit", type=int, default=30)
     sub.add_argument("--offset", type=int, default=0)
-    sub.add_argument("--cold", action="store_true")
     sub.add_argument("--ids", help="Comma-separated IDs within the selected history family")
     commands.add_parser("history-maintain", help="Apply local history retention without configuration or provider access")
     commands.add_parser("observe", help="Read independent scheduler and backup freshness checks")
@@ -531,8 +530,7 @@ def dispatch(args):
     if command == "history-page":
         from .history import recent_page
         from .presentation import run_entry, request_entry
-        page = recent_page(state, args.family, args.limit, args.offset, args.cold,
-                           args.ids.split(',') if args.ids else None)
+        page = recent_page(state, args.family, args.limit, args.offset, args.ids.split(',') if args.ids else None)
         page['items'] = [run_entry(state, item, set()) if args.family == 'runs' else request_entry(item) for item in page['items']]
         return page
     if command == "history-maintain":

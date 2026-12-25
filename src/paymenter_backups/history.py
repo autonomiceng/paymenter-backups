@@ -1,4 +1,4 @@
-"""Versioned cold history; replay keys remain outside expiring payloads."""
+"""Local history of finished work for a window; replay keys outlive the payloads that expire."""
 import calendar
 import datetime
 import hashlib
@@ -11,12 +11,13 @@ import time
 
 from .common import BackupError, atomic_json, digest, private_file, read_json
 
+# History shows finished work for this many calendar months.
+WINDOW_MONTHS = 13
 TERMINAL = frozenset({'complete', 'satisfied', 'cancelled', 'expired', 'skipped'})
 OPEN = frozenset({'pending', 'deferred', 'launching', 'running'})
 # A recent request's name also carries its action and status, so a search opens only the receipts it selects.
 RECENT_NAMES = {'runs': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json'),
                 'requests': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.([a-z-]{1,40})\.([a-z-]{1,40})\.json')}
-COLD_NAME = re.compile(r'([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json')
 INTENTS = ('delivery_intent', 'retrieve_work', 'local_delete_intent',
            'remote_delete_intent', 'retention_delete_intent', 'staging_removal_intent', 'multipart')
 
@@ -41,8 +42,8 @@ def layout(state, create=False):
         if create:
             sync(path.parent)
     root /= 'v1'
-    for family in ('requests', 'runs', 'request-keys', 'run-keys', 'recent-requests', 'recent-runs'):
-        if not directory(root / family, create) and not family.startswith('recent-'):
+    for family in ('request-keys', 'run-keys', 'recent-requests', 'recent-runs'):
+        if not directory(root / family, create):
             return None
         if create:
             # Retry also flushes entries left by an interrupted mkdir sequence.
@@ -171,36 +172,26 @@ def move(source, target):
     sync(source.parent)
 
 
-def archive(state, root, family, source, item, at, recent=False):
+def archive(state, root, family, source, item, at):
     identifier = item['request_id' if family == 'requests' else 'run_id']
-    name = f'{int(at * 1000000):020d}-{identifier}.json'
     selectors = f'.{item.get("action")}.{item.get("status")}' if family == 'requests' else ''
-    recent_name = f'{int(item["created_at"] * 1000000):020d}-{int(at * 1000000):020d}-{identifier}{selectors}.json'
-    if not RECENT_NAMES[family].fullmatch(recent_name):
+    name = f'{int(item["created_at"] * 1000000):020d}-{int(at * 1000000):020d}-{identifier}{selectors}.json'
+    if not RECENT_NAMES[family].fullmatch(name):
         raise BackupError('history-name-invalid')
     key_family = 'request-keys' if family == 'requests' else 'run-keys'
     key_path = root / key_family / (identifier + '.json')
     checksum = digest(source)
     receipt = {key: item[key] for key in ('request_id', 'run_id', 'action', 'status', 'slot', 'created_at') if key in item}
     receipt.update(schema_version=1, installation_uuid=state.uuid, terminal_at=int(at * 1000000) / 1000000,
-                   cold_name=name, sha256=checksum)
-    if recent:
-        receipt['recent_name'] = recent_name
+                   recent_name=name, sha256=checksum)
     if key_path.exists() or key_path.is_symlink():
-        previous = owned(state, key_path, family, identifier)
-        # Finish the published transition before applying today's cooling age.
-        recent = 'recent_name' in previous
-        if recent:
-            receipt['recent_name'] = recent_name
-        else:
-            receipt.pop('recent_name', None)
-        if previous != receipt:
+        # A crash can leave both a replay receipt and the active payload. The
+        # active payload still wins reads; the retry must match the receipt.
+        if owned(state, key_path, family, identifier) != receipt:
             raise BackupError('history-key-conflict')
     else:
-        # A crash can leave both a replay receipt and the active payload. The
-        # active payload still wins reads; retry honors the recorded destination.
         atomic_json(key_path, receipt)
-    target = root / ('recent-' + family if recent else family) / (recent_name if recent else name)
+    target = root / ('recent-' + family) / name
     if target.exists() or target.is_symlink():
         owned(state, target, family, identifier)
         if digest(target) != checksum:
@@ -212,28 +203,26 @@ def archive(state, root, family, source, item, at, recent=False):
         sync(source.parent.parent)
 
 
-def expire(state, root, before, report):
-    for family, key_family in (('requests', 'request-keys'), ('runs', 'run-keys')):
-        for path in sorted((root / family).iterdir()):
-            match = COLD_NAME.fullmatch(path.name)
-            if not match:
+def expire(state, root, before, requests, unknown_requests, report):
+    """Finished entries older than the window go. A backup's entry goes only while it still has no copy and no open work."""
+    for family in ('requests', 'runs'):
+        for entry in recent_index(state, family):
+            if entry['terminal_at'] is None:
                 report['damaged'].append({'family': family, 'id': None, 'code': 'history-name-invalid'})
                 continue
-            at, identifier = int(match[1]) / 1000000, match[2]
-            if at >= before:
+            if entry['terminal_at'] >= before or family == 'runs' and unknown_requests:
                 continue
             try:
-                owned(state, path, family, identifier)
-                receipt = owned(state, root / key_family / (identifier + '.json'), family, identifier)
-                if (receipt.get('cold_name') != path.name or receipt.get('terminal_at') != at
-                        or receipt.get('sha256') != digest(path)):
-                    raise BackupError('history-payload-conflict')
+                item = read_entry(state, family, entry)
+                if family == 'runs' and run_time(item, requests)[0] is None:
+                    continue
+                path = root / ('recent-' + family) / entry['name']
                 path.unlink()
                 sync(path.parent)
                 report['deleted'] += 1
             except (BackupError, OSError) as error:
-                report['damaged'].append({'family': family, 'id': identifier,
-                                          'code': error.code if isinstance(error, BackupError) else 'history-io-failed'})
+                report['damaged'].append({'family': family, 'id': entry['id'],
+                    'code': error.code if isinstance(error, BackupError) else 'history-io-failed'})
 
 
 def maintain(state, now=None):
@@ -288,13 +277,12 @@ def maintain(state, now=None):
                     try:
                         if family == 'runs' and {path.name for path in source.parent.iterdir()} != {'journal.json'}:
                             raise BackupError('run-work-remains')
-                        archive(state, root, family, source, item, at, recent=at >= cutoff(now, 13))
+                        archive(state, root, family, source, item, at)
                         report['archived'] += 1
                     except (BackupError, OSError) as error:
                         report['unclassified'].append({'family': family, 'id': identifier,
                             'code': error.code if isinstance(error, BackupError) else 'history-io-failed'})
-            cool(state, root, cutoff(now, 13), requests, unknown_requests, report)
-            expire(state, root, cutoff(now, 36), report)
+            expire(state, root, cutoff(now, WINDOW_MONTHS), requests, unknown_requests, report)
             atomic_json(state.root / 'history-maintenance.json', report)
             return report
     except BackupError as error:
@@ -303,45 +291,45 @@ def maintain(state, now=None):
         return None
 
 
-def recent_index(state, family, cold=False):
+def recent_index(state, family):
     if family not in ('runs', 'requests'):
         raise BackupError('history-family-invalid')
     root = layout(state)
     if root is None:
         return []
-    folder = root / (family if cold else 'recent-' + family)
+    folder = root / ('recent-' + family)
     if not folder.exists():
         return []
     entries = []
     for path in folder.iterdir():
-        match = (COLD_NAME if cold else RECENT_NAMES[family]).fullmatch(path.name)
+        match = RECENT_NAMES[family].fullmatch(path.name)
         if not match:
             entries.append({'id': None, 'created_at': 0, 'terminal_at': None, 'name': path.name})
             continue
-        entries.append({'id': match[2] if cold else match[3], 'created_at': int(match[1]) / 1000000,
-                        'terminal_at': int(match[1] if cold else match[2]) / 1000000, 'name': path.name})
-        if not cold and family == 'requests':
+        entries.append({'id': match[3], 'created_at': int(match[1]) / 1000000,
+                        'terminal_at': int(match[2]) / 1000000, 'name': path.name})
+        if family == 'requests':
             entries[-1].update(action=match[4], status=match[5])
     return sorted(entries, key=lambda row: (row['created_at'], row['id'] or ''), reverse=True)
 
 
-def read_entry(state, family, entry, cold=False):
+def read_entry(state, family, entry):
     if entry['id'] is None:
         raise BackupError('history-name-invalid')
     root = layout(state)
     identifier = entry['id']
     key_family = 'request-keys' if family == 'requests' else 'run-keys'
     receipt = owned(state, root / key_family / (identifier + '.json'), family, identifier)
-    path = root / (family if cold else 'recent-' + family) / entry['name']
-    if receipt.get('cold_name' if cold else 'recent_name') != path.name or not isinstance(receipt.get('sha256'), str):
+    path = root / ('recent-' + family) / entry['name']
+    if receipt.get('recent_name') != path.name or not isinstance(receipt.get('sha256'), str):
         raise BackupError('history-payload-conflict')
     return owned(state, path, family, identifier, checksum=receipt['sha256'])
 
 
-def recent_page(state, family, limit=30, offset=0, cold=False, ids=None):
+def recent_page(state, family, limit=30, offset=0, ids=None):
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise BackupError('history-page-invalid')
-    entries = recent_index(state, family, cold)
+    entries = recent_index(state, family)
     if ids is not None:
         if len(ids) > 100:
             raise BackupError('history-page-invalid')
@@ -351,7 +339,7 @@ def recent_page(state, family, limit=30, offset=0, cold=False, ids=None):
     result = {'items': [], 'errors': [], 'total': len(entries), 'offset': offset, 'limit': limit}
     for entry in entries[offset:offset + limit]:
         try:
-            result['items'].append(read_entry(state, family, entry, cold))
+            result['items'].append(read_entry(state, family, entry))
         except (BackupError, OSError) as error:
             result['errors'].append({'id': entry['id'], 'code': error.code if isinstance(error, BackupError) else 'history-io-failed'})
     return result
@@ -382,29 +370,6 @@ def recent_record(state, family, identifier):
     if path is None:
         return None
     return read_entry(state, family, {'id': identifier, 'name': path.name})
-
-
-def cool(state, root, before, requests, unknown_requests, report):
-    for family in ('requests', 'runs'):
-        for entry in recent_index(state, family):
-            if entry['terminal_at'] is None:
-                report['damaged'].append({'family': family, 'id': None, 'code': 'history-name-invalid'})
-                continue
-            if entry['terminal_at'] >= before:
-                continue
-            if family == 'runs' and unknown_requests:
-                continue
-            try:
-                item = read_entry(state, family, entry)
-                if family == 'runs' and run_time(item, requests)[0] is None:
-                    continue
-                target = root / family / (entry['name'].split('-', 2)[1] + '-' + entry['id'] + '.json')
-                if target.exists() or target.is_symlink():
-                    raise BackupError('history-payload-conflict')
-                move(root / ('recent-' + family) / entry['name'], target)
-            except (BackupError, OSError) as error:
-                report['damaged'].append({'family': family, 'id': entry['id'],
-                    'code': error.code if isinstance(error, BackupError) else 'history-io-failed'})
 
 
 def active_records(state, family, only=None, unreadable=None):
