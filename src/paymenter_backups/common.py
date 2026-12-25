@@ -68,10 +68,15 @@ def read_json(path):
         raise BackupError("state-unreadable") from None
 
 
+def json_bytes(value):
+    """The bytes atomic_json writes. Manifests are hashed, compared and uploaded as exactly these."""
+    return json.dumps(value, sort_keys=True, indent=2).encode() + b"\n"
+
+
 def atomic_json(path, value):
     path = pathlib.Path(path)
     temporary = path.parent / ("." + path.name + "." + uuid.uuid4().hex)
-    data = json.dumps(value, sort_keys=True, indent=2).encode() + b"\n"
+    data = json_bytes(value)
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as stream:

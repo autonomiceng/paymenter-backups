@@ -12,7 +12,7 @@ import time
 import uuid
 
 from . import artifacts, encryption, remote_artifacts
-from .common import BackupError, atomic_json, read_json
+from .common import BackupError, atomic_json, json_bytes, read_json
 from .engine import check_archive, verify
 
 # What unpacking says about bytes that are not the backup.
@@ -166,7 +166,7 @@ def observe_remote(state, envelope, item):
     else:
         manifest = owned_manifest(state, item)
         objects = {remote["archive_key"]: manifest["archive"],
-                   remote["manifest_key"]: remote_artifacts.digest(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")}
+                   remote["manifest_key"]: remote_artifacts.digest(json_bytes(manifest))}
     s3 = client(envelope)
     try:
         for key, expected in objects.items():
@@ -227,7 +227,7 @@ class RemoteReader:
 @contextlib.contextmanager
 def open_plaintext(s3, remote, manifest):
     """Yield the archive stream of an unencrypted copy once its manifest in S3 matches."""
-    expected = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+    expected = json_bytes(manifest)
     found = hash_or_missing(s3, remote["bucket"], remote["manifest_key"], artifacts.MANIFEST_LIMIT)
     if found != (hashlib.sha256(expected).hexdigest(), len(expected)):
         raise BackupError("remote-copy-missing" if found is None else "remote-copy-damaged")
@@ -358,7 +358,7 @@ def recover_legacy_delivery_source(state, item):
                 raise BackupError("artifact-location-invalid")
             descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
             with os.fdopen(descriptor, "wb") as output:
-                output.write(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")
+                output.write(json_bytes(manifest))
                 output.flush()
                 os.fsync(output.fileno())
             try:
@@ -469,7 +469,7 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
         bucket = envelope["settings"]["s3_bucket"]
         base = prefix(state, envelope)
         archive_key, manifest_key = base + run_id + ".tar.gz", base + run_id + ".manifest.json"
-        encoded = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+        encoded = json_bytes(manifest)
         target = {"bucket": bucket, "archive_key": archive_key, "manifest_key": manifest_key,
                   "scope": remote_scope(state, envelope)}
         proof = {"source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}

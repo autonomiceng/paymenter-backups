@@ -10,7 +10,7 @@ import json
 import time
 
 from . import artifacts, encryption, remote_artifacts, requests, storage
-from .common import BackupError, TRANSIENT_ERRORS, atomic_json
+from .common import BackupError, TRANSIENT_ERRORS, atomic_json, json_bytes
 from .engine import verify
 
 
@@ -103,7 +103,7 @@ def remove_remote(state, s3, bucket, base, item, manifest, intent_key, failure, 
         archive_hash = storage.hash_or_missing(s3, bucket, remote["archive_key"], manifest["archive"]["size"])
         if archive_hash is not None and archive_hash != (manifest["archive"]["sha256"], manifest["archive"]["size"]):
             raise BackupError(failure + "-remote-verification-failed")
-        encoded = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+        encoded = json_bytes(manifest)
         manifest_hash = storage.hash_or_missing(s3, bucket, remote["manifest_key"], len(encoded))
         if manifest_hash is not None and manifest_hash != (hashlib.sha256(encoded).hexdigest(), len(encoded)):
             raise BackupError(failure + "-remote-verification-failed")
