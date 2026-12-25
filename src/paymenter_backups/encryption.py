@@ -34,11 +34,16 @@ def validate_secret(secret):
     return encoded
 
 
-def fingerprint(secret, parameters):
+def parameters_valid(parameters):
+    """The nonsecret PBKDF2 identity a key records and every encrypted descriptor repeats."""
     import re
-    if (not isinstance(parameters, dict) or set(parameters) != {'scheme', 'salt', 'iterations', 'value'}
-            or parameters.get('scheme') != SCHEME or type(parameters.get('iterations')) is not int or parameters.get('iterations') != ITERATIONS
-            or not all(isinstance(parameters.get(name), str) and re.fullmatch('[0-9a-f]{64}', parameters[name]) for name in ('salt', 'value'))):
+    return (isinstance(parameters, dict) and set(parameters) == {'scheme', 'salt', 'iterations', 'value'}
+            and parameters['scheme'] == SCHEME and type(parameters['iterations']) is int and parameters['iterations'] == ITERATIONS
+            and all(isinstance(parameters[name], str) and re.fullmatch('[0-9a-f]{64}', parameters[name]) for name in ('salt', 'value')))
+
+
+def fingerprint(secret, parameters):
+    if not parameters_valid(parameters):
         raise BackupError('archive-key-invalid')
     value = hashlib.pbkdf2_hmac('sha256', validate_secret(secret),
                               b'paymenter-backups-key-fingerprint-v1\0' + bytes.fromhex(parameters['salt']),
@@ -199,7 +204,7 @@ def transform(envelope, source, secret, decrypt=False, maximum=None, budget_chec
             raise BackupError('archive-encryption-tool-unusable') from None
 
 
-def _transform(envelope, source, secret, decrypt=False, maximum=None, budget_check=None, timeout=None):
+def _transform(envelope, source, secret, decrypt, maximum, budget_check, timeout):
     """Yield bounded output and require successful exit/profile before completion.
 
     Consumers must withhold publication until iteration finishes. No stderr is
@@ -207,7 +212,7 @@ def _transform(envelope, source, secret, decrypt=False, maximum=None, budget_che
     """
     binary, agent = tool(envelope)
     secret_bytes = validate_secret(secret)
-    deadline = time.monotonic() + (envelope['settings'].get('capture_timeout', 300) if timeout is None else timeout)
+    deadline = time.monotonic() + timeout
     parent = os.getpid()
     with owned_home(agent, deadline) as home:
         phrase_read, phrase_write = os.pipe()
