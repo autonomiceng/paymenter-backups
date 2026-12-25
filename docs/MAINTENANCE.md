@@ -62,9 +62,8 @@ python tools/native_ui_fixture.py serve --release dist/first.zip --php /path/to/
 Use its `ui-fixture.json` work directory and URL with `tools/browser_ui_checks.mjs`
 (`--workroot`, `--base-url`, `--package-path /path/to/playwright`, `--phase all`,
 and `--allow-fixture-mutations`). Install Playwright and Chromium separately.
-Follow [UI-TESTING.md](UI-TESTING.md) for desktop/mobile, light/dark, keyboard,
-actual downloads, and queued actions. The browser fixture uses database-only
-captures and loopback S3. Stop it with
+Check desktop and 390 px phone widths, light and dark, keyboard order and a real
+download by eye. The browser fixture uses database-only captures and loopback S3. Stop it with
 `python tools/native_ui_fixture.py stop --work /path/to/ui-fixture`; verify
 `ui-closed.json` and owner-process exit before removing its files.
 
