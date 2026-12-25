@@ -357,9 +357,11 @@ class SchedulerTests(PrivateFixture):
         requests.sync_schedule(self.state, self.settings, now=now)
         self.assertEqual({kind: item['since'] for kind, item in read_json(target)['kinds'].items()},
                          {'full': now, 'database': now})
-        atomic_json(target, {'schema_version': 3, 'kinds': {}})
-        with self.assertRaises(BackupError):
-            requests.sync_schedule(self.state, self.settings, now=now)
+        for unreadable in ({'schema_version': 1}, {'schema_version': 3, 'kinds': {}}):
+            atomic_json(target, unreadable)
+            with self.assertRaises(BackupError):
+                requests.sync_schedule(self.state, self.settings, now=now)
+            self.assertEqual(read_json(target), unreadable)
 
     def test_edit_one_cancels_only_its_waiting_request(self):
         self.enable()
