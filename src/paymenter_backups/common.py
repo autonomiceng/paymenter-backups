@@ -19,6 +19,8 @@ class BackupError(Exception):
         super().__init__(code)
 
 
+# Each backup kind and the run mode that makes it, full first.
+MODES = {"full": "full-quiesced", "database": "database-online"}
 TRANSIENT_ERRORS = frozenset({"busy", "billing-guard-stale", "billing-window-protected", "job-lock-busy", "job-coordination-unverified"})
 PREINSTALL_RUNTIME_FILES = frozenset({"identity.lock", "billing-guard.json"})
 WRITER_CAUSE_CODES = frozenset({

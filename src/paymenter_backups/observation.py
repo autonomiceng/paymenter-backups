@@ -2,12 +2,11 @@
 import time
 
 from . import artifacts
-from .common import BackupError, private_file, read_json
+from .common import MODES, BackupError, private_file, read_json
 from .config import schedule_settings
 from .requests import CAPTURE_ATTEMPTS, iter_evidence, next_slot
 from .storage import scope_matches
 
-MODES = {"full": "full-quiesced", "database": "database-online"}
 TICK_GRACE = 5 * 60
 
 

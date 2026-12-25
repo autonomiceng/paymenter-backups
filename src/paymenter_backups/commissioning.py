@@ -3,7 +3,7 @@ import os
 import tempfile
 import time
 
-from .common import BackupError, TRANSIENT_ERRORS, private_file, read_json
+from .common import MODES, BackupError, TRANSIENT_ERRORS, private_file, read_json
 
 
 def chosen_schedules(original, proposed, changes):
@@ -127,7 +127,7 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
     # Unsent mail is told, but never stops a schedule.
     shared = [value['code'] for value in checks.values() if value['code'] not in (None, 'staff-mail-not-configured')]
     schedules = {}
-    for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
+    for kind, mode in MODES.items():
         try:
             proposed = dict(envelope, settings=dict(settings, mode=mode))
             if state.initialized:

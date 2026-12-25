@@ -10,7 +10,7 @@ import json
 import time
 
 from . import artifacts, encryption, remote_artifacts, requests, storage
-from .common import BackupError, TRANSIENT_ERRORS, atomic_json, json_bytes
+from .common import MODES, BackupError, TRANSIENT_ERRORS, atomic_json, json_bytes
 from .engine import verify
 
 
@@ -181,7 +181,7 @@ def available_runs(state):
 def recorded_mode(state, item):
     """Only agreement with the owned manifest can establish a retention kind."""
     mode = item.get('mode')
-    if mode not in ('full-quiesced', 'database-online'):
+    if mode not in MODES.values():
         return None
     try:
         return mode if storage.owned_manifest(state, item).get('mode') == mode else None
@@ -492,7 +492,7 @@ def _apply(state, envelope, execute, local_only):
                     skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': error.code})
             elif storage.scope_matches(state, envelope, item) and not artifacts.deleting(item):
                 staging.append(item['run_id'])
-    for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
+    for kind, mode in MODES.items():
         settings = dict(envelope['settings'], retention_keep=envelope['settings']['retention_keep_' + kind])
         for suffix in ('policy', 'keep', 'days'):
             settings['s3_retention_' + suffix] = settings['s3_retention_' + suffix + '_' + kind]

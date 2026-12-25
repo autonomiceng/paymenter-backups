@@ -7,13 +7,12 @@ import math
 import time
 import uuid
 
-from .common import BackupError, TRANSIENT_ERRORS, atomic_json, private_file, read_json
+from .common import MODES, BackupError, TRANSIENT_ERRORS, atomic_json, private_file, read_json
 from .process import detach, process_identity
 from .config import configured_timezone, schedule_settings
 
 ACTIONS = ("run", "verify", "deliver", "retrieve", "retention", "destination-test", "delete")
 ACTIVE = ("pending", "deferred", "launching", "running")
-MODES = ("full-quiesced", "database-online")
 CAPTURE_RETRY_ERRORS = frozenset({"child-failed", "child-timeout", "capture-timeout",
                                  "capture-interrupted", "capture-failed", "dump-empty", "extension-files-changed"})
 CAPTURE_ATTEMPTS = 3
@@ -68,7 +67,7 @@ def create(state, action="run", arguments=None, slot=None, scheduled_metadata=No
         raise BackupError("request-arguments-invalid")
     if set(arguments) - {"run_id", "execute", "mode", "actor", "location"}:
         raise BackupError("request-arguments-invalid")
-    if "mode" in arguments and (action != "run" or arguments["mode"] not in MODES):
+    if "mode" in arguments and (action != "run" or arguments["mode"] not in MODES.values()):
         raise BackupError("request-arguments-invalid")
     if "actor" in arguments and (type(arguments["actor"]) is not int or arguments["actor"] < 0):
         raise BackupError("request-arguments-invalid")
@@ -283,7 +282,7 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
         refresh_cache(state, envelope, now)
         epoch = _sync_schedule(state, settings, now)
         dues = {}
-        for kind, mode in (("full", "full-quiesced"), ("database", "database-online")):
+        for kind, mode in MODES.items():
             view = schedule_settings(settings, kind)
             current = epoch["kinds"][kind]
             due = []

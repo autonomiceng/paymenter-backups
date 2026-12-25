@@ -10,7 +10,7 @@ import uuid
 
 from . import __version__
 from .artifacts import journal as artifact_journal, stream
-from .common import BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
+from .common import MODES, BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
 from .engine import capture, export, plan, verify
 from .maintenance import recover
@@ -91,7 +91,7 @@ def parser():
     commands.add_parser("plan")
     sub = commands.add_parser("run")
     sub.add_argument("--execute", action="store_true")
-    sub.add_argument("--mode", choices=("full-quiesced", "database-online"))
+    sub.add_argument("--mode", choices=tuple(MODES.values()))
     sub = commands.add_parser("list")
     sub.add_argument("--limit", type=int, default=30)
     sub.add_argument("--offset", type=int, default=0)
