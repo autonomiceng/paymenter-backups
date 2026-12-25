@@ -12,7 +12,7 @@ from . import __version__
 from .artifacts import journal as artifact_journal, stream
 from .common import MODES, BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
-from .engine import capture, destination, export, plan, verifies_remotely, verify
+from .engine import capture, destination, destination_location, export, plan, verifies_remotely, verify
 from .maintenance import recover
 from .presentation import overview, scheduler
 from .requests import cancel, create, list_requests, terminal_destination_test, tick, worker
@@ -701,15 +701,21 @@ def check_config(args, state, changes):
 
 def proposed(args, state, original, settings):
     """The envelope a save of these settings would write, refused as the save refuses it."""
-    require_fresh_plaintext_ack(original.get("settings", {}), settings)
-    envelope = {**original, "settings": {**DEFAULTS, **original.get("settings", {}), **settings}}
+    from .commissioning import chosen_schedules
+    saved = original.get("settings", {})
+    require_fresh_plaintext_ack(saved, settings)
+    envelope = {**original, "settings": {**DEFAULTS, **saved, **settings}}
     normalize(envelope["settings"])
     override_tools(envelope, settings, getattr(args, "php", envelope.get("tools", {}).get("php", "/usr/bin/php")))
     validate(envelope)
     state.apply_policy(envelope["settings"])
-    if envelope["settings"]["local_path"]:
-        # Capture's own folder rule, checked before anything is saved.
+    path = envelope["settings"]["local_path"]
+    if path and (path != {**DEFAULTS, **saved}["local_path"] or chosen_schedules(saved, envelope["settings"], settings)):
+        # Capture's folder rule, for a new folder or a schedule this edit turns on or changes.
         destination(state, envelope, create=False)
+    elif path:
+        # A saved folder that went wrong stays an advisory, so schedules can still be turned Off.
+        destination_location(state, envelope["settings"])
     return envelope
 
 

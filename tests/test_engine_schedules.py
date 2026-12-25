@@ -173,6 +173,17 @@ class ConfigurationTests(PrivateFixture):
         cli.require_fresh_plaintext_ack(self.settings, {'s3_encryption': False, 'plaintext_offsite_acknowledged': True})
 
 
+    def test_config_check_turns_a_schedule_off_when_the_saved_folder_lost_its_permissions(self):
+        folder = self.base / 'backups'
+        folder.mkdir()
+        folder.chmod(0o755)
+        self.settings.update(local_path=str(folder), full_schedule='daily')
+        args = cli.parser().parse_args(['--app', str(self.app), '--private-root', str(self.state.root), '--php', '/usr/bin/php', 'init'])
+        with patch.object(cli, 'bridge', return_value=self.envelope), patch.object(tools, 'checks', side_effect=tool_reports):
+            self.assertTrue(cli.check_config(args, self.state, {'settings': {'full_schedule': 'off'}})['valid'])
+            with self.assertRaisesRegex(BackupError, 'destination-unsafe'):
+                cli.check_config(args, self.state, {'settings': {'database_schedule': 'hourly'}})
+
     def test_nonsecret_repair_can_replace_an_invalid_list_before_parsing(self):
         previous = {'job_lock_paths': 'invalid-json'}
         cli.require_fresh_plaintext_ack(previous, {'job_lock_paths': []})

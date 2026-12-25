@@ -130,14 +130,20 @@ def destination_path(state, settings):
     return pathlib.Path(value).absolute() if value else state.root / "backups"
 
 
-def destination(state, envelope, *, create=True):
-    path = destination_path(state, envelope["settings"])
-    if path.is_symlink():
-        raise BackupError("destination-unsafe")
-    path = path.resolve()
+def destination_location(state, settings):
+    """The resolved backup folder, refused inside Paymenter or a public web folder."""
+    path = destination_path(state, settings).resolve()
     if path == state.app or state.app in path.parents:
         raise BackupError("destination-unsafe")
     state.guard_location(path)
+    return path
+
+
+def destination(state, envelope, *, create=True):
+    """The folder capture writes to: outside Paymenter and web folders, never a link, private to the site user."""
+    if destination_path(state, envelope["settings"]).is_symlink():
+        raise BackupError("destination-unsafe")
+    path = destination_location(state, envelope["settings"])
     if create:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = path.resolve()
