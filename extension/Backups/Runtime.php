@@ -313,8 +313,8 @@ PYTHON;
                 false, $settings['extra_docroots'] ?? []);
         }
         $process = new Process($arguments, base_path(), self::safeEnvironment(), json_encode($input, JSON_THROW_ON_ERROR));
-        // Finite bridge/native phases and rollback can outlive the ordinary
-        // status timeout. A killed writer is an unknown outcome, never "not saved".
+        // Finite bridge and native phases can outlive the ordinary status
+        // timeout. A killed writer is an unknown outcome, never "not saved".
         $process->setTimeout(300);
         try { $process->run(); }
         catch (\Symfony\Component\Process\Exception\ProcessTimedOutException $error) {
@@ -329,14 +329,8 @@ PYTHON;
         }
         try { $result = json_decode($process->getOutput(), true, 32, JSON_THROW_ON_ERROR); }
         catch (\JsonException $error) { $result = null; }
-        if (!is_array($result) || !is_bool($result['updated'] ?? null)) {
+        if (!is_array($result) || ($result['updated'] ?? null) !== true) {
             self::writerFailed('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"writer-output-invalid"}}');
-        }
-        $cause = self::safeWriterCause($result['writer_cause'] ?? null);
-        if ($cause !== null) {
-            $result['writer_cause'] = $cause;
-            self::recordNativeWriterFailure(json_encode(['error' => $result['error'] ?? 'config-save-outcome-unknown',
-                'detail' => ['writer_cause' => $cause]], JSON_THROW_ON_ERROR));
         }
         return $result;
     }
@@ -356,20 +350,6 @@ PYTHON;
                 'framework_context' => $frameworkContext ?? FrameworkStores::capture(app('config')), 'payload' => $payload], JSON_THROW_ON_ERROR));
         $process->setTimeout($timeout);
         return $process;
-    }
-
-    /** Standalone secret edits use the same coordinator as combined Save. */
-    public static function publishCredentialsWhileLocked(array $input, string $root, ?array $frameworkContext = null): void
-    {
-        // Internal native finalizer owns both inherited flocks and native row
-        // locks. Read committed rows in the cold child; it writes only secrets.
-        $process = self::bridgeProcess(PHP_BINARY, 'credentials-write', $root, $input, 30,
-            FrameworkStores::validateContext($frameworkContext ?? FrameworkStores::capture(app('config'))));
-        try { $process->run(); }
-        catch (\Throwable $error) { throw new RuntimeException('config-save-outcome-unknown'); }
-        if (!$process->isSuccessful()) { throw new RuntimeException(self::errorCode($process->getErrorOutput(), 'config-save-outcome-unknown')); }
-        $result = json_decode($process->getOutput(), true);
-        if (($result['ok'] ?? false) !== true) { throw new RuntimeException('config-save-outcome-unknown'); }
     }
 
     /** Encryption setup returns only public metadata; secrets have dedicated paths below. */

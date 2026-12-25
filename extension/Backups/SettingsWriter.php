@@ -15,16 +15,6 @@ final class SettingsWriter
         return $snapshot;
     }
 
-    /** Native-editor writes cannot cross the snapshot comparison and secret publication. */
-    public static function finalize(\App\Models\Extension $record, array $expected, callable $publish): void
-    {
-        DB::transaction(function () use ($record, $expected, $publish) {
-            ksort($expected);
-            if (self::snapshot($record) !== $expected) { throw new \RuntimeException('config-changed'); }
-            $publish();
-        });
-    }
-
     /** Explicit bootstrap repair when the engine cannot start; never accepts secrets. */
     public static function repairBinaries(\App\Models\Extension $record, array $values, ?array $expected = null): void
     {
@@ -87,47 +77,25 @@ final class SettingsWriter
         }
     }
 
-    /** @param array<string, scalar> $values already validated string-form values */
-    public static function write(\App\Models\Extension $record, array $values): array
+    /** @param array<string, scalar> $values already validated string-form values; only changed rows are written */
+    public static function write(\App\Models\Extension $record, array $values): void
     {
         if (array_diff_key($values, Settings::DEFAULTS)) { throw new \RuntimeException('config-invalid'); }
-        return DB::transaction(function () use ($record, $values) {
-            $receipt = [];
+        DB::transaction(function () use ($record, $values) {
             foreach ($values as $key => $value) {
                 $row = $record->settings()->where('key', $key)->lockForUpdate()->first();
-                $before = $row?->getAttributes();
                 $attributes = ['value' => is_bool($value) ? ($value ? '1' : '0') : (string) $value,
                     'type' => 'string', 'encrypted' => false];
                 if ($row && (string) $row->value === $attributes['value'] && $row->type === $attributes['type'] && !(bool) $row->encrypted) { continue; }
-                $row = $record->settings()->updateOrCreate(['key' => $key], $attributes);
-                // SQL hydration normalizes attribute scalars (notably encrypted).
-                // Receipts must compare against the same persisted representation.
-                $receipt[$key] = ['before' => $before, 'after' => $row->refresh()->getAttributes()];
+                $record->settings()->updateOrCreate(['key' => $key], $attributes);
             }
-            return $receipt;
         });
     }
 
-    /** Restore only our unchanged published rows; the compare and write share a DB row lock. */
-    public static function restore(\App\Models\Extension $record, array $receipt): array
+    /** The row naming the S3 key file, written in the same transaction as the Save's other rows. */
+    public static function nameCredentials(\App\Models\Extension $record, string $name): void
     {
-        return DB::transaction(function () use ($record, $receipt) {
-            $skipped = [];
-            foreach ($receipt as $key => $entry) {
-                if (!array_key_exists($key, Settings::DEFAULTS) || !is_array($entry) || !is_array($entry['after'] ?? null)
-                    || !array_key_exists('before', $entry) || ($entry['before'] !== null && !is_array($entry['before']))) {
-                    throw new \RuntimeException('config-invalid');
-                }
-                $row = $record->settings()->where('key', $key)->lockForUpdate()->first();
-                if (!$row || $row->getAttributes() !== $entry['after']) { $skipped[] = $key; continue; }
-                if ($entry['before'] === null) { $row->delete(); }
-                else {
-                    $row->forceFill(array_intersect_key($entry['before'], array_flip(['value', 'type', 'encrypted'])));
-                    $row->save();
-                }
-            }
-            return $skipped;
-        });
+        $record->settings()->updateOrCreate(['key' => PrivateStore::CREDENTIALS_ROW], ['value' => $name, 'type' => 'string', 'encrypted' => false]);
     }
 
     /** Stored string form of a structured value. */

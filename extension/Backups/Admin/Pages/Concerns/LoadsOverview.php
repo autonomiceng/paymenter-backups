@@ -19,15 +19,7 @@ trait LoadsOverview
                 'configuration' => ['available' => false, 'valid' => false, 'error' => $this->overviewError], 'maintenance' => false, 'installation_uuid' => null];
         }
         try {
-            $overview = Runtime::command(['overview'], null, 20);
-            $configuration = $overview['configuration'] ?? [];
-            $cause = Runtime::safeWriterCause($configuration['writer_cause'] ?? null);
-            if ($cause !== null) {
-                $this->overviewError = is_string($configuration['error'] ?? null)
-                    ? $configuration['error'] : 'config-save-outcome-unknown';
-                $this->overviewErrorCause = $cause;
-            }
-            return $this->overviewCache = $overview;
+            return $this->overviewCache = Runtime::command(['overview'], null, 20);
         } catch (\Throwable $error) {
             $this->overviewError = $error instanceof \RuntimeException ? $error->getMessage() : 'engine-unavailable';
             $this->overviewErrorCause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException

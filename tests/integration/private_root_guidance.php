@@ -38,15 +38,13 @@ namespace Filament\Notifications {
 namespace Paymenter\Extensions\Others\Backups {
     final class Runtime
     {
-        public static string $failure = '';
         public static function privateRoot(): string { return PrivateStore::root(\base_path(), \App\Models\Extension::$rows['private_root'] ?: null); }
         public static function command(array $command, mixed ...$arguments): array { return ['initialized' => false]; }
         public static function saveConfiguration(mixed ...$arguments): array
         {
             chmod(PrivateStore::defaultPath(\base_path()), 0000);
             clearstatcache();
-            if (self::$failure === 'throw') { throw new \RuntimeException('private-root-invalid'); }
-            return ['updated' => false, 'error' => 'private-root-invalid'];
+            throw new \RuntimeException('private-root-invalid');
         }
         public static function safeWriterCause(mixed $cause): ?string { return null; }
     }
@@ -89,7 +87,6 @@ namespace {
         }
     }
     \App\Models\Extension::$rows = ['private_root' => $input['configured'], 'extra_docroots' => '[]'];
-    \Paymenter\Extensions\Others\Backups\Runtime::$failure = $input['failure'] ?? '';
     $page = new RootGuidancePage;
     if ($input['action'] === 'save') { $page->saveSettings(); }
     $result = $page->inspect();

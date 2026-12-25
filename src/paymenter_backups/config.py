@@ -176,11 +176,14 @@ def database_connection_environment(context):
     }
 
 
-def bridge(args, verb="read", payload=None):
+def bridge(args, verb="read", payload=None, lock_fd=None):
+    """lock_fd: credentials.lock, held by the caller and handed to the bridge."""
     from .process import safe_environment
     if not args.bridge:
         raise BackupError("bridge-required")
     command = [args.php, args.bridge, verb, "--app", str(args.app), "--private-root", str(args.private_root)]
+    if lock_fd is not None:
+        command += ["--credential-lock-fd", str(lock_fd)]
     database_context = getattr(args, "database_connection", None)
     if database_context is not None:
         database_context = validate_database_context(database_context)
@@ -194,7 +197,8 @@ def bridge(args, verb="read", payload=None):
         raise BackupError("input-too-large")
     try:
         result = subprocess.run(command, input=input_bytes,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, close_fds=True, env=safe_environment())
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, close_fds=True, env=safe_environment(),
+                                pass_fds=() if lock_fd is None else (lock_fd,))
         for output in (result.stderr, result.stdout):
             try:
                 value = json.loads(output)
@@ -221,8 +225,6 @@ def load(args, credential_free=False, coordinated=True, check_tools=True):
         if state.initialized:
             with state.lock("config.lock", timeout=10):
                 return load(args, credential_free, coordinated=False, check_tools=check_tools)
-    if not credential_free and (pathlib.Path(args.private_root) / "config-save.json").exists():
-        raise BackupError("config-save-outcome-unknown")
     envelope = bridge(args, "read-settings" if credential_free else "read")
     if envelope.get("schema_version") != 1 or pathlib.Path(envelope.get("app", "")).resolve() != pathlib.Path(args.app).resolve():
         raise BackupError("bridge-identity-mismatch")

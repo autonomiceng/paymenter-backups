@@ -232,7 +232,6 @@ class InstallReadinessTests(PrivateFixture):
                 cli.set_config(args, self.state, {'settings': {'database_schedule': 'hourly'}})
             self.assertEqual(raised.exception.code, 'observer-not-run')
             native.assert_not_called()
-            self.assertFalse((self.state.root / 'config-save.json').exists())
         self.assertEqual(commissioning.chosen_schedules(self.settings, dict(self.settings, database_schedule='off'),
             {'database_schedule': 'off'}), [])
 

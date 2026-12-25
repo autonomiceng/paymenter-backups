@@ -63,11 +63,11 @@ class PrivateStoreUiTests(unittest.TestCase):
                         self.assertEqual(result["errors"]["settings.private_root"], result["message"])
             self.assertEqual(list(private.iterdir()), [])
 
-    def page_guidance(self, app, configured="", action="inspect", failure="", **changes):
+    def page_guidance(self, app, configured="", action="inspect", **changes):
         result = subprocess.run(
             [PHP, str(ROOT / "tests/integration/private_root_guidance.php")],
             input=json.dumps({"app": str(app), "configured": configured, "action": action,
-                              "failure": failure, "changes": changes}),
+                              "changes": changes}),
             capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -130,14 +130,12 @@ class PrivateStoreUiTests(unittest.TestCase):
             private.mkdir(mode=0o700)
             marker = private / "installation.json"
             marker.write_text('{"installation_uuid":"fixture"}')
-            for failure in ("throw", "incomplete"):
-                with self.subTest(failure=failure):
-                    try:
-                        result = self.page_guidance(app, action="save", failure=failure, local_byte_budget=123)
-                        self.assertEqual(private.stat().st_mode & 0o777, 0)
-                        self.assertEqual(result["errors"]["settings.private_root"], self.advice("check-saved", private))
-                    finally:
-                        private.chmod(0o700)
+            try:
+                result = self.page_guidance(app, action="save", local_byte_budget=123)
+                self.assertEqual(private.stat().st_mode & 0o777, 0)
+                self.assertEqual(result["errors"]["settings.private_root"], self.advice("check-saved", private))
+            finally:
+                private.chmod(0o700)
             self.assertEqual(marker.read_text(), '{"installation_uuid":"fixture"}')
 
     def test_readable_unsaved_default_keeps_new_folder_guidance(self):

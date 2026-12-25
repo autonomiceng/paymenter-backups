@@ -20,8 +20,8 @@ NON_ERRORS = {
     'history-maintain', 'history-page', 'recent-requests', 'recent-runs', 'request-keys', 'run-keys',
     # Incident states have their own staff mail copy in Messages::incidentMail.
     'backup-failed', 'backup-overdue', 'scheduler-stopped',
-    'archive-key-export', 'artifact-stream', 'credentials-check', 'credentials-rewrap',
-    'credentials-write', 'database-and-full-app-checkpoint', 'database-online',
+    'archive-key-export', 'artifact-stream', 'credentials-rewrap',
+    'credentials-stage', 'database-and-full-app-checkpoint', 'database-online',
     'delete-interrupted', 'destination-test', 'discard-pending', 'document-roots',
     'enabled-runtime', 'encryption-key', 'entering-maintenance', 'full-quiesced',
     'gpg-agent', 'agent-socket', 'keep-all', 'list-timers', 'list-unit-files', 'list-units', 'local-count',
@@ -181,7 +181,7 @@ echo json_encode([
         self.assertEqual(json.loads(result.stdout), [
             'Settings were not saved. Writer cause: busy.',
             'Settings were not saved.',
-            'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep credentials.json. Replacing it can lose keys for earlier S3 backups.',
+            'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep the credentials file. Replacing it can lose keys for earlier S3 backups.',
         ])
 
     def test_save_errors_keep_the_field_and_have_direct_repair_guidance(self):
@@ -343,7 +343,7 @@ echo json_encode([
         self.assertIn("can't change that", legacy)
         self.assertNotIn('upload again', cipher + legacy)
         credential = messages['credentials-unreadable'][1]
-        self.assertIn('keep credentials.json', credential)
+        self.assertIn('keep the credentials file', credential)
         self.assertIn('earlier S3 backups', credential)
 
 

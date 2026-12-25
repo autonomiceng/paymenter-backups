@@ -43,7 +43,8 @@ class MergedBridgeTests(unittest.TestCase):
             "$base = $identity['app'] ?? $argv[1];\n"
             "$db = ['driver' => getenv('FIXTURE_DB_DRIVER') ?: 'mysql', 'host' => '127.0.0.1', 'port' => 3306, 'unix_socket' => '', 'database' => 'fixture', 'username' => 'fixture', 'password' => 'fake-db-secret'];\n"
             "$settings = json_decode(" + json.dumps(json.dumps(config.DEFAULTS)) + ", true);\n"
-            "$extension = ['enabled' => true];\n"
+            "$extension = ['id' => 1, 'enabled' => true];\n"
+            "$morph = 'extension';\n"
             "$prefix = '';\n"
             "$readPayload = static function (string $errorCode = 'credentials-invalid'): array {\n"
             "    $bytes = stream_get_contents(STDIN, 65537);\n"
@@ -54,6 +55,12 @@ class MergedBridgeTests(unittest.TestCase):
             "    return $value;\n"
             "};\n"
             "$pdo = new class {\n"
+            "    public function prepare(string $query): object {\n"
+            "        return new class {\n"
+            "            public function execute(array $values): bool { return true; }\n"
+            "            public function fetchColumn(): mixed { return getenv('FIXTURE_CREDENTIALS_ROW') ?: false; }\n"
+            "        };\n"
+            "    }\n"
             "    public function query(string $query): object {\n"
             "        return new class {\n"
             "            public function fetchAll(int $mode): array {\n"
@@ -188,7 +195,7 @@ class MergedBridgeTests(unittest.TestCase):
                 fcntl.flock(lock, fcntl.LOCK_UN)
                 output, error = process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 0, error)
-                self.assertEqual(json.loads(output), {'ok': True})
+                self.assertEqual(json.loads(output), {'ok': True, 'name': 'credentials.json'})
             finally:
                 if process.poll() is None:
                     process.kill()

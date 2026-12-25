@@ -125,6 +125,16 @@ if ($verb === 'credentials-rewrap') {
         }
     };
 }
+// The row lookup stands in for the database. It refuses to run unless
+// credentials.lock is already held, which is the order the bridge must keep.
+$credentialPath = null;
+$arguments = isset($argv[4]) ? ['--credential-lock-fd' => $argv[4]] : [];
+$credentialFile = static function () use ($root): string {
+    $probe = fopen($root . '/credentials.lock', 'c');
+    if (flock($probe, LOCK_EX | LOCK_NB)) { throw new RuntimeException('fixture-row-read-before-lock'); }
+    $row = $root . '/fixture-credentials-row';
+    return $root . '/' . (is_file($row) ? file_get_contents($row) : 'credentials.json');
+};
 try {
 __TRANSACTION__
 } catch (Throwable $error) { fwrite(STDERR, json_encode(['error' => $error->getMessage()])); exit(1); }
@@ -256,6 +266,43 @@ class ArchiveKeyTests(unittest.TestCase):
         self.assertEqual((self.private / 'credentials.json').read_bytes(), before)
         record = self.call('fixture-read')['archive_encryption']['keys'][pending['fingerprint']]
         self.assertIsNone(record['acknowledgement'])
+
+    def test_key_commands_use_the_file_the_row_names(self):
+        self.call('credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'})
+        named = self.private / ('credentials-' + 'c' * 32 + '.json')
+        (self.private / 'credentials.json').rename(named)
+        (self.private / 'fixture-credentials-row').write_text(named.name)
+        pending = self.call('archive-key-generate')
+        self.call('credentials-write', {'access_key': 'fake-access-2', 'secret_key': 'fake-secret-2'})
+        self.assertFalse((self.private / 'credentials.json').exists())
+        (self.private / 'fixture-credentials-row').unlink()
+        named.rename(self.private / 'credentials.json')
+        payload = self.call('fixture-read')
+        self.assertEqual(payload['access_key'], 'fake-access-2')
+        self.assertEqual(payload['archive_encryption']['pending_fingerprint'], pending['fingerprint'])
+
+    def test_a_save_stages_merged_keys_in_a_new_file_only_under_the_lock_it_holds(self):
+        self.call('credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'})
+        pending = self.call('archive-key-generate')
+        before = (self.private / 'credentials.json').read_bytes()
+        change = {'access_key': 'fake-access-2', 'secret_key': 'fake-secret-2'}
+        self.assert_error('credentials-stage', change, 'config-coordination-required')
+        descriptor = os.open(self.private / 'credentials.lock', os.O_RDWR)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            result = subprocess.run(['php', str(self.runner), str(ROOT), str(self.private), 'credentials-stage', str(descriptor)],
+                                    input=json.dumps(change).encode(), capture_output=True, timeout=15, pass_fds=(descriptor,))
+        finally:
+            os.close(descriptor)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        staged = self.private / json.loads(result.stdout)['name']
+        self.assertRegex(staged.name, r'^credentials-[0-9a-f]{32}\.json$')
+        self.assertEqual((self.private / 'credentials.json').read_bytes(), before)
+        (self.private / 'credentials.json').unlink()
+        staged.rename(self.private / 'credentials.json')
+        payload = self.call('fixture-read')
+        self.assertEqual(payload['access_key'], 'fake-access-2')
+        self.assertEqual(payload['archive_encryption']['pending_fingerprint'], pending['fingerprint'])
 
     def test_namespace_transactions_preserve_s3(self):
         with ThreadPoolExecutor(max_workers=2) as workers:

@@ -541,7 +541,9 @@ def main():
             try:
                 guarded_write(cli, ['config', 'set'], input=json.dumps({'credentials': creds}).encode())
                 rotated = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-                stored = json.loads((private / 'credentials.json').read_text())
+                # The Save leaves exactly one key file, the one its row names.
+                [stored_file] = private.glob('credentials*.json')
+                stored = json.loads(stored_file.read_text())
                 expected_key_fp = hmac.new(base64.b64decode(rotated_key[7:]), ('paymenter-backups-key-v1:' + stored['installation_uuid']).encode(), hashlib.sha256).hexdigest()
                 if rotated['credentials'] != creds or stored['key_fingerprint'] != expected_key_fp:
                     raise RuntimeError('previous-key write did not migrate the vault')

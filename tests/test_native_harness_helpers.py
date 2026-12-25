@@ -74,7 +74,7 @@ class GuardedWriteChecks(fixtures.PrivateFixture):
         def native_write(command, input_bytes, descriptors):
             self.settings.update(json.loads(input_bytes))
             config.normalize(self.settings)
-            output = json.dumps({'ok': True, 'receipt': {}, 'snapshot': copy.deepcopy(self.settings)}).encode()
+            output = json.dumps({'ok': True}).encode()
             return subprocess.CompletedProcess(command, 0, stdout=output, stderr=b'')
 
         with patch.object(cli, 'bridge', side_effect=lambda *a, **k: copy.deepcopy(self.envelope)), \

@@ -26,7 +26,9 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 - Secrets enter on JSON stdin or a private pipe, never in command arguments.
 - Native setting rows hold no secrets, because Paymenter's native extension editor
   loads every setting row into browser state, including undeclared ones. S3 keys and
-  recovery keys live in a private file encrypted with APP_KEY.
+  recovery keys live in a private file encrypted with APP_KEY. A setting row names the
+  file, `credentials.json` when there is no row. Key commands read the row only after
+  they take `credentials.lock`.
 - That file binds the installation UUID, cipher and an APP_KEY fingerprint, and
   accepts native previous keys. A file that can't be read refuses with
   `credentials-unreadable` and is never overwritten.

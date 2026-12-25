@@ -144,7 +144,8 @@ if ($mode === 'upload') {
         check((bool) preg_match("/mountAction\('" . preg_quote($name, '/') . "', \{\}, JSON\.parse\('([^']*)'\)\)/", $html, $match), 'rendered action missing: ' . $name);
         return json_decode(json_decode('"' . $match[1] . '"'), true, 8, JSON_THROW_ON_ERROR);
     };
-    $digest = fn () => is_file($root . "/credentials.json") ? hash_file("sha256", $root . "/credentials.json") : null;
+    $keyFile = fn () => $root . '/' . ($record->settings()->where('key', 'credentials_file')->value('value') ?? 'credentials.json');
+    $digest = fn () => is_file($keyFile()) ? hash_file("sha256", $keyFile()) : null;
     $secretFields = fn ($livewire) => array_filter([...array_values($livewire->get('s3Keys') ?? []), $livewire->get('encryptionInput.passphrase')], fn ($value) => $value !== null && $value !== '');
 
     $save = function (array $updates, bool $refreshGuard = true) use ($page, $record) {
@@ -179,7 +180,7 @@ if ($mode === 'upload') {
         Illuminate\Support\Facades\Auth::login($admin);
         $writerCausePage = $save(['settings.retention_keep_full' => $writerCauseNextKeep]);
         $writerCauseNotices = $notices();
-        $writerCauseNotice = array_values(array_filter($writerCauseNotices, static fn ($item) => $item['title'] === 'Save incomplete'))[0] ?? null;
+        $writerCauseNotice = array_values(array_filter($writerCauseNotices, static fn ($item) => $item['title'] === 'Settings not saved'))[0] ?? null;
         check(is_array($writerCauseNotice) && str_contains($writerCauseNotice['body'], 'Writer cause: actor-not-authorized.'),
             'Save notice did not show the bounded native writer cause');
         check(str_contains($text($writerCausePage), 'Writer cause: actor-not-authorized.'),
@@ -191,15 +192,14 @@ if ($mode === 'upload') {
         $admin->unsetRelation('role');
         Illuminate\Support\Facades\Auth::login($admin);
         $retry = $save(['settings.retention_keep_full' => $writerCauseNextKeep]);
-        check((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $writerCauseNextKeep
-            && !is_file($root . '/config-save.json'), 'Authorized retry did not clear the uncertain Save guard');
+        check((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $writerCauseNextKeep,
+            'Authorized retry did not save');
         $record->settings()->where('key', 'retention_keep_full')->update(['value' => (string) $writerCauseKeep]);
     } finally {
         App\Models\User::whereKey($admin->id)->update(['role_id' => $adminRoleId]);
         $admin->unsetRelation('role');
         Illuminate\Support\Facades\Auth::login($admin);
         $limitedRole->delete();
-        if (is_file($root . '/config-save.json')) { unlink($root . '/config-save.json'); }
         $record->settings()->where('key', 'retention_keep_full')->update(['value' => (string) $writerCauseKeep]);
     }
 
@@ -224,9 +224,9 @@ if ($mode === 'upload') {
         check($nativeRows() === $missingActorRows, 'Missing native actor changed settings rows');
     } finally {
         Illuminate\Support\Facades\Auth::login($admin);
-        if ($nativeRows() !== $missingActorRows || is_file($root . '/config-save.json')) {
+        if ($nativeRows() !== $missingActorRows) {
             $restored = Paymenter\Extensions\Others\Backups\Runtime::saveConfiguration(['retention_keep_full' => $missingActorKeep]);
-            check(($restored['updated'] ?? false) === true, 'Admin could not clear the missing-actor Save guard');
+            check(($restored['updated'] ?? false) === true, 'Admin could not restore the setting the missing actor changed');
         }
     }
 
@@ -380,7 +380,9 @@ if ($mode === 'upload') {
     check($secretFields($livewire) === [] && !str_contains($livewire->html(), 'CREDENTIAL-CANARY'), 'S3 key save kept input');
     $bound = $bridgeRead();
     check($bound['credentials'] === ['access_key' => 'ACCESS-CREDENTIAL-CANARY', 'secret_key' => 'SECRET-CREDENTIAL-CANARY', 'session_token' => 'TOKEN-CREDENTIAL-CANARY'], 'S3 keys not stored');
-    check(!str_contains(file_get_contents($root . '/credentials.json'), 'CREDENTIAL-CANARY'), 'private credentials not encrypted');
+    check(!str_contains(file_get_contents($keyFile()), 'CREDENTIAL-CANARY'), 'private credentials not encrypted');
+    check(array_values(array_filter(scandir($root), static fn ($name) => preg_match('/^credentials(-[0-9a-f]{32})?\.json$/', $name))) === [basename($keyFile())],
+        'Save left a key file no row names');
     $credentialDigest = $digest();
     // Saved keys are not required again, and a settings-only save leaves them untouched.
     $livewire = $save(['settings.s3_region' => 'eu-west-1']);
@@ -390,11 +392,10 @@ if ($mode === 'upload') {
     $notices();
 
     // An unreadable store refuses replacement keys and stays as it is.
-    $encryptedBackup = json_decode(file_get_contents($root . '/credentials.json'), true);
-    Paymenter\Extensions\Others\Backups\PrivateStore::atomic($root . '/credentials.json', array_replace($encryptedBackup, ['payload' => 'unreadable-fixture-ciphertext']));
+    $encryptedBackup = json_decode(file_get_contents($keyFile()), true);
+    Paymenter\Extensions\Others\Backups\PrivateStore::atomic($keyFile(), array_replace($encryptedBackup, ['payload' => 'unreadable-fixture-ciphertext']));
     $unreadable = $digest();
     $beforeRefusal = $nativeRows();
-    check(!is_file($root . '/config-save.json'), 'unreadable-store scenario started with an earlier save guard');
     $notices();
     $refused = $save([...$secrets, 'settings.retention_keep_full' => ((int) $beforeRefusal['retention_keep_full']) + 1]);
     check($digest() === $unreadable && $secretFields($refused) === [], 'unreadable store overwritten or input kept');
@@ -405,8 +406,7 @@ if ($mode === 'upload') {
         'unreadable store did not report its complete cause-free Save refusal');
     check(array_filter($refusalNotices, static fn ($n) => $n['status'] === 'success') === [], 'unreadable-store refusal reported success');
     check($nativeRows() === $beforeRefusal, 'unreadable-store refusal changed native settings');
-    check(!is_file($root . '/config-save.json'), 'definite unreadable-store refusal left its new save guard');
-    Paymenter\Extensions\Others\Backups\PrivateStore::atomic($root . '/credentials.json', $encryptedBackup);
+    Paymenter\Extensions\Others\Backups\PrivateStore::atomic($keyFile(), $encryptedBackup);
     $removal = Livewire\Livewire::test($page);
     $removal->call('mountAction', 'removeS3Keys', [], $schemaAction($removal, 'removeS3Keys'))->call('callMountedAction');
     $removed = $bridgeRead();
