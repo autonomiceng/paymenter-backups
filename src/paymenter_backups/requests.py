@@ -369,21 +369,29 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
             return {"launched": launched}
 
 
+def _valid_epoch(value):
+    return (isinstance(value, dict) and isinstance(value.get("fingerprint"), str)
+            and type(value.get("since")) in (int, float) and math.isfinite(value["since"]))
+
+
 def _sync_schedule(state, settings, now):
     target = state.root / "schedule.json"
     previous = None
     if target.exists() or target.is_symlink():
         private_file(target)
         previous = read_json(target)
-        if not isinstance(previous, dict) or previous.get("schema_version") != 2:
+        if not isinstance(previous, dict):
+            raise BackupError("private-state-permissions")
+        if previous.get("schema_version") == 1 and _valid_epoch(previous):
+            previous = None  # Older versions kept one schedule for both kinds. Each kind starts from now.
+        elif previous.get("schema_version") != 2:
             raise BackupError("private-state-permissions")
     old = previous.get("kinds", {}) if previous else {}
     result = {"schema_version": 2, "kinds": {}}
     for kind in ("full", "database"):
         fingerprint = schedule_fingerprint(schedule_settings(settings, kind))
         current = old.get(kind)
-        if current is not None and (not isinstance(current, dict) or not isinstance(current.get("fingerprint"), str)
-                or type(current.get("since")) not in (int, float) or not math.isfinite(current["since"])):
+        if current is not None and not _valid_epoch(current):
             raise BackupError("private-state-permissions")
         if current is None or current["fingerprint"] != fingerprint or current["since"] > now:
             current = {"fingerprint": fingerprint, "since": now}
