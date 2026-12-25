@@ -13,7 +13,7 @@ import uuid
 
 from . import artifacts, encryption, remote_artifacts
 from .common import BackupError, atomic_json, json_bytes, read_json
-from .engine import check_archive, verify
+from .engine import check_archive, destination_path, verify
 
 # What unpacking says about bytes that are not the backup.
 CONTENT_ERRORS = frozenset(("archive-integrity-failed", "archive-unreadable", "archive-layout-invalid",
@@ -112,7 +112,8 @@ def remote_scope(state, envelope):
 
 
 def destination_id(state, envelope):
-    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": envelope["settings"].get("local_path") or str(state.root / "backups")}
+    # The folder capture writes to, so spellings of one folder share one id.
+    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": str(destination_path(state, envelope["settings"]).resolve())}
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:32]
 
 

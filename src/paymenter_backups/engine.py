@@ -120,9 +120,14 @@ def run_output_tool(state, settings, name, command, timeout, target, *, stdout=F
     return result
 
 
+def destination_path(state, settings):
+    """The backup folder the settings name, before any check."""
+    value = settings.get("local_path")
+    return pathlib.Path(value).absolute() if value else state.root / "backups"
+
+
 def destination(state, envelope, *, create=True):
-    value = envelope["settings"].get("local_path")
-    path = pathlib.Path(value).absolute() if value else state.root / "backups"
+    path = destination_path(state, envelope["settings"])
     if path.is_symlink():
         raise BackupError("destination-unsafe")
     path = path.resolve()
