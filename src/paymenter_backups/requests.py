@@ -63,7 +63,7 @@ def create(state, action="run", arguments=None, slot=None, scheduled_metadata=No
     if action not in ACTIONS:
         raise BackupError("request-action-invalid")
     arguments = arguments or {}
-    if scheduled_metadata is not None and (not slot or set(scheduled_metadata) not in ({"slot_at", "schedule_fingerprint", "schedule_since"}, {"slot_at", "schedule_fingerprint", "schedule_since", "schedule_kind"})):
+    if scheduled_metadata is not None and (not slot or set(scheduled_metadata) != {"slot_at", "schedule_fingerprint", "schedule_since", "schedule_kind"}):
         raise BackupError("request-arguments-invalid")
     if set(arguments) - {"run_id", "execute", "mode", "actor", "location"}:
         raise BackupError("request-arguments-invalid")
@@ -324,7 +324,7 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
                 kind = item.get("schedule_kind")
                 current = epoch["kinds"].get(kind)
                 due = dues.get(kind, [])
-                # A slot without a type is from version 0.3, whose schedule no longer exists.
+                # A slot whose schedule is off, changed or overtaken by a later slot is cancelled.
                 if item["action"] == "run" and item.get("slot") and (current is None or settings[kind + "_schedule"] == "off"
                         or item.get("schedule_fingerprint") != current["fingerprint"]
                         or item.get("schedule_since") != current["since"]
@@ -375,9 +375,9 @@ def _sync_schedule(state, settings, now):
     if target.exists() or target.is_symlink():
         private_file(target)
         previous = read_json(target)
-        if not isinstance(previous, dict) or previous.get("schema_version") not in (1, 2):
+        if not isinstance(previous, dict) or previous.get("schema_version") != 2:
             raise BackupError("private-state-permissions")
-    old = previous.get("kinds", {}) if previous and previous["schema_version"] == 2 else {}
+    old = previous.get("kinds", {}) if previous else {}
     result = {"schema_version": 2, "kinds": {}}
     for kind in ("full", "database"):
         fingerprint = schedule_fingerprint(schedule_settings(settings, kind))

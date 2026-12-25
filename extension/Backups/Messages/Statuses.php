@@ -10,7 +10,7 @@ final class Statuses
     public const S3_COPY = [
         'archive-key-unavailable' => ['Recovery key missing', 'warning', 'warn', 'Recovery key missing'],
         'missing' => ['S3 copy missing', 'warning', 'warn', 'Missing'], 'damaged' => ['S3 copy damaged', 'danger', 'err', 'Damaged'],
-        'scope-changed' => ['Old S3 folder', 'warning', 'warn', 'Old folder'], 'unbound' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'], 'unknown' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'],
+        'scope-changed' => ['Old S3 folder', 'warning', 'warn', 'Old folder'], 'unknown' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'],
     ];
 
     /** [label, Filament color, tone] for a backup row. Unknown words have no tone. */
@@ -42,10 +42,10 @@ final class Statuses
         if ($run['delete_error'] ?? null) { return self::taskFailure('delete', $run['delete_error']); }
         if ($run['retention_error'] ?? null) { return Codes::error($run['retention_error']); }
         if (!$run['local'] && $run['remote'] === 'archive-key-unavailable') { return Codes::reasonAndNext($run['remote'])[1]; }
-        if (!$run['local'] && in_array($run['remote'], ['missing', 'damaged', 'scope-changed', 'unbound', 'unknown'], true)) {
-            $code = match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', 'unbound' => 'remote-location-unbound', default => $run['remote_error'] ?? 'remote-copy-' . $run['remote'] };
+        if (!$run['local'] && in_array($run['remote'], ['missing', 'damaged', 'scope-changed', 'unknown'], true)) {
+            $code = match ($run['remote']) { 'scope-changed' => 'remote-scope-changed', default => $run['remote_error'] ?? 'remote-copy-' . $run['remote'] };
             // The status already says missing or unchecked. Only a cause here, such as a missing key, is left to say with the next step.
-            return match (true) { $run['remote'] === 'missing' => null, in_array($code, ['remote-location-unbound', 'remote-copy-unknown', 'remote-check-failed'], true) => Codes::reasonAndNext($code)[1], default => Codes::error($code) };
+            return match (true) { $run['remote'] === 'missing' => null, in_array($code, ['remote-copy-unknown', 'remote-check-failed'], true) => Codes::reasonAndNext($code)[1], default => Codes::error($code) };
         }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
@@ -80,12 +80,12 @@ final class Statuses
             return match (true) {
                 $run['status'] === 'deleted' => '—',
                 $run['in_s3'], $run['remote'] === 'damaged' => 'S3',
-                default => match ($run['remote']) { 'scope-changed' => 'Old S3 folder', 'unbound' => 'S3 (unchecked)', default => '—' },
+                default => match ($run['remote']) { 'scope-changed' => 'Old S3 folder', default => '—' },
             };
         }
         return $run['in_s3'] ? 'This server, S3' : match ($run['remote']) {
             'damaged' => 'This server (S3 copy damaged)',
-            'scope-changed' => 'This server, old S3 folder', 'unbound' => 'This server, S3 (unchecked)',
+            'scope-changed' => 'This server, old S3 folder',
             default => 'This server',
         };
     }

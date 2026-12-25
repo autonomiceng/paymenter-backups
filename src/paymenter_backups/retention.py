@@ -236,7 +236,6 @@ def remote_survivor(state, envelope, items, excluded, checked=None, mode=None):
 
 
 def finish_copy_state(state, item):
-    item["copy_state_version"] = 2
     if not item.get("local_complete") and not item.get("remote_delivered") and not item.get("delivery_intent"):
         item["retained_deleted"] = True
     else:
@@ -260,7 +259,6 @@ def remove_copy(state, envelope, item, location, reason, request_id=None, remote
         intent = {"at": time.time(), "manifest": manifest, "reason": reason, "request_id": request_id}
         item[key] = intent
         item["manifest"] = manifest
-        item["copy_state_version"] = 2
         if reason == "retention":
             item["retention_delete_intent"] = intent
         state.save(item)
@@ -539,7 +537,7 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
     if target_remote:
         remote = {"bucket": (item.get("remote") or item.get("delivery_intent") or {}).get("bucket"), "in_configured_scope": storage.scope_matches(state, envelope, item)}
         if not refusal and not remote["in_configured_scope"]:
-            refusal = "delete-remote-scope-changed" if (item.get("remote") or item.get("delivery_intent") or {}).get("scope") else "delete-remote-location-unbound"
+            refusal = "delete-remote-scope-changed"
     locals_ = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("local_complete")
                and not other.get("local_delete_intent") and not other.get("verification_error") and not artifacts.deleting(other)]
     remotes = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("remote_delivered")

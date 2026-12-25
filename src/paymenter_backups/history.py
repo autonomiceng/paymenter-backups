@@ -131,7 +131,7 @@ def request_time(state, root, item, journals, latest_test):
     if (item.get('action') == 'run' and item.get('status') == 'complete' and not (related or references & known)
             or references - known):
         return None, 'request-run-unknown'
-    # Legacy records without a proven terminal timestamp remain active.
+    # An entry without a proven terminal time stays active.
     values = [item[key] for key in ('finished_at', 'updated_at') if key in item]
     if not values or not all(timestamp(value) for value in values):
         return None, 'request-time-unknown'

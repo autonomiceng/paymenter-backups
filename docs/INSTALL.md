@@ -49,10 +49,6 @@ enables, disables and uninstalls. If the saved list of public web folders is dam
 enter the complete list again in Backups settings and confirm it; leave it empty only
 if the account has no other public web folder.
 
-Installing over version 0.3 keeps its old rows but reads none of its schedule, storage
-or count settings: enter them again. Its backups stay listed in
-`PRIVATE_ROOT/artifacts`.
-
 ## Scheduler and job locks
 
 Paymenter's own server setup runs `schedule:run` every minute, from cron or a systemd

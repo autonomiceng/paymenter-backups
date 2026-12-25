@@ -34,11 +34,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PHP = os.environ.get('PAYMENTER_BACKUPS_TEST_PHP') or shutil.which('php')
 
 
-# What an install of version 0.3 stored, with its one schedule on. Nothing reads these names any more.
-VERSION_03_ROWS = {'enabled': '1', 'mode': 'database-online', 'destination': 's3', 'schedule_frequency': 'daily',
-                   'schedule_time': '02:00', 'schedule_weekdays': 'not a list', 'retention_keep': '0', 'settings_version': '1',
-                   's3_retention_policy': 'count', 's3_retention_keep': '1', 's3_retention_days': '1',
-                   'cooperative_writers_acknowledged': '1', 'external_state_acknowledged': '1'}
 
 
 def instant(value):
@@ -145,13 +140,6 @@ class ConfigurationTests(PrivateFixture):
     def validate(self, value):
         with patch.object(tools, 'checks', side_effect=tool_reports):
             return config.validate({'settings': value})
-
-    def test_rows_from_version_03_schedule_nothing_and_shared_settings_stay(self):
-        value = dict(VERSION_03_ROWS, capture_timeout='900')
-        config.normalize(value)
-        self.validate(value)
-        self.assertEqual((value['full_schedule'], value['database_schedule'], value['upload_s3']), ('off', 'off', False))
-        self.assertEqual((value['mode'], value['destination'], value['capture_timeout']), ('full-quiesced', 'local', 900))
 
     def test_v2_defaults_and_all_valid_storage_combinations(self):
         self.assertEqual((self.settings['full_schedule'], self.settings['database_schedule']), ('off', 'off'))
@@ -623,16 +611,6 @@ class SchedulerTests(PrivateFixture):
             self.state.save(item)
             requests.reconcile_coverage(self.state)
             self.assertEqual(read_json(requests.path(self.state, request['request_id']))['status'], 'pending')
-
-    def test_waiting_scheduled_backup_from_version_03_never_starts(self):
-        # Version 0.3 kept one schedule: its record and its queued slots name no backup type.
-        since = instant('2026-10-14T01:55:00+00:00')
-        atomic_json(self.state.root / 'schedule.json', {'schema_version': 1, 'fingerprint': 'f' * 64, 'since': since})
-        item = requests.create(self.state, slot='2026-10-14T02:00@UTC', scheduled_metadata={
-            'slot_at': since + 300, 'schedule_fingerprint': 'f' * 64, 'schedule_since': since})
-        self.assertEqual(self.tick(since + 360), {'launched': []})
-        self.assertEqual(read_json(requests.path(self.state, item['request_id']))['status'], 'cancelled')
-        self.assertEqual(set(read_json(self.state.root / 'schedule.json')['kinds']), {'full', 'database'})
 
     def test_v2_cli_kind_selection_and_unqualified_disable(self):
         self.envelope.update(schema_version=1, owner_uid=os.getuid(), private_root=str(self.state.root))

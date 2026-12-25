@@ -161,7 +161,6 @@ class LatestRemoteIntentTests(PrivateFixture):
         intent = {'manifest': item['manifest'], 'remote_verified': True, 'reason': 'retention'}
         item['retention_delete_intent'] = intent
         item['remote_delete_intent'] = intent
-        item['copy_state_version'] = 2
         self.state.save(item)
         result = retention.retention(self.state, self.envelope, execute=True)
         kept = self.item('latest')

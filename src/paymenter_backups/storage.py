@@ -144,8 +144,6 @@ def found(status):
 def remote_readiness(state, envelope, item):
     if not item.get("remote_delivered"):
         return "none"
-    if not (item.get("remote") or {}).get("scope"):
-        return "unbound"
     if envelope is not None and not scope_matches(state, envelope, item):
         return "scope-changed"
     observation = item.get("remote_observation") or {}
@@ -245,7 +243,7 @@ def checked_remote(state, envelope, item, record=False, save=None):
     remote = item.get("remote") or item.get("delivery_intent") or {}
     encrypted = remote_artifacts.format_of(remote) == encryption.FORMAT
     if not scope_matches(state, envelope, item):
-        raise BackupError("remote-scope-changed" if (item.get("remote") or {}).get("scope") else "remote-location-unbound")
+        raise BackupError("remote-scope-changed")
     manifest = owned_manifest(state, item)
     try:
         s3 = client(envelope)
@@ -382,8 +380,6 @@ def deliver_payload(state, envelope, run_id):
     if envelope['settings']['destination'] != 's3':
         return _deliver_plaintext(state, envelope, run_id, locked=True)
     remote = item.get('remote') or item.get('delivery_intent')
-    if item.get('multipart') and not item['multipart'].get('scope'):
-        raise BackupError('multipart-location-unbound')
     format = remote_artifacts.format_of(remote) if remote else (
         remote_artifacts.multipart_format(item['multipart']) if item.get('multipart') else
         encryption.FORMAT if encryption.enabled(envelope) else remote_artifacts.PLAINTEXT)
@@ -406,9 +402,7 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
         source = artifacts.journal(state, run_id)
         old = source.get("multipart")
         if old and envelope["settings"]["destination"] == "s3":
-            if not old.get("scope"):
-                raise BackupError("multipart-location-unbound")
-            if (old["scope"] != remote_scope(state, envelope) or old.get("bucket") != envelope["settings"]["s3_bucket"]
+            if (old.get("scope") != remote_scope(state, envelope) or old.get("bucket") != envelope["settings"]["s3_bucket"]
                     or old.get("key") != prefix(state, envelope) + run_id + ".tar.gz"):
                 raise BackupError("multipart-destination-mismatch")
         manifest = verify(state, run_id, show=True)
@@ -424,10 +418,8 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
         proof = {"source": "s3-delivery", "sha256": manifest["archive"]["sha256"], "scope": target["scope"]}
         recorded = journal.get("delivery_intent") or journal.get("remote")
         if recorded:
-            if any(recorded.get(key) != target[key] for key in ("bucket", "archive_key", "manifest_key")) or (recorded.get("scope") and recorded["scope"] != target["scope"]):
+            if any(recorded.get(key) != target[key] for key in ("bucket", "archive_key", "manifest_key")) or recorded.get("scope") != target["scope"]:
                 raise BackupError("delivery-destination-changed")
-            if not recorded.get("scope"):
-                journal["legacy_remote_location_unrecorded"] = True
         s3 = client(envelope)
         journal["manifest"] = manifest
         journal["delivery_intent"] = target

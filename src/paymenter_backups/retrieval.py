@@ -39,8 +39,7 @@ def retrieve_plan(state, envelope, run_id):
         refusal = "remote-copy-unavailable"
     else:
         readiness = storage.remote_readiness(state, envelope, item)
-        refusal = {"scope-changed": "remote-scope-changed", "unbound": "remote-location-unbound",
-                   "archive-key-unavailable": "archive-key-unavailable"}.get(readiness)
+        refusal = {"scope-changed": "remote-scope-changed", "archive-key-unavailable": "archive-key-unavailable"}.get(readiness)
         refusal = refusal or target_refusal(state, envelope, item)
     return {"run_id": run_id, "refusal": refusal, "resuming": bool(item.get("retrieve_work")), "execute_required": True}
 

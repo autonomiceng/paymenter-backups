@@ -796,17 +796,13 @@ time.sleep(30)
             with self.assertRaisesRegex(BackupError, 'remote-descriptor-invalid'):
                 remote_artifacts.validate_parameters(parameters)
 
-    def test_legacy_multipart_resolver_preserves_scope_refusal_and_blocks_upgrade(self):
+    def test_unfinished_plaintext_upload_is_blocked_once_encryption_is_on(self):
         record = {'bucket': 'synthetic', 'key': 'owned/run.tar.gz', 'upload_id': 'old-upload', 'scope': {}}
         self.assertEqual(remote_artifacts.multipart_format(record), remote_artifacts.PLAINTEXT)
         with self.assertRaisesRegex(BackupError, 'remote-format-unsupported'):
             remote_artifacts.multipart_format(dict(record, key_fingerprint='a' * 64))
         item = self.archive()
-        item['multipart'] = {k: v for k, v in record.items() if k != 'scope'}
-        self.state.save(item)
-        with self.assertRaisesRegex(BackupError, 'multipart-location-unbound'):
-            storage.deliver(self.state, self.envelope, item['run_id'])
-        item['multipart']['scope'] = storage.remote_scope(self.state, self.envelope)
+        item['multipart'] = dict(record, scope=storage.remote_scope(self.state, self.envelope))
         self.state.save(item)
         with self.assertRaisesRegex(BackupError, 'legacy-plaintext-delivery-blocked'):
             storage.deliver(self.state, self.envelope, item['run_id'])

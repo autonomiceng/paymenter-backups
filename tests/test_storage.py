@@ -193,19 +193,6 @@ class S3ProtocolTests(unittest.TestCase):
         self.assertTrue(pathlib.Path(journal["archive_path"]).exists())
         self.assertTrue(pathlib.Path(journal["manifest_path"]).exists())
 
-    def test_legacy_multipart_retry_refuses_without_provider_calls_or_scope_promotion(self):
-        from paymenter_backups import artifacts
-        fixture, journal = self.prepared_fixture("only")
-        journal["multipart"] = {"bucket": "fixture", "key": prefix(fixture.state, fixture.envelope) + journal["run_id"] + ".tar.gz", "upload_id": "unbound-legacy-upload"}
-        fixture.state.save(journal)
-        before = artifacts.journal(fixture.state, journal["run_id"])
-        with patch("paymenter_backups.storage.client") as provider:
-            for _ in range(2):
-                with self.assertRaisesRegex(BackupError, "multipart-location-unbound"):
-                    deliver(fixture.state, fixture.envelope, journal["run_id"])
-            provider.assert_not_called()
-        self.assertEqual(artifacts.journal(fixture.state, journal["run_id"]), before)
-
     def test_retention_owned_scope_last_good_and_lastmanifest_do_not_rewind(self):
         fixture, first, second = self.prepared_fixture("first", "second")
         fixture.settings["retention_keep_database"] = 1
