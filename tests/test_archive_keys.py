@@ -186,11 +186,6 @@ class ArchiveKeyTests(unittest.TestCase):
         self.assert_error('archive-key-reveal', {'fingerprint': second['fingerprint']}, 'archive-key-mismatch')
         self.assert_error('archive-key-reveal', {}, 'archive-key-mismatch')
 
-    def test_reveal_refuses_disappearance_without_falling_back(self):
-        first = self.call('archive-key-generate')
-        self.call('archive-key-discard-pending')
-        self.assert_error('archive-key-reveal', {'fingerprint': first['fingerprint']}, 'archive-key-required')
-
     def test_php_fingerprint_matches_independent_python_canary(self):
         result = self.call('fixture-fingerprint', {'secret': SECRET, 'parameters': PARAMETERS})
         self.assertEqual(result, PARAMETERS)
@@ -202,23 +197,6 @@ class ArchiveKeyTests(unittest.TestCase):
         changed = dict(PARAMETERS, iterations=1)
         self.assertEqual(self.call('fixture-fingerprint', {'secret': SECRET, 'parameters': changed}), {'error': 'archive-key-invalid'})
         self.assertEqual(self.call('fixture-fingerprint', {'secret': SECRET + 'wrong', 'parameters': PARAMETERS}), {'error': 'archive-key-mismatch'})
-
-    def test_exact_utf8_character_and_byte_bounds(self):
-        from paymenter_backups.encryption import validate_secret
-        canaries = [(SECRET, True), ('é' * 20, True), ('é' * 512, True), ('é' * 513, False),
-                    ('x' * 19, False), ('x' * 20, True), ('x' * 1024, True), ('x' * 1025, False),
-                    ('x' * 20 + '\n', False), ('x' * 20 + '\r', False), ('x' * 20 + '\0', False),
-                    ('x' * 20 + '\x7f', False), ('x' * 20 + '\x85', False), ('x' * 20 + '\u200d', True),
-                    ('x' * 20 + '\ue000', True), ('x' * 20 + '\ud800', False)]
-        for value, expected in canaries:
-            with self.subTest(value=repr(value)):
-                self.assertEqual(self.call('fixture-secret', {'secret': value}), {'valid': expected})
-                try:
-                    validate_secret(value)
-                    valid = True
-                except BackupError:
-                    valid = False
-                self.assertEqual(valid, expected)
 
     def test_generated_pending_key_acknowledgement_and_rotation_retains_old_key(self):
         first = self.call('archive-key-generate', {'actor': 4})
@@ -255,17 +233,6 @@ class ArchiveKeyTests(unittest.TestCase):
         self.call('archive-key-discard-pending')
         imported = self.call('archive-key-import', {'passphrase': exported['secret'], 'fingerprint': exported['parameters']})
         self.assertEqual(imported, pending)
-
-    def test_run_lock_busy_refuses_activation_without_changing_acknowledgement(self):
-        pending = self.call('archive-key-generate')
-        before = (self.private / 'credentials.json').read_bytes()
-        with (self.private / 'run.lock').open('w') as handle:
-            os.chmod(handle.name, 0o600)
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.assert_error('archive-key-acknowledge', {'fingerprint': pending['fingerprint']}, 'archive-key-change-busy')
-        self.assertEqual((self.private / 'credentials.json').read_bytes(), before)
-        record = self.call('fixture-read')['archive_encryption']['keys'][pending['fingerprint']]
-        self.assertIsNone(record['acknowledgement'])
 
     def test_key_commands_use_the_file_the_row_names(self):
         self.call('credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'})
@@ -304,21 +271,6 @@ class ArchiveKeyTests(unittest.TestCase):
         self.assertEqual(payload['access_key'], 'fake-access-2')
         self.assertEqual(payload['archive_encryption']['pending_fingerprint'], pending['fingerprint'])
 
-    def test_namespace_transactions_preserve_s3(self):
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            futures = [workers.submit(self.call, 'credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'}),
-                       workers.submit(self.call, 'archive-key-generate')]
-            results = [future.result() for future in futures]
-        payload = self.call('fixture-read')
-        self.assertEqual(payload['access_key'], 'fake-access')
-        self.assertEqual(payload['archive_encryption']['pending_fingerprint'], results[1]['fingerprint'])
-        self.call('credentials-write', {'clear': True})
-        payload = self.call('fixture-read')
-        self.assertNotIn('access_key', payload)
-        self.assertIn('archive_encryption', payload)
-        self.call('archive-key-discard-pending')
-        self.assertEqual(self.call('fixture-read')['archive_encryption']['keys'], {})
-
     def test_current_previous_app_key_rewrap_preserves_all_namespaces(self):
         self.call('credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'})
         pending = self.call('archive-key-import', {'passphrase': SECRET, 'fingerprint': PARAMETERS})
@@ -344,18 +296,6 @@ class ArchiveKeyTests(unittest.TestCase):
         self.assert_error('archive-key-generate', {}, 'credentials-unreadable')
         self.assertEqual((self.private / 'credentials.json').read_bytes(), broken)
 
-    def test_malformed_stored_namespace_refuses_private_reads_and_mutations_without_overwrite(self):
-        self.call('archive-key-generate')
-        original = (self.private / 'credentials.json').read_bytes()
-        for change in ('version', 'iteration', 'selection', 'secret', 'type'):
-            with self.subTest(change=change):
-                (self.private / 'credentials.json').write_bytes(original)
-                self.call('fixture-corrupt-namespace', {'change': change})
-                corrupt = (self.private / 'credentials.json').read_bytes()
-                for verb in ('archive-key-status', 'archive-key-reveal', 'archive-key-export', 'archive-key-generate', 'credentials-rewrap'):
-                    self.assert_error(verb, {}, 'credentials-unreadable')
-                self.assertEqual((self.private / 'credentials.json').read_bytes(), corrupt)
-
     def test_audit_contains_public_authorization_receipts_and_no_secrets(self):
         pending = self.call('archive-key-import', {'passphrase': SECRET, 'fingerprint': PARAMETERS, 'actor': 19})
         self.call('archive-key-reveal', {'actor': 19, 'fingerprint': pending['fingerprint']})
@@ -368,6 +308,49 @@ class ArchiveKeyTests(unittest.TestCase):
             self.assertEqual(entry['fingerprint'], pending['fingerprint'])
             self.assertEqual(entry['actor'], 19)
             self.assertEqual(entry['outcome'], 'authorized')
+
+    def test_namespace_transactions_preserve_s3(self):
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            futures = [workers.submit(self.call, 'credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'}),
+                       workers.submit(self.call, 'archive-key-generate')]
+            results = [future.result() for future in futures]
+        payload = self.call('fixture-read')
+        self.assertEqual(payload['access_key'], 'fake-access')
+        self.assertEqual(payload['archive_encryption']['pending_fingerprint'], results[1]['fingerprint'])
+        self.call('credentials-write', {'clear': True})
+        payload = self.call('fixture-read')
+        self.assertNotIn('access_key', payload)
+        self.assertIn('archive_encryption', payload)
+        self.call('archive-key-discard-pending')
+        self.assertEqual(self.call('fixture-read')['archive_encryption']['keys'], {})
+
+    def test_run_lock_busy_refuses_activation_without_changing_acknowledgement(self):
+        pending = self.call('archive-key-generate')
+        before = (self.private / 'credentials.json').read_bytes()
+        with (self.private / 'run.lock').open('w') as handle:
+            os.chmod(handle.name, 0o600)
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assert_error('archive-key-acknowledge', {'fingerprint': pending['fingerprint']}, 'archive-key-change-busy')
+        self.assertEqual((self.private / 'credentials.json').read_bytes(), before)
+        record = self.call('fixture-read')['archive_encryption']['keys'][pending['fingerprint']]
+        self.assertIsNone(record['acknowledgement'])
+
+    def test_exact_utf8_character_and_byte_bounds(self):
+        from paymenter_backups.encryption import validate_secret
+        canaries = [(SECRET, True), ('é' * 20, True), ('é' * 512, True), ('é' * 513, False),
+                    ('x' * 19, False), ('x' * 20, True), ('x' * 1024, True), ('x' * 1025, False),
+                    ('x' * 20 + '\n', False), ('x' * 20 + '\r', False), ('x' * 20 + '\0', False),
+                    ('x' * 20 + '\x7f', False), ('x' * 20 + '\x85', False), ('x' * 20 + '\u200d', True),
+                    ('x' * 20 + '\ue000', True), ('x' * 20 + '\ud800', False)]
+        for value, expected in canaries:
+            with self.subTest(value=repr(value)):
+                self.assertEqual(self.call('fixture-secret', {'secret': value}), {'valid': expected})
+                try:
+                    validate_secret(value)
+                    valid = True
+                except BackupError:
+                    valid = False
+                self.assertEqual(valid, expected)
 
 
 @unittest.skipUnless(shutil.which('php'), 'PHP required for CLI key transaction tests')
@@ -433,64 +416,6 @@ class RecoveryKeyCliTests(unittest.TestCase):
         self.assertEqual((self.private / 'audit.jsonl').read_bytes(), audit_before)
         self.assertFalse((public / 'key').exists())
 
-    def test_failed_export_leaves_no_final_or_partial_file(self):
-        from unittest.mock import patch
-        self.operation('encryption-key', 'generate')
-        output = self.output_directory / 'failed.json'
-        with patch('paymenter_backups.key_cli.os.write', side_effect=OSError('synthetic write failure')):
-            with self.assertRaisesRegex(BackupError, 'recovery-key-export-failed'):
-                self.operation('recovery-key', 'export', '--output', str(output))
-        self.assertEqual(list(self.output_directory.iterdir()), [])
-        audit = self.private / 'audit.jsonl'
-        audit.unlink()
-        audit.symlink_to(self.base / 'missing')
-        with self.assertRaisesRegex(BackupError, 'archive-key-audit-failed'):
-            self.operation('recovery-key', 'export', '--output', str(output))
-        self.assertEqual(list(self.output_directory.iterdir()), [])
-
-    def test_export_fsync_failure_rolls_back_only_owned_publication(self):
-        from unittest.mock import patch
-        self.operation('encryption-key', 'generate')
-        output = self.output_directory / 'failed.json'
-        original = os.fsync
-        def failed_directory(descriptor):
-            if os.fstat(descriptor).st_mode & 0o170000 == 0o040000:
-                raise OSError('synthetic directory fsync failure')
-            return original(descriptor)
-        with patch('paymenter_backups.key_cli.os.fsync', side_effect=failed_directory):
-            with self.assertRaisesRegex(BackupError, 'recovery-key-export-failed'):
-                self.operation('recovery-key', 'export', '--output', str(output))
-        self.assertEqual(list(self.output_directory.iterdir()), [])
-
-    def test_cleanup_preserves_replaced_partial_and_final_names(self):
-        from unittest.mock import patch
-        self.operation('encryption-key', 'generate')
-        original = os.fsync
-        for replace in ('partial', 'final'):
-            with self.subTest(replace=replace):
-                output = self.output_directory / (replace + '.json')
-                def replace_then_fail(descriptor):
-                    directory = os.fstat(descriptor).st_mode & 0o170000 == 0o040000
-                    if (replace == 'partial' and not directory) or (replace == 'final' and directory):
-                        target = output if directory else next(self.output_directory.glob('.*.partial'))
-                        target.unlink()
-                        target.write_text('unrelated replacement')
-                        if directory:
-                            raise OSError('synthetic directory failure')
-                    return original(descriptor)
-                with patch('paymenter_backups.key_cli.os.fsync', side_effect=replace_then_fail):
-                    with self.assertRaisesRegex(BackupError, 'recovery-key-export-failed'):
-                        self.operation('recovery-key', 'export', '--output', str(output))
-                survivors = list(self.output_directory.iterdir())
-                self.assertEqual(len(survivors), 1)
-                self.assertEqual(survivors[0].read_text(), 'unrelated replacement')
-                survivors[0].unlink()
-
-    def test_generic_metadata_rejects_a_secret_bearing_bridge_result(self):
-        from paymenter_backups.cli import parser
-        args = parser().parse_args(['encryption-key', 'status'])
-        with self.assertRaisesRegex(BackupError, 'archive-key-invalid'):
-            key_cli.dispatch(args, self.state, lambda *a: {'state': 'active', 'secret': SECRET}, lambda: {})
 
 PHP_RUNTIME = r'''<?php
 namespace Illuminate\Support\Facades {

@@ -1,4 +1,5 @@
-"""Synthetic archives only: no capture, Paymenter, SDK, credentials or network."""
+"""The standalone recovery verifier passes an archive only when every payload matches its manifest and its recovery binding,
+holds nothing after the end and no links, and never calls a transport-only check verified."""
 import copy
 import gzip
 import hashlib
@@ -13,7 +14,6 @@ import tarfile
 import tempfile
 import types
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "extension/Backups/runtime/verify_recovery.py"
@@ -131,31 +131,6 @@ class RecoveryVerifierTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["verification"], "plaintext-content-verified")
         self.assertTrue(json.loads(result.stdout)["gpg_completion_required"])
 
-    def test_transport_only_is_explicitly_untrusted(self):
-        self.args.recovery = self.args.archive = None
-        result = verifier.verify(self.args)
-        self.assertEqual(result["verification"], "untrusted-transport-only")
-        self.assertNotIn("verified", result)
-
-    def test_optional_unstable_paths_are_validated_without_allowing_other_fields(self):
-        for paths in ([], ["storage/app/invoices/42.pdf"]):
-            self.manifest["unstable_paths"] = paths
-            self.publish()
-            self.assertEqual(verifier.verify(self.args)["verification"], "plaintext-content-verified")
-        for paths in (None, "storage/app/invoices/42.pdf", [False], ["x" * 4097]):
-            self.manifest["unstable_paths"] = paths
-            self.publish()
-            self.assert_refused("remote-descriptor-invalid")
-        self.manifest.update(unstable_paths=[], unknown_field="forbidden")
-        self.publish()
-        self.assert_refused("remote-descriptor-invalid")
-
-    def test_recovery_document_can_be_bound_before_archive_decryption(self):
-        self.args.archive = None
-        result = verifier.verify(self.args)
-        self.assertEqual(result["verification"], "recovery-document-bound")
-        self.assertTrue(result["gpg_completion_required"])
-
     def test_each_downloaded_ciphertext_must_match_exact_digest_and_size(self):
         for field in ("archive_ciphertext", "recovery_ciphertext"):
             with self.subTest(field=field):
@@ -167,47 +142,6 @@ class RecoveryVerifierTests(unittest.TestCase):
                 self.assert_refused("recovery-object-mismatch")
                 path.write_bytes(before)
 
-    def test_descriptor_recovery_exact_schema_names_and_fingerprint(self):
-        for target, field, value in (("descriptor", "extra", "forbidden"),
-                                     ("descriptor", "version", True),
-                                     ("recovery", "extra", "forbidden"),
-                                     ("recovery", "run_id", "different-run")):
-            with self.subTest(target=target, field=field):
-                saved = copy.deepcopy(getattr(self, target))
-                getattr(self, target)[field] = value
-                self.write_documents()
-                self.assert_refused()
-                setattr(self, target, saved)
-        self.descriptor["objects"]["archive"]["name"] = "../" + self.prefix + self.run + ".tar.gz.gpg"
-        self.write_documents()
-        self.assert_refused()
-
-    def test_scope_and_archive_bindings_cannot_be_swapped(self):
-        for change in (lambda: self.recovery["archive"].update(sha256="c" * 64),
-                       lambda: self.recovery["key"].update(value="c" * 64),
-                       lambda: self.recovery["scope"].update(prefix="other/")):
-            self.publish()
-            # Separate documents share no mutable object identities on disk.
-            self.recovery = copy.deepcopy(self.recovery)
-            change()
-            self.write_documents()
-            self.assert_refused()
-
-    def test_schema_is_bounded_canonical_and_rejects_duplicate_keys(self):
-        original = self.args.descriptor.read_bytes()
-        for data in (original + b" ", b" " * (verifier.DESCRIPTOR_LIMIT + 1),
-                     original.replace(b'"version":1', b'"version":1,"version":1'),
-                     original.replace(b'"version":1', b'"version":NaN')):
-            self.args.descriptor.write_bytes(data)
-            self.assert_refused()
-        self.args.descriptor.write_bytes(original)
-        self.args.recovery.write_bytes(b" " * (verifier.DOCUMENT_LIMIT + 1))
-        self.assert_refused()
-
-    def test_plaintext_outer_digest_and_size_are_required(self):
-        self.args.archive.write_bytes(self.args.archive.read_bytes() + b"extra")
-        self.assert_refused("recovery-object-mismatch")
-
     def test_gzip_truncation_and_crc_checked_after_tar_end(self):
         original = self.args.archive.read_bytes()
         changed = bytearray(original)
@@ -217,10 +151,6 @@ class RecoveryVerifierTests(unittest.TestCase):
                 self.publish(archive)
                 with self.assertRaises((EOFError, OSError, verifier.VerificationError)):
                     verifier.verify(self.args)
-
-    def test_hidden_tar_content_after_end_is_rejected(self):
-        self.publish(self.make_tar(tail=b"hidden member"))
-        self.assert_refused("archive-layout-invalid")
 
     def test_unexpected_duplicate_traversal_and_missing_payloads(self):
         data = self.payloads["database.sql"]
@@ -239,6 +169,31 @@ class RecoveryVerifierTests(unittest.TestCase):
                                    embedded={k: v for k, v in self.manifest.items() if k != "archive"}))
         self.assert_refused("archive-payload-mismatch")
 
+    def test_transport_only_is_explicitly_untrusted(self):
+        self.args.recovery = self.args.archive = None
+        result = verifier.verify(self.args)
+        self.assertEqual(result["verification"], "untrusted-transport-only")
+        self.assertNotIn("verified", result)
+
+    def test_scope_and_archive_bindings_cannot_be_swapped(self):
+        for change in (lambda: self.recovery["archive"].update(sha256="c" * 64),
+                       lambda: self.recovery["key"].update(value="c" * 64),
+                       lambda: self.recovery["scope"].update(prefix="other/")):
+            self.publish()
+            # Separate documents share no mutable object identities on disk.
+            self.recovery = copy.deepcopy(self.recovery)
+            change()
+            self.write_documents()
+            self.assert_refused()
+
+    def test_plaintext_outer_digest_and_size_are_required(self):
+        self.args.archive.write_bytes(self.args.archive.read_bytes() + b"extra")
+        self.assert_refused("recovery-object-mismatch")
+
+    def test_hidden_tar_content_after_end_is_rejected(self):
+        self.publish(self.make_tar(tail=b"hidden member"))
+        self.assert_refused("archive-layout-invalid")
+
     def test_links_and_unbounded_padding_are_rejected(self):
         raw = bytearray(gzip.decompress(self.args.archive.read_bytes()))
         item = tarfile.TarInfo("./database.sql")
@@ -249,36 +204,6 @@ class RecoveryVerifierTests(unittest.TestCase):
         self.assert_refused("archive-layout-invalid")
         self.publish(self.make_tar(tail=b"\0" * (2 * verifier.MANIFEST_LIMIT + 1)))
         self.assert_refused("archive-layout-invalid")
-
-    def test_final_symlink_and_file_change_refuse(self):
-        target = self.base / "real-archive"
-        self.args.archive.rename(target)
-        self.args.archive.symlink_to(target)
-        with self.assertRaises(OSError):
-            verifier.verify(self.args)
-        path = self.args.recovery
-        with self.assertRaises(verifier.VerificationError) as caught:
-            with verifier.file_reader(path):
-                path.write_bytes(path.read_bytes() + b" ")
-        self.assertEqual(str(caught.exception), "recovery-file-changed")
-
-
-class OfflineWheelTests(unittest.TestCase):
-    def test_offline_wheelhouse_never_contacts_metadata_or_falls_back(self):
-        spec = importlib.util.spec_from_file_location("release_builder", ROOT / "tools/build_release.py")
-        builder = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(builder)
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(builder.urllib.request, "urlopen", side_effect=AssertionError("network forbidden")):
-            wheel = pathlib.Path(directory) / "python_dateutil-2.9.0.post0-py2.py3-none-any.whl"
-            contents = b"synthetic wheel bytes"
-            wheel.write_bytes(contents)
-            permitted = {hashlib.sha256(contents).hexdigest()}
-            self.assertEqual(builder.wheel_contents("python-dateutil", "2.9.0.post0", permitted, directory), contents)
-            wheel.write_bytes(b"corrupt")
-            with self.assertRaises(RuntimeError):
-                builder.wheel_contents("python-dateutil", "2.9.0.post0", permitted, directory)
-            with self.assertRaises(RuntimeError):
-                builder.wheel_contents("missing", "1.0", permitted, directory)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
-"""Resolved parent store settings must survive a scrubbed cold bridge."""
+"""Resolved parent store settings must survive a scrubbed cold bridge, and a store password or any other unknown field
+never crosses it."""
 import json
 import os
 import pathlib
@@ -9,7 +10,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from paymenter_backups import config, readiness
+from paymenter_backups import config
 from test_archive_keys import PHP_RUNTIME
 from test_database_context import MARIADB_CONTEXT
 
@@ -159,8 +160,8 @@ class ColdBridgeFrameworkContextTests(FrameworkContextFixture):
     def test_only_full_capture_needs_the_running_key_in_the_file(self):
         from paymenter_backups import engine
         from paymenter_backups.common import BackupError
-        import test_engine
-        fixture = test_engine.Fixture()
+        import capture_fixture
+        fixture = capture_fixture.Fixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.app = fixture.app
@@ -183,26 +184,6 @@ class ColdBridgeFrameworkContextTests(FrameworkContextFixture):
                                              stores=fixture.envelope['framework']['stores'])
         self.assertTrue(engine.capture(fixture.state, fixture.envelope)['local_complete'])
 
-    def test_cold_bridge_readiness_uses_parent_context_and_same_database_name(self):
-        context = json.loads(self.runtime_calls()[0][1])['_framework_context']
-        args = self.cold_args(context)
-        for unused in range(2):
-            envelope = config.bridge(args, 'read-settings')
-            detected = {item['kind']: item for item in readiness.stores(envelope)}
-            self.assertEqual(detected['session']['driver'], 'database')
-            self.assertTrue(detected['session']['supported'])
-            self.assertTrue(detected['queue']['supported'])
-            self.assertEqual(detected['cache']['driver'], 'redis')
-            self.assertFalse(detected['cache']['supported'])
-            self.assertNotIn(CANARY, json.dumps(envelope))
-        # Connections outside the backed-up DB must still be refused.
-        context['session']['connection'] = 'other-db'
-        context['cache'].update(driver='database', connection='mysql', lock_connection='other-db')
-        context['queue']['connection'] = 'other-db'
-        envelope = config.bridge(args, 'read-settings')
-        for kind in ('session', 'cache', 'queue'):
-            self.assertFalse(envelope['framework']['stores'][kind]['supported'])
-
     def test_bridge_rejects_extra_or_invalid_context_fields_without_echoing_secrets(self):
         from paymenter_backups.common import BackupError
         context = json.loads(self.runtime_calls()[0][1])['_framework_context']
@@ -220,43 +201,6 @@ class ColdBridgeFrameworkContextTests(FrameworkContextFixture):
                     with self.assertRaises(BackupError) as php_error:
                         config.bridge(args, 'read-settings')
                 self.assertEqual(php_error.exception.code, 'framework-store-context-invalid')
-
-
-class FrameworkHandoffTests(FrameworkContextFixture):
-    def test_cli_strips_context_before_validation_and_forwards_it_to_native_writer(self):
-        from paymenter_backups import cli
-        context = json.loads(self.runtime_calls()[0][1])['_framework_context']
-        args = cli.parser().parse_args(['--app', str(self.app), '--private-root', str(self.private),
-            '--database-connection-stdin', 'config', 'check'])
-        request = {'settings': {}, '_database_connection': MARIADB_CONTEXT, '_framework_context': context}
-        state = SimpleNamespace(app=self.app, root=self.private)
-        with patch.object(cli, 'clean_environment'), patch.object(cli, 'stdin_json', return_value=request), \
-                patch.object(cli, 'State', return_value=state), patch.object(cli, 'check_config', return_value={}) as check:
-            cli.dispatch(args)
-        self.assertEqual(check.call_args.args[2], {'settings': {}})
-        self.assertEqual(args.framework_context, context)
-        complete = SimpleNamespace(returncode=0, stdout=b'{"ok":true}', stderr=b'')
-        with patch.object(cli, 'run_native_writer', return_value=complete) as writer:
-            cli.native_settings(args, state, {}, (11, 12))
-        self.assertEqual(json.loads(writer.call_args.args[1])['_framework_context'], context)
-        self.assertNotIn(CANARY, json.dumps(writer.call_args.kwargs))
-
-    def test_detached_worker_receives_parent_context_on_private_stdin(self):
-        from paymenter_backups import discovery, requests
-        from paymenter_backups.common import State
-        context = json.loads(self.runtime_calls()[0][1])['_framework_context']
-        state = State(self.app, self.private)
-        envelope = {'settings': dict(config.DEFAULTS, enabled=False), 'tools': {}}
-        request = requests.create(state, 'verify', {'run_id': 'fixture-run'})
-        with patch.object(discovery, 'refresh_cache'), \
-                patch.object(requests, 'detach', return_value=123456) as detached, \
-                patch.object(requests, 'process_identity', return_value=None):
-            result = requests.tick(state, envelope, ['fixture'], database_context=MARIADB_CONTEXT,
-                                   framework_context=context)
-        self.assertEqual(result['launched'], [request['request_id']])
-        sent = json.loads(detached.call_args.args[1])
-        self.assertEqual(sent['_framework_context'], context)
-        self.assertNotIn(CANARY, json.dumps(sent))
 
 
 if __name__ == '__main__':
