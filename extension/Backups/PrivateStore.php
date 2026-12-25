@@ -9,6 +9,7 @@ final class PrivateStore
     /** The row naming the S3 key file, and the names a Save gives that file. Without the row it is credentials.json. */
     public const CREDENTIALS_ROW = 'credentials_file';
     public const CREDENTIALS_FILE = '/^credentials-[0-9a-f]{32}\.json$/D';
+    public const KEY_FILES = '/^credentials(-[0-9a-f]{32})?\.json$/D';
 
     /** A lock the coordinator holds and handed down as an open descriptor; the same flock, never a second one. */
     public static function inheritedLock(string $root, string $name, mixed $fd)

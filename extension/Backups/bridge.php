@@ -144,14 +144,22 @@ try {
             'billing' => $billing, 'tools' => ['php' => $settings['php'] ?: PHP_BINARY, 'python' => $settings['python'] ?? '', 'dump' => $settings['dump'] ?? '', 'mysql' => $settings['mysql'] ?? '', 'tar' => $settings['tar'] ?? '', 'gzip' => $settings['gzip'] ?? '', 'gpg' => $settings['gpg'] ?? ''],
         ];
     };
-    // The key file is the one its row names, credentials.json without a row. Commands
-    // that take credentials.lock look it up only after taking it.
+    // The key file is the one its row names (credentials.json without a row), else the
+    // only key file there, else none. A restored database can name a file a later Save
+    // deleted; it still finds the keys. Commands that take credentials.lock look it up
+    // only after taking it.
     $credentialFile = static function () use ($pdo, $prefix, $extension, $morph, $root): string {
         $named = $pdo->prepare("SELECT value FROM {$prefix}settings WHERE settingable_id=? AND settingable_type=? AND `key`=?");
         $named->execute([$extension['id'], $morph, PrivateStore::CREDENTIALS_ROW]);
         $name = $named->fetchColumn();
         if ($name !== false && !preg_match(PrivateStore::CREDENTIALS_FILE, (string) $name)) { throw new RuntimeException('credentials-unreadable'); }
-        return $root . '/' . ($name === false ? 'credentials.json' : $name);
+        $path = $root . '/' . ($name === false ? 'credentials.json' : $name);
+        if (file_exists($path)) { return $path; }
+        $entries = scandir($root);
+        if ($entries === false) { throw new RuntimeException('credentials-unreadable'); }
+        $found = array_values(preg_grep(PrivateStore::KEY_FILES, $entries));
+        if (count($found) > 1) { throw new RuntimeException('credentials-file-ambiguous'); }
+        return $found ? $root . '/' . $found[0] : $path;
     };
     $credentialPath = $verb === 'read' ? $credentialFile() : null;
     if ($verb === 'read-settings' || ($verb === 'read' && !file_exists($credentialPath))) {
@@ -237,7 +245,7 @@ try {
     if ($verb !== 'read') { throw new RuntimeException('bridge-command-invalid'); }
     echo json_encode($readEnvelope($credentials), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
 } catch (Throwable $error) {
-    $safe = ['private-pipe-required', 'application-unavailable', 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed', 'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported', 'unsupported-database', 'extension-uninstalled', 'native-secret-row-refused', 'private-root-invalid', 'document-roots-invalid', 'private-root-unavailable', 'billing-settings-unreadable', 'installation-mismatch', 'installation-missing', 'credentials-unreadable', 'credentials-invalid', 'bridge-command-invalid', 'private-file-invalid', 'private-write-failed', 'archive-key-invalid', 'archive-key-mismatch', 'archive-key-required', 'archive-key-change-busy', 'archive-key-pending-exists', 'archive-key-already-exists', 'archive-key-limit', 'archive-key-audit-failed'];
+    $safe = ['private-pipe-required', 'application-unavailable', 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed', 'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported', 'unsupported-database', 'extension-uninstalled', 'native-secret-row-refused', 'private-root-invalid', 'document-roots-invalid', 'private-root-unavailable', 'billing-settings-unreadable', 'installation-mismatch', 'installation-missing', 'credentials-unreadable', 'credentials-file-ambiguous', 'credentials-invalid', 'bridge-command-invalid', 'private-file-invalid', 'private-write-failed', 'archive-key-invalid', 'archive-key-mismatch', 'archive-key-required', 'archive-key-change-busy', 'archive-key-pending-exists', 'archive-key-already-exists', 'archive-key-limit', 'archive-key-audit-failed'];
     $code = in_array($error->getMessage(), $safe, true) ? $error->getMessage() : 'bridge-unavailable';
     fwrite(STDERR, json_encode(['error' => $code]) . "\n"); exit(1);
 }

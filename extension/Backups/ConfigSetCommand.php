@@ -17,6 +17,7 @@ final class ConfigSetCommand extends Command
         $frameworkContext = null;
         $writerCause = null;
         $writerField = null;
+        $committing = false;
         try {
             $bytes = stream_get_contents(STDIN, 65537);
             if (strlen($bytes) > 65536) { throw new \RuntimeException('config-invalid'); }
@@ -102,6 +103,7 @@ final class ConfigSetCommand extends Command
             // keep page saves audited even though persistence is in a CLI child.
             config(['audit.console' => true]);
             // The commit is the switch: the changed rows and the row naming new keys land together.
+            $committing = true;
             \Illuminate\Support\Facades\DB::transaction(static function () use ($record, $input, $credentialsFile): void {
                 SettingsWriter::write($record, $input);
                 if ($credentialsFile !== null) { SettingsWriter::nameCredentials($record, $credentialsFile); }
@@ -114,7 +116,7 @@ final class ConfigSetCommand extends Command
                 return self::FAILURE;
             }
             $code = in_array($error->getMessage(), ['busy', 'config-coordination-required', 'config-save-incomplete', 'config-changed',
-                'config-save-outcome-unknown', 'credentials-unreadable', 'credentials-invalid',
+                'credentials-unreadable', 'credentials-invalid',
                 'installation-missing', 'installation-mismatch',
                 'private-file-invalid', 'private-root-invalid', 'billing-settings-unreadable', 'extension-uninstalled',
                 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed',
@@ -123,6 +125,8 @@ final class ConfigSetCommand extends Command
                 'private-pipe-required', 'application-unavailable', 'private-root-unavailable',
                 'archive-key-change-busy'], true) ? $error->getMessage() : 'config-invalid';
             $writerCause ??= $code !== 'config-invalid' ? $code : 'unrecognized';
+            // Only the checks before the transaction are definite: from there on the rows may have committed.
+            if ($committing) { $code = 'config-write-outcome-unknown'; }
             if ($this->option('defer-init')) {
                 // Artisan's styled error() writes to its console output stream.
                 // Internal callers consume a fixed code and bounded cause.

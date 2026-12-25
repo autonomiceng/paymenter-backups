@@ -1,4 +1,5 @@
 """Configuration publication uses real shared locks and synthetic private state."""
+import contextlib
 import copy
 import fcntl
 import json
@@ -130,6 +131,7 @@ namespace Illuminate\Support\Facades {
                 rewind($handle); ftruncate($handle, 0);
                 fwrite($handle, json_encode(\App\Models\Extension::$data)); fflush($handle); fsync($handle);
                 \fixturePause('after-commit');
+                if (@file_get_contents(dirname(\fixtureFile()) . '/fail-at') === 'after-commit') { throw new \PDOException('fixture lost commit answer'); }
                 return $result;
             } finally { self::$active = false; fclose($handle); }
         }
@@ -419,6 +421,23 @@ class CoordinatedSaveTests(PrivateFixture):
         self.assert_worker_reads('new-destination', 'fake-third')
         self.assertEqual(self.key_files(), [self.credentials_file.name])
 
+    def test_a_failure_after_the_commit_is_outcome_unknown_and_the_new_settings_hold(self):
+        for point in ('writer-answer', 'follow-up'):
+            with self.subTest(point=point):
+                bucket, key = point + '-destination', 'fake-' + point
+                if point == 'writer-answer':
+                    (self.state.root / 'fail-at').write_text('after-commit')
+                    self.addCleanup((self.state.root / 'fail-at').unlink, missing_ok=True)
+                    failing = contextlib.nullcontext()
+                else:
+                    (self.state.root / 'fail-at').unlink()
+                    failing = patch('paymenter_backups.requests._sync_schedule', side_effect=OSError('fixture private disk full'))
+                with failing, self.assertRaises(BackupError) as raised:
+                    cli.set_config(self.args, self.state, {'settings': {'s3_bucket': bucket},
+                                                           'credentials': {'access_key': key, 'secret_key': key}})
+                self.assertEqual(raised.exception.code, 'config-write-outcome-unknown')
+                self.assert_worker_reads(bucket, key)
+
     def test_resolved_framework_context_survives_audited_native_save(self):
         self.args.framework_context = {
             'schema_version': 1,
@@ -585,22 +604,23 @@ class CoordinatedSaveTests(PrivateFixture):
         from test_database_context import MARIADB_CONTEXT
 
         self.args.database_connection = MARIADB_CONTEXT
+        # Refusals from the writer's checks are definite; a failure inside its transaction is not.
         cases = (
-            ({'unexpected_setting_name': 'never logged'}, 9, 'unrecognized', None),
-            ({'retention_keep_full': '__fixture_validation_failure__'}, 9,
+            ({'unexpected_setting_name': 'never logged'}, 9, 'config-invalid', 'unrecognized', None),
+            ({'retention_keep_full': '__fixture_validation_failure__'}, 9, 'config-invalid',
              'validation:retention_keep_full:integer', 'retention_keep_full'),
-            ({'retention_keep_full': '7'}, 13, 'actor-login-failed', None),
-            ({'retention_keep_full': '7'}, 14, 'actor-not-authorized', None),
-            ({'retention_keep_full': '7'}, 15, 'actor-login-failed', None),
-            ({'s3_bucket': '__fixture_unexpected_exception__'}, 9, 'unrecognized', None),
+            ({'retention_keep_full': '7'}, 13, 'config-invalid', 'actor-login-failed', None),
+            ({'retention_keep_full': '7'}, 14, 'config-invalid', 'actor-not-authorized', None),
+            ({'retention_keep_full': '7'}, 15, 'config-invalid', 'actor-login-failed', None),
+            ({'s3_bucket': '__fixture_unexpected_exception__'}, 9, 'config-write-outcome-unknown', 'unrecognized', None),
         )
-        for values, actor, cause, field in cases:
+        for values, actor, code, cause, field in cases:
             with self.subTest(cause=cause), \
                     self.state.lock('config.lock') as config_fd, self.state.lock('tick.lock') as tick_fd:
                 before = self.rows()
                 with self.assertRaises(BackupError) as raised:
                     cli.native_settings(self.args, self.state, values, (config_fd, tick_fd), actor=actor)
-                self.assertEqual(raised.exception.code, 'config-invalid')
+                self.assertEqual(raised.exception.code, code)
                 self.assertEqual(raised.exception.detail, {'writer_cause': cause})
                 self.assertEqual(raised.exception.field, field)
                 self.assertEqual(self.rows(), before, 'refused writer changed native rows')

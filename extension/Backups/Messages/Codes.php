@@ -22,11 +22,10 @@ final class Codes
         // Scheduling and admission
         'busy' => 'Another backup task was running. This one will try again next minute.',
         'config-changed' => 'Settings changed while you were saving. Open Settings again and re-enter your changes.',
-        'config-save-outcome-unknown' => 'The save couldn\'t be confirmed. Refresh, check your settings and save again.',
         'config-save-failed' => 'Setup didn\'t finish. Open Settings again and check what was saved.',
         'config-coordination-required' => 'Save couldn\'t lock the settings. Run the normal Save command again.',
         'config-save-incomplete' => 'Save didn\'t finish. Open Settings again and check your settings and keys.',
-        'config-write-outcome-unknown' => 'The save couldn\'t be confirmed. Refresh, check your settings and save again.',
+        'config-write-outcome-unknown' => 'Refresh. If your changes are missing, reapply them and save.',
         'billing-guard-stale' => 'Backups need Paymenter\'s cron job to have run in the last few minutes, so they can avoid the daily billing run. Check the cron job on the Backups tab.',
         'billing-window-protected' => 'Starts after the daily billing run.',
         'schedule-overlaps-billing' => 'This time is too close to Paymenter\'s daily billing run. Pick a time outside the window shown under the time.',
@@ -115,6 +114,7 @@ final class Codes
         'backup-tick-unavailable' => 'Paymenter\'s scheduler could not start Backups. Check the configured binaries and the data folder.',
 
         // Credentials
+        'credentials-file-ambiguous' => 'The private folder has more than one saved key file. Move all but the newest credentials file somewhere safe outside it, then try again.',
         'credentials-unreadable' => 'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep the credentials file. Replacing it can lose keys for earlier S3 backups.',
         'credentials-invalid' => 'Enter both access key ID and secret access key.',
         'credentials-save-failed' => 'The encrypted keys file couldn\'t be written. Check that the site user can write the data folder.',

@@ -31,7 +31,7 @@ if ($mode === 'upload') {
 } elseif ($mode === 'env-db-save') {
     check(config('database.default') === 'mariadb', 'environment-only default driver was not loaded');
     $diagnostic = Paymenter\Extensions\Others\Backups\Runtime::errorDetails(
-        '{"error":"config-save-outcome-unknown","detail":{"writer_cause":"password=fixture-secret"}}');
+        '{"error":"config-write-outcome-unknown","detail":{"writer_cause":"password=fixture-secret"}}');
     check($diagnostic['cause'] === 'unrecognized', 'native Save diagnostic accepted an unsafe cause');
     $db = (new Illuminate\Database\ConfigurationUrlParser)->parseConfiguration(config('database.connections.mariadb'));
     check(($db['driver'] ?? null) === 'mariadb' && ($db['database'] ?? null) === 'paymenter_fixture'
@@ -95,7 +95,7 @@ if ($mode === 'upload') {
         }
         if (($result['updated'] ?? false) !== true) {
             fwrite(STDERR, 'Native Save diagnostic: ' . json_encode([
-                'outcome' => $runtime::safeWriterCause($result['error'] ?? null) ?? 'config-save-outcome-unknown',
+                'outcome' => $runtime::safeWriterCause($result['error'] ?? null) ?? 'config-write-outcome-unknown',
                 'cause' => $runtime::safeWriterCause($result['writer_cause'] ?? null) ?? 'unrecognized',
             ], JSON_THROW_ON_ERROR) . "\n");
         }
@@ -180,7 +180,7 @@ if ($mode === 'upload') {
         Illuminate\Support\Facades\Auth::login($admin);
         $writerCausePage = $save(['settings.retention_keep_full' => $writerCauseNextKeep]);
         $writerCauseNotices = $notices();
-        $writerCauseNotice = array_values(array_filter($writerCauseNotices, static fn ($item) => $item['title'] === 'Settings not saved'))[0] ?? null;
+        $writerCauseNotice = array_values(array_filter($writerCauseNotices, static fn ($item) => $item['status'] === 'danger'))[0] ?? null;
         check(is_array($writerCauseNotice) && str_contains($writerCauseNotice['body'], 'Writer cause: actor-not-authorized.'),
             'Save notice did not show the bounded native writer cause');
         check(str_contains($text($writerCausePage), 'Writer cause: actor-not-authorized.'),

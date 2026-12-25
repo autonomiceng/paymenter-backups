@@ -20,7 +20,7 @@ final class Runtime
     private const SAFE_WRITER_CAUSES = [
         'actor-login-failed', 'actor-not-authorized', 'archive-key-change-busy', 'application-unavailable',
         'billing-settings-unreadable', 'busy', 'command-not-registered', 'config-changed',
-        'config-coordination-required', 'config-save-incomplete', 'config-save-outcome-unknown',
+        'config-coordination-required', 'config-save-incomplete',
         'config-write-failed', 'config-write-outcome-unknown', 'credentials-invalid', 'credentials-unreadable',
         'framework-store-context-invalid', 'database-connection-invalid', 'database-connection-failed', 'database-pdo-driver-unavailable',
         'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported',
@@ -321,7 +321,7 @@ PYTHON;
             self::writerFailed('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"writer-timeout"}}');
         }
         if (!$process->isSuccessful()) {
-            $failure = self::errorDetails($process->getErrorOutput(), 'config-save-outcome-unknown');
+            $failure = self::errorDetails($process->getErrorOutput(), 'config-write-outcome-unknown');
             if (($failure['cause'] ?? null) !== null || in_array($failure['code'], ['command-not-registered', 'config-write-outcome-unknown', 'config-write-failed'], true)) {
                 self::writerFailed($process->getErrorOutput());
             }

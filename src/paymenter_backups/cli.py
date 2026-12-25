@@ -177,7 +177,8 @@ def native_settings(args, state, values, descriptors, actor=None, credentials_fi
                 field = None
             if cause == "command-not-registered":
                 raise BackupError("command-not-registered", detail={"writer_cause": cause})
-            # The transaction is the writer's last step, so a refusal it reports wrote nothing.
+            # The writer answers config-write-outcome-unknown from its transaction on, so any
+            # other refusal came from its checks before it and wrote nothing.
             if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", code):
                 raise BackupError("config-write-failed" if code == "config-coordination-required" else code,
                                   field=field, detail={"writer_cause": cause})
@@ -246,12 +247,16 @@ def set_config(args, state, changes):
         name = None if credentials is None else bridge(args, "credentials-stage", credentials, lock_fd=credential_fd)["name"]
         values = {key: json.dumps(value) if isinstance(value, list) else value for key, value in settings.items()}
         native_settings(args, state, values, (config_fd, tick_fd), actor, credentials_file=name)
-        if name is not None:
-            remove_unnamed_credentials(state, name)
-        state.apply_policy(envelope["settings"], write=True)
-        from .requests import _sync_schedule
-        _sync_schedule(state, envelope["settings"], time.time())
-        atomic_json(state.root / "configuration-advisory.json", {"schema_version": 1, "checked_at": time.time(), "valid": True})
+        try:
+            if name is not None:
+                remove_unnamed_credentials(state, name)
+            state.apply_policy(envelope["settings"], write=True)
+            from .requests import _sync_schedule
+            _sync_schedule(state, envelope["settings"], time.time())
+            atomic_json(state.root / "configuration-advisory.json", {"schema_version": 1, "checked_at": time.time(), "valid": True})
+        except Exception as failure:
+            # The rows committed; staff see this as a Save to check, never as one not made.
+            raise BackupError("config-write-outcome-unknown") from failure
     return {"updated": True, "credentials_updated": credentials is not None,
             **({"local_storage_error": local_storage_error} if local_storage_error else {})}
 

@@ -66,8 +66,9 @@ refuse with `database-tls-unsupported`; don't remove a TLS requirement to get pa
 lock; `busy` means nothing was written. S3 keys go to a new private file, and the
 transaction that writes the changed rows also names that file, so a save that is
 refused or stopped keeps the old settings and keys. After the commit, key files no row
-names are deleted. `config-write-outcome-unknown` means the writer didn't answer: check
-the current settings and repeat `config set` with the intended settings and keys.
+names are deleted. Only the writer's checks before its transaction refuse for certain.
+Any later failure, including one after the commit, is `config-write-outcome-unknown`:
+check the current settings and repeat `config set` with the intended settings and keys.
 
 Pipe secrets from your secret manager rather than saving JSON in shell history:
 

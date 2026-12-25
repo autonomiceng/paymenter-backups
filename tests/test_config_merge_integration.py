@@ -7,9 +7,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from paymenter_backups import config, engine, key_cli, tools
+from paymenter_backups import cli, config, engine, key_cli, tools
 from paymenter_backups.common import BackupError, State
 import test_archive_keys as archive_keys
 
@@ -179,6 +180,50 @@ class MergedBridgeTests(unittest.TestCase):
         self.assertEqual(self.saved()['archive_encryption']['keys'], {})
         self.call('archive-key-generate')
         self.assertEqual(self.call('archive-key-status')['state'], 'pending')
+
+    def row(self, name):
+        """The environment for a database whose credentials_file row is name, or that has none."""
+        return dict(os.environ, **({'FIXTURE_CREDENTIALS_ROW': name} if name else {}))
+
+    def save_keys(self, row, keys):
+        """One Save's key switch: the bridge stages under the held lock, the row names the copy, the rest is swept."""
+        descriptor = os.open(self.private / 'credentials.lock', os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            result = subprocess.run([PHP, str(self.runner), str(ROOT), str(self.private), 'credentials-stage', str(descriptor)],
+                                    input=json.dumps(keys).encode(), capture_output=True, timeout=15,
+                                    pass_fds=(descriptor,), env=self.row(row))
+            if result.returncode == 0:
+                cli.remove_unnamed_credentials(SimpleNamespace(root=self.private), json.loads(result.stdout)['name'])
+        finally:
+            os.close(descriptor)
+        return result
+
+    def key_files(self):
+        return sorted(path.name for path in self.private.glob('credentials*.json'))
+
+    def test_a_restored_database_never_saves_over_the_recovery_keys(self):
+        self.call('credentials-write', {'access_key': 'fake-access', 'secret_key': 'fake-secret'})
+        pending = self.call('archive-key-generate')
+        keys = {'access_key': 'fake-access-2', 'secret_key': 'fake-secret-2'}
+        first = json.loads(self.save_keys(None, keys).stdout)['name']
+        self.save_keys(first, keys)
+        # The first pointer restored, then a database from before any switch.
+        for restored in (first, None):
+            with self.subTest(restored=restored):
+                saved = self.save_keys(restored, keys)
+                self.assertEqual(saved.returncode, 0, saved.stderr.decode())
+                exported = self.call('archive-key-export', env=self.row(json.loads(saved.stdout)['name']), check=False)
+                self.assertEqual(exported.returncode, 0, exported.stderr.decode())
+                self.assertEqual(json.loads(exported.stdout)['fingerprint'], pending['fingerprint'])
+        # With the named file gone and two others left, nothing is staged or swept.
+        [kept] = self.key_files()
+        (self.private / ('credentials-' + 'e' * 32 + '.json')).write_bytes((self.private / kept).read_bytes())
+        before = self.key_files()
+        refused = self.save_keys(first, keys)
+        self.assertEqual(json.loads(refused.stderr), {'error': 'credentials-file-ambiguous'})
+        self.assertEqual(self.key_files(), before)
+        self.assertEqual(json.loads(self.call('read', env=self.row(first), check=False).stderr), {'error': 'credentials-file-ambiguous'})
 
     def test_combined_write_obeys_same_namespace_flock(self):
         self.call('archive-key-generate')

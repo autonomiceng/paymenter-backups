@@ -110,7 +110,7 @@ trait SavesSettings
         } catch (\Throwable $error) {
             $this->storedForm = null;
             $this->overviewCache = null;
-            $code = $error instanceof \RuntimeException ? $error->getMessage() : 'config-save-outcome-unknown';
+            $code = $error instanceof \RuntimeException ? $error->getMessage() : 'config-write-outcome-unknown';
             $cause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException
                 ? Runtime::safeWriterCause($error->cause) : null;
             if ($this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
@@ -118,7 +118,7 @@ trait SavesSettings
                 $this->overviewError = $code;
                 $this->overviewErrorCause = $cause;
             }
-            if (in_array($code, ['config-save-outcome-unknown', 'config-write-outcome-unknown'], true)) {
+            if ($code === 'config-write-outcome-unknown') {
                 Notification::make()->title('Save outcome unknown')->warning()
                     ->body(Codes::withWriterCause(Codes::error($code), $cause))->send();
             } else {
