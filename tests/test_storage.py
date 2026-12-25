@@ -292,25 +292,6 @@ class S3ProtocolTests(unittest.TestCase):
         self.assertEqual(self.objects, {"/fixture/unrelated/customer.txt": b"preserve"})
         self.assertTrue(all(key.startswith("/fixture/owned/fixture-installation/probes/") for _, key, _, _ in self.trace))
 
-    def test_explicit_delivery_repairs_checked_legacy_interrupted_manifest(self):
-        from paymenter_backups import artifacts
-        fixture, journal = self.capture_fixture()
-        with patch("paymenter_backups.storage.client", return_value=self.s3):
-            deliver(fixture.state, fixture.envelope, journal["run_id"])
-            old = artifacts.journal(fixture.state, journal["run_id"])
-            manifest = old.pop("manifest")
-            old["remote"].pop("scope")
-            old["retention_delete_intent"] = {"manifest": manifest, "remote_verified": True}
-            fixture.state.save(old)
-            pathlib.Path(old["manifest_path"]).unlink()
-            result = deliver(fixture.state, fixture.envelope, journal["run_id"])
-        repaired = artifacts.journal(fixture.state, journal["run_id"])
-        self.assertTrue(result["remote_delivered"])
-        self.assertEqual(read_json(repaired["manifest_path"]), manifest)
-        self.assertTrue(repaired["legacy_retention_recovery"]["metadata_repaired"])
-        self.assertIn("scope", repaired["remote"])
-        self.assertNotIn("retention_delete_intent", repaired)
-
     def test_retrieval_resumes_after_publication_without_refetching_or_overwriting(self):
         from paymenter_backups import artifacts, retrieval
         fixture, first, second = self.prepared_fixture("first", "second")

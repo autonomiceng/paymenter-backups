@@ -230,8 +230,6 @@ final class Codes
 
         // Storage, uploads and deletion
         'installation-state-orphaned' => 'The data folder has files but no installation.json. Restore that file, or choose a new empty folder.',
-        'legacy-local-source-damaged' => 'This older backup failed verification. Use another one.',
-        'legacy-manifest-replaced' => 'This older backup\'s record changed. Verify it, then try again.',
         'retrieve-local-copy-changed' => 'The downloaded copy changed before it was ready, so it isn\'t offered. Try again.',
         'retrieve-intent-invalid' => 'An earlier download from S3 left a damaged record. Check the data folder.',
         'retention-pointer-update-failed' => 'Couldn\'t update the "latest backup" file in S3. Check that the S3 keys allow writes, then run cleanup again.',

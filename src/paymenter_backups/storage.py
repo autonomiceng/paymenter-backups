@@ -328,57 +328,6 @@ def upload(s3, bucket, key, path, journal=None, state=None):
             raise
 
 
-def recover_legacy_delivery_source(state, item):
-    """Explicit delivery may recover a checked source from a legacy removal intent."""
-    intent = item.get("retention_delete_intent")
-    if not intent or item.get("copy_state_version") == 2 or item.get("retained_deleted"):
-        return
-    manifest = intent.get("manifest")
-    artifacts.validate_manifest(state, item, manifest)
-    location = artifacts.locations(state, item)
-    with artifacts.open_owned(location, location[1].name) as (descriptor, info):
-        artifact = artifacts.Artifact(item, manifest, descriptor, info)
-        if info.st_size != manifest["archive"]["size"] or artifact.digest() != manifest["archive"]["sha256"]:
-            raise BackupError("legacy-local-source-damaged")
-        check_archive(artifact.reader, manifest)
-        if not artifact.unchanged():
-            raise BackupError("legacy-local-source-damaged")
-    repaired = False
-    try:
-        if artifacts.read_manifest(state, item, location) != manifest:
-            raise BackupError("legacy-local-source-damaged")
-    except BackupError as error:
-        if error.code != "artifact-missing":
-            raise
-        directory_fd = artifacts.open_directory(location[0])
-        name = ".legacy-manifest-" + uuid.uuid4().hex
-        try:
-            current = os.fstat(directory_fd)
-            if (current.st_dev, current.st_ino) != location.key:
-                raise BackupError("artifact-location-invalid")
-            descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
-            with os.fdopen(descriptor, "wb") as output:
-                output.write(json_bytes(manifest))
-                output.flush()
-                os.fsync(output.fileno())
-            try:
-                os.link(name, location[2].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
-            except FileExistsError:
-                raise BackupError("legacy-manifest-replaced") from None
-            os.fsync(directory_fd)
-            repaired = True
-        finally:
-            try:
-                os.unlink(name, dir_fd=directory_fd)
-            except FileNotFoundError:
-                pass
-            os.close(directory_fd)
-    item.update({"manifest": manifest, "copy_state_version": 2, "local_complete": True,
-                 "legacy_retention_recovery": {"at": time.time(), "metadata_repaired": repaired}})
-    item.pop("retention_delete_intent", None)
-    state.save(item)
-
-
 def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, bind=None):
     """Delivery and optional staging removal share one run-lock attempt.
 
@@ -461,7 +410,6 @@ def _deliver_plaintext(state, envelope, run_id, locked=False):
             if (old["scope"] != remote_scope(state, envelope) or old.get("bucket") != envelope["settings"]["s3_bucket"]
                     or old.get("key") != prefix(state, envelope) + run_id + ".tar.gz"):
                 raise BackupError("multipart-destination-mismatch")
-        recover_legacy_delivery_source(state, source)
         manifest = verify(state, run_id, show=True)
         journal = artifacts.journal(state, run_id)
         if envelope["settings"]["destination"] != "s3":

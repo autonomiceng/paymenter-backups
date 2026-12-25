@@ -235,8 +235,7 @@ def deleting(item):
 
 
 def deleted(item):
-    return bool(item.get("retained_deleted") or (deleting(item) and item["delete_intent"].get("location", "all") in ("local", "all"))
-                or (item.get("retention_delete_intent") and item.get("copy_state_version") != 2))
+    return bool(item.get("retained_deleted") or (deleting(item) and item["delete_intent"].get("location", "all") in ("local", "all")))
 
 
 class Artifact:
