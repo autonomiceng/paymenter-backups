@@ -56,17 +56,11 @@ final class PrivateStore
             if (!is_dir($path) || !($root = realpath($path))) { return null; }
             $identified = self::hasReadableInstallationMarker($root);
             $repairRequired = $savedRoot && self::installedOrRequiresRepair($root);
-            if (fileowner($root) !== posix_geteuid()) {
-                $params = ['path' => self::displayPath($root), 'reason' => 'owner', 'identified' => $identified];
-                if ($repairRequired) { $params['repair_required'] = true; }
-                return ['code' => 'private-root-invalid', 'params' => $params];
-            }
-            if ((fileperms($root) & 07777) !== 0700) {
-                $params = ['path' => self::displayPath($root), 'reason' => 'mode', 'identified' => $identified];
-                if ($repairRequired) { $params['repair_required'] = true; }
-                return ['code' => 'private-root-invalid', 'params' => $params];
-            }
-            return null;
+            $reason = fileowner($root) !== posix_geteuid() ? 'owner' : ((fileperms($root) & 07777) !== 0700 ? 'mode' : null);
+            if ($reason === null) { return null; }
+            $params = ['path' => self::displayPath($root), 'reason' => $reason, 'identified' => $identified];
+            if ($repairRequired) { $params['repair_required'] = true; }
+            return ['code' => 'private-root-invalid', 'params' => $params];
         }
         if (!is_writable($canonical) || !is_executable($canonical)) {
             return self::unavailable($prospective, $canonical, false, $savedRoot);
@@ -114,16 +108,8 @@ final class PrivateStore
     {
         $identified = $pathExists && self::hasReadableInstallationMarker($path);
         $repairRequired = $savedRoot && self::installedOrRequiresRepair($path);
-        if (!is_dir($parent)) {
-            $params = [
-                'path' => self::displayPath($path), 'parent' => self::displayPath($parent), 'parent_is_folder' => false,
-                'path_exists' => $pathExists, 'identified' => $identified,
-            ];
-            if ($repairRequired) { $params['repair_required'] = true; }
-            return ['code' => 'private-root-unavailable', 'params' => $params];
-        }
         $params = [
-            'path' => self::displayPath($path), 'parent' => self::displayPath($parent), 'parent_is_folder' => true,
+            'path' => self::displayPath($path), 'parent' => self::displayPath($parent), 'parent_is_folder' => is_dir($parent),
             'path_exists' => $pathExists, 'identified' => $identified,
         ];
         if ($repairRequired) { $params['repair_required'] = true; }
