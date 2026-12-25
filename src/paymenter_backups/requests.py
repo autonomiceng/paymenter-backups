@@ -209,15 +209,8 @@ def due_slots(settings, now=None, since=None, window_seconds=None, kind=None):
             continue
         if since is not None and minute * 60 <= since:
             continue
-        local = datetime.datetime.fromtimestamp(minute * 60, zone)
-        if local.fold:
-            continue
-        if not slot_matches(settings, local):
-            continue
-        if settings["schedule_frequency"] == "weekly" and local.weekday() not in settings["schedule_weekdays"]:
-            continue
-        slot = local.strftime("%Y-%m-%dT%H:%M") + "@" + settings["schedule_timezone"]
-        if slot not in seen:
+        slot = slot_at(settings, minute, zone)
+        if slot is not None and slot not in seen:
             seen.add(slot)
             yield slot, minute * 60
 
@@ -233,23 +226,24 @@ def next_slot(settings, now=None, horizon=8 * 86400, kind=None):
     start = int(now // 60) + 1
     seen = {slot for slot, _ in due_slots(settings, now, window_seconds=86400)}
     for minute in range(start, start + horizon // 60):
-        local = datetime.datetime.fromtimestamp(minute * 60, zone)
-        if local.fold:
-            continue
-        if not slot_matches(settings, local):
-            continue
-        if settings["schedule_frequency"] == "weekly" and local.weekday() not in settings["schedule_weekdays"]:
-            continue
-        slot = local.strftime("%Y-%m-%dT%H:%M") + "@" + settings["schedule_timezone"]
-        if slot not in seen:
+        slot = slot_at(settings, minute, zone)
+        if slot is not None and slot not in seen:
             return minute * 60
     return None
 
 
-def slot_matches(settings, local):
+def slot_at(settings, minute, zone):
+    """The schedule slot a UTC minute starts, or None. A repeated local time runs at its first pass only."""
+    local = datetime.datetime.fromtimestamp(minute * 60, zone)
+    if local.fold:
+        return None
     if settings["schedule_frequency"] == "hourly":
-        return local.hour % settings["database_every_hours"] == 0 and local.minute == settings["database_minute"]
-    return local.strftime("%H:%M") == settings["schedule_time"]
+        matches = local.hour % settings["database_every_hours"] == 0 and local.minute == settings["database_minute"]
+    else:
+        matches = local.strftime("%H:%M") == settings["schedule_time"]
+    if not matches or (settings["schedule_frequency"] == "weekly" and local.weekday() not in settings["schedule_weekdays"]):
+        return None
+    return local.strftime("%Y-%m-%dT%H:%M") + "@" + settings["schedule_timezone"]
 
 
 def schedule_fingerprint(settings):
