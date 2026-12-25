@@ -670,7 +670,7 @@ class SchedulerTests(PrivateFixture):
 
 
 class StorageTests(PrivateFixture):
-    def test_fresh_get_uses_current_folder_and_resumes_publication_there(self):
+    def test_fresh_get_uses_current_folder_and_a_stopped_one_starts_again_there(self):
         from paymenter_backups import retrieval
         self.remote()
         archive, manifest = self.backup('disk', deliver=True, folder='mount')
@@ -691,7 +691,9 @@ class StorageTests(PrivateFixture):
             self.assertEqual(target.read_bytes(), b'keep')
             target.unlink()
         self.assertEqual(offer(), ('retrieve', None))
-        with patch.object(retrieval, 'complete_retrieval', side_effect=BackupError('interrupted')):
+        # A killed worker records nothing after publishing and cleans up nothing.
+        with patch.object(retrieval, 'record_local_copy', side_effect=BackupError('interrupted')), \
+                patch.object(retrieval, 'cleanup_retrieve_work'):
             with self.assertRaisesRegex(BackupError, 'interrupted'):
                 retrieval.retrieve(self.state, self.envelope, 'disk')
         self.assertTrue((current / archive.name).is_file())

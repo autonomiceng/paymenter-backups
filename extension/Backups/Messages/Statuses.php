@@ -126,7 +126,7 @@ final class Statuses
     /** Failures whose own message already says which task failed. */
     private const NAMED_FAILURES = [
         'verify' => ['remote-check-failed', 'archive-changed-during-verification'],
-        'retrieve' => ['retrieve-spool-changed', 'retrieve-local-copy-changed'],
+        'retrieve' => ['retrieve-spool-changed'],
         'deliver' => ['s3-delivery-failed', 's3-readback-mismatch', 's3-manifest-readback-mismatch', 's3-pointer-readback-mismatch', 'archive-changed-during-delivery',
             'delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked', 'delivery-destination-changed'],
         'delete' => ['delete-remote-delete-failed', 'delete-local-delete-failed', 'delete-location-changed', 'delete-mode-unknown'],

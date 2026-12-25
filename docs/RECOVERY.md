@@ -160,7 +160,7 @@ Each backup tracks its local and S3 copies independently. Expiring a local copy
 does not expire its S3 copy. Use **Get from S3** on the page, or `retrieve ID
 --execute` from the CLI, to verify and restore a local copy before downloading.
 New retrievals use the current **Backup folder**, even if the old mount
-point still exists. An interrupted transfer resumes in its original folder.
+point still exists. An interrupted transfer starts again in its original folder.
 Retrieval respects disk limits and protects the resulting local copy from
 automatic retention for 24 hours. It never overwrites an existing archive or
 manifest. Verification and retrieval require the recorded S3 destination and

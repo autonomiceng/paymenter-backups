@@ -292,7 +292,7 @@ class S3ProtocolTests(unittest.TestCase):
         self.assertEqual(self.objects, {"/fixture/unrelated/customer.txt": b"preserve"})
         self.assertTrue(all(key.startswith("/fixture/owned/fixture-installation/probes/") for _, key, _, _ in self.trace))
 
-    def test_retrieval_resumes_after_publication_without_refetching_or_overwriting(self):
+    def test_retrieval_stopped_after_publication_starts_again_with_one_copy(self):
         from paymenter_backups import artifacts, retrieval
         fixture, first, second = self.prepared_fixture("first", "second")
         fixture.settings.update(retention_keep_database=1, s3_retention_policy_database="keep-all")
@@ -300,17 +300,22 @@ class S3ProtocolTests(unittest.TestCase):
             deliver(fixture.state, fixture.envelope, first["run_id"])
             deliver(fixture.state, fixture.envelope, second["run_id"])
             retention(fixture.state, fixture.envelope, True)
-            with patch("paymenter_backups.retrieval.complete_retrieval", side_effect=BackupError("simulated-publish-crash")):
-                with self.assertRaisesRegex(BackupError, "simulated-publish-crash"):
+            # A killed worker records nothing after publishing and cleans up nothing.
+            with patch("paymenter_backups.retrieval.record_local_copy", side_effect=BackupError("stopped")), \
+                    patch("paymenter_backups.retrieval.cleanup_retrieve_work"):
+                with self.assertRaisesRegex(BackupError, "stopped"):
                     retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])
             pending = artifacts.journal(fixture.state, first["run_id"])
+            archive = pathlib.Path(pending["archive_path"])
             self.assertFalse(pending["local_complete"])
-            self.assertIn("retrieve_intent", pending)
+            self.assertTrue(archive.exists())
             self.trace.clear()
             result = retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])
-            self.assertFalse(any(verb == "GET" for verb, _, _, _ in self.trace))
+            self.assertTrue(any(verb == "GET" for verb, _, _, _ in self.trace))
         self.assertTrue(result["retrieved"])
-        self.assertNotIn("retrieve_intent", artifacts.journal(fixture.state, first["run_id"]))
+        self.assertNotIn("retrieve_work", artifacts.journal(fixture.state, first["run_id"]))
+        self.assertEqual(sorted(path.name for path in archive.parent.iterdir() if first["run_id"] in path.name or ".remote-" in path.name),
+                         sorted((archive.name, pathlib.Path(pending["manifest_path"]).name)))
 
     def test_retrieval_retry_reclaims_only_its_recorded_abandoned_spool(self):
         from paymenter_backups import artifacts, retrieval

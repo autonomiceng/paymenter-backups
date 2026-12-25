@@ -145,7 +145,7 @@ class HistoryRetention(PrivateFixture):
 
     def test_incomplete_intents_and_extra_work_prevent_run_archival(self):
         original = self.deleted_run()
-        for key in ('delivery_intent', 'retrieve_intent', 'local_delete_intent',
+        for key in ('delivery_intent', 'retrieve_work', 'local_delete_intent',
                     'remote_delete_intent', 'retention_delete_intent', 'staging_removal_intent', 'multipart'):
             with self.subTest(key=key):
                 row = dict(original, **{key: {'at': OLD}})

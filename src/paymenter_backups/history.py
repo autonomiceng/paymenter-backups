@@ -17,7 +17,7 @@ OPEN = frozenset({'pending', 'deferred', 'launching', 'running'})
 RECENT_NAMES = {'runs': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json'),
                 'requests': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.([a-z-]{1,40})\.([a-z-]{1,40})\.json')}
 COLD_NAME = re.compile(r'([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json')
-INTENTS = ('delivery_intent', 'retrieve_intent', 'local_delete_intent',
+INTENTS = ('delivery_intent', 'retrieve_work', 'local_delete_intent',
            'remote_delete_intent', 'retention_delete_intent', 'staging_removal_intent', 'multipart')
 
 
