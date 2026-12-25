@@ -155,7 +155,7 @@ try {
         if ($name !== false && !preg_match(PrivateStore::CREDENTIALS_FILE, (string) $name)) { throw new RuntimeException('credentials-unreadable'); }
         $path = $root . '/' . ($name === false ? 'credentials.json' : $name);
         if (file_exists($path)) { return $path; }
-        $entries = scandir($root);
+        $entries = is_dir($root) ? scandir($root) : []; // A fresh install has no folder yet.
         if ($entries === false) { throw new RuntimeException('credentials-unreadable'); }
         $found = array_values(preg_grep(PrivateStore::KEY_FILES, $entries));
         if (count($found) > 1) { throw new RuntimeException('credentials-file-ambiguous'); }

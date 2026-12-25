@@ -225,6 +225,10 @@ class MergedBridgeTests(unittest.TestCase):
         self.assertEqual(self.key_files(), before)
         self.assertEqual(json.loads(self.call('read', env=self.row(first), check=False).stderr), {'error': 'credentials-file-ambiguous'})
 
+    def test_a_fresh_install_without_its_folder_reads_no_keys(self):
+        self.private.rename(self.private.with_name('elsewhere'))
+        self.assertEqual(self.call('read')['credentials'], [])
+
     def test_combined_write_obeys_same_namespace_flock(self):
         self.call('archive-key-generate')
         namespace = self.saved()['archive_encryption']
