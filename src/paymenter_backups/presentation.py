@@ -308,8 +308,8 @@ def billing_window(settings, billing):
     try:
         daily = datetime.datetime.strptime(value['time'], '%H:%M')
         from .maintenance import billing_window as protected
-        # The wider of the two backup types' windows.
-        before, after = protected(dict(settings, mode='database-online'))
+        # The page says when full backups won't start.
+        before, after = protected(dict(settings, mode='full-quiesced'))
         value['window_before'] = (daily - datetime.timedelta(seconds=before)).strftime('%H:%M')
         value['window_after'] = (daily + datetime.timedelta(seconds=after)).strftime('%H:%M')
     except (TypeError, ValueError, OverflowError):
