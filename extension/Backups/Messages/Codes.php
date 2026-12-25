@@ -114,7 +114,7 @@ final class Codes
         'backup-tick-unavailable' => 'Paymenter\'s scheduler could not start Backups. Check the configured binaries and the data folder.',
 
         // Credentials
-        'credentials-file-ambiguous' => 'The private folder has more than one saved key file. Move all but the newest credentials file somewhere safe outside it, then try again.',
+        'credentials-file-ambiguous' => 'Multiple credentials files found. Leave the newest in the private folder. Move the others to secure storage elsewhere for recovery, then retry.',
         'credentials-unreadable' => 'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS and keep the credentials file. Replacing it can lose keys for earlier S3 backups.',
         'credentials-invalid' => 'Enter both access key ID and secret access key.',
         'credentials-save-failed' => 'The encrypted keys file couldn\'t be written. Check that the site user can write the data folder.',
