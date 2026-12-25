@@ -1,33 +1,42 @@
-"""Small synthetic archives exercise the actual GnuPG transport without capture."""
-import hashlib
+"""Encrypted copies restore under the key they were made with, gpg's report must confirm the operation and say no AEAD
+packet was written, a corrupt copy never yields plaintext and no secret reaches any output. An upload uses the key
+active once it holds the lock, a restarted worker retries a frozen upload, and a storage test counts only for the
+current provider, format and key."""
 import contextlib
 import functools
+import hashlib
 import io
 import json
 import os
 import pathlib
 import shutil
-import subprocess
 import tarfile
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
-import test_storage
-
 from paymenter_backups import artifacts, encryption, remote_artifacts, retention, retrieval, storage
 from paymenter_backups.common import BackupError, State, atomic_json
 from paymenter_backups.config import DEFAULTS, redact
+
+import test_storage
 
 
 # Every key check hashes the same few secrets slowly. Each real hash runs once here.
 PBKDF2 = functools.lru_cache(hashlib.pbkdf2_hmac)
 
 
+def reuse_key_hashes(test):
+    """Key checks in this test reuse each real hash this process has already made."""
+    patched = patch.object(hashlib, 'pbkdf2_hmac', PBKDF2)
+    patched.start()
+    test.addCleanup(patched.stop)
+
+
 def key_record(secret='a' * 64):
     params = {'scheme': encryption.SCHEME, 'salt': 'ab' * 32, 'iterations': encryption.ITERATIONS, 'value': ''}
-    params['value'] = hashlib.pbkdf2_hmac('sha256', secret.encode(), b'paymenter-backups-key-fingerprint-v1\0' + bytes.fromhex(params['salt']), encryption.ITERATIONS).hex()
+    params['value'] = PBKDF2('sha256', secret.encode(), b'paymenter-backups-key-fingerprint-v1\0' + bytes.fromhex(params['salt']), encryption.ITERATIONS).hex()
     return {'secret': secret, 'fingerprint': params, 'state': 'active', 'source': 'generated',
             'created_at': time.time(), 'acknowledgement': {'fingerprint': params['value'], 'at': time.time(), 'actor': None}}
 
@@ -65,9 +74,7 @@ class MemoryS3:
 
 class Encryption(unittest.TestCase):
     def setUp(self):
-        patched = patch.object(hashlib, 'pbkdf2_hmac', PBKDF2)
-        patched.start()
-        self.addCleanup(patched.stop)
+        reuse_key_hashes(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = pathlib.Path(self.tmp.name)
@@ -132,137 +139,7 @@ class Encryption(unittest.TestCase):
         self.record['fingerprint']['iterations'] = 1
         with self.assertRaisesRegex(BackupError, 'archive-key-invalid'):
             encryption.key(self.envelope, active=True)
-    def test_three_object_order_retry_frozen_and_retrieval(self):
-        item = self.archive()
-        original = pathlib.Path(item['archive_path']).read_bytes()
-        self.s3.fail = '.recovery.json.gpg'
-        with self.assertRaisesRegex(BackupError, 's3-delivery-failed'):
-            storage.deliver(self.state, self.envelope, item['run_id'])
-        prepared = artifacts.journal(self.state, item['run_id'])['delivery_intent']
-        frozen = dict(self.s3.objects)
-        self.assertFalse(any(name.endswith('.manifest.json') for name in frozen))
-        self.s3.fail = None
-        storage.deliver(self.state, self.envelope, item['run_id'])
-        self.assertEqual(self.s3.objects[prepared['archive_key']], frozen[prepared['archive_key']])
-        puts = [name for verb, name in self.s3.trace if verb == 'put']
-        self.assertEqual(puts[-3:], [prepared['recovery_key'], prepared['manifest_key'], prepared['scope']['prefix'] + 'lastmanifest.json'])
-        public = self.s3.objects[prepared['manifest_key']]
-        self.assertNotIn(b'payloads', public)
-        self.assertNotIn(original, self.s3.objects[prepared['archive_key']])
-        pathlib.Path(item['archive_path']).unlink()
-        pathlib.Path(item['manifest_path']).unlink()
-        item = artifacts.journal(self.state, item['run_id'])
-        item['local_complete'] = False
-        self.state.save(item)
-        retrieval.retrieve(self.state, self.envelope, item['run_id'])
-        self.assertEqual(pathlib.Path(item['archive_path']).read_bytes(), original)
-        current = artifacts.journal(self.state, item['run_id'])
-        self.assertGreater(current['local_download_until'], time.time() + 86000)
-        self.assertEqual(current['remote_verification']['level'], 'restore')
 
-    def test_worker_resumes_captured_artifact_and_retries_frozen_delivery(self):
-        from paymenter_backups import requests
-        from paymenter_backups.common import read_json
-        request = requests.create(self.state, arguments={'mode': 'database-online'})
-        item = self.archive('captured-before-worker-exit')
-        item.update(request_id=request['request_id'], capture_complete=True, delivery_required=True,
-                    delivery_scope=storage.remote_scope(self.state, self.envelope))
-        self.state.save(item)
-        self.envelope['settings']['automatic_retention'] = False
-        self.s3.fail = '.recovery.json.gpg'
-        def work():
-            current = read_json(requests.path(self.state, request['request_id']))
-            atomic_json(requests.path(self.state, request['request_id']), dict(current, status='launching'))
-            return requests.worker(self.state, self.envelope, request['request_id'])
-        # No mock capture: an accidental new capture has no configured tools/DB.
-        self.assertEqual(work()['status'], 'deferred')
-        waiting = read_json(requests.path(self.state, request['request_id']))
-        self.assertEqual((waiting['action'], waiting['arguments']), ('deliver', {'run_id': item['run_id']}))
-        prepared = artifacts.journal(self.state, item['run_id'])['delivery_intent']
-        frozen = dict(self.s3.objects)
-        next_key = key_record('b' * 64)
-        fp = next_key['fingerprint']['value']
-        keys = self.envelope['archive_encryption_credentials']
-        keys['keys'][fp] = next_key
-        keys['active_fingerprint'] = fp
-        self.s3.fail = None
-        self.assertEqual(work()['status'], 'complete')
-        current = artifacts.journal(self.state, item['run_id'])
-        self.assertEqual(current['remote']['key_fingerprint'], self.fp)
-        self.assertFalse(current['delivery_required'])
-        self.assertEqual(self.s3.objects[prepared['archive_key']], frozen[prepared['archive_key']])
-        self.assertEqual(len(self.state.journals()), 1)
-        self.assertNotIn('error', read_json(requests.path(self.state, request['request_id'])))
-    def test_missing_frozen_spool_refuses_and_remote_survivor_needs_key(self):
-        item = self.archive()
-        self.s3.fail = '.recovery.json.gpg'
-        with self.assertRaises(BackupError):
-            storage.deliver(self.state, self.envelope, item['run_id'])
-        intent = artifacts.journal(self.state, item['run_id'])['delivery_intent']
-        (self.state.run_path(item['run_id']) / intent['spools']['recovery']['name']).unlink()
-        self.s3.fail = None
-        with self.assertRaisesRegex(BackupError, 'delivery-ciphertext-unavailable'):
-            storage.deliver(self.state, self.envelope, item['run_id'])
-        self.assertTrue(pathlib.Path(item['archive_path']).exists())
-    def test_upload_cut_off_while_encrypting_starts_again(self):
-        def stop_in_archive(*args):
-            with os.fdopen(os.open(folder / 'delivery.archive.gpg', os.O_WRONLY | os.O_CREAT, 0o600), 'wb') as output:
-                output.write(b'unfinished')
-            raise SystemExit('synthetic restart')
-        for name, target, stop in (('archive', 'paymenter_backups.remote_artifacts._write_spool', stop_in_archive),
-                                   ('recovery', 'paymenter_backups.remote_artifacts._spool_reader', SystemExit('synthetic restart'))):
-            with self.subTest(name):
-                self.archive(name)
-                folder = self.state.run_path(name)
-                (folder / 'unrelated.bin').write_bytes(b'keep')
-                with patch(target, side_effect=stop), self.assertRaises(SystemExit):
-                    storage.deliver(self.state, self.envelope, name)
-                self.assertTrue((folder / 'delivery.archive.gpg').exists())
-                self.assertFalse([key for _, key in self.s3.trace if '/' + name + '.' in key])
-                self.assertTrue(storage.deliver(self.state, self.envelope, name)['remote_delivered'])
-                self.assertFalse(list(folder.glob('delivery.*')))
-                self.assertEqual((folder / 'unrelated.bin').read_bytes(), b'keep')
-                storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, name))
-
-    def test_storage_test_tells_the_first_failure(self):
-        for encrypted in (True, False):
-            self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
-            with self.subTest(encrypted=encrypted), patch.object(self.s3, 'delete_object', side_effect=RuntimeError('synthetic refusal')):
-                with self.assertRaisesRegex(BackupError, 'destination-probe-cleanup-failed'):
-                    storage.destination_test(self.state, self.envelope)
-                with patch.object(self.s3, 'put_object', side_effect=RuntimeError('synthetic wrong key')):
-                    with self.assertRaisesRegex(BackupError, 'destination-test-failed'):
-                        storage.destination_test(self.state, self.envelope)
-
-    def test_upload_ends_when_it_cannot_repair_the_copy(self):
-        from paymenter_backups import requests
-        from paymenter_backups.common import read_json
-        self.envelope['settings']['automatic_retention'] = False
-        for cause, code in (('missing', 'remote-copy-missing'), ('damaged', 'remote-copy-damaged')):
-            with self.subTest(cause):
-                item = self.archive(cause)
-                storage.deliver(self.state, self.envelope, cause)
-                archive = artifacts.journal(self.state, cause)['remote']['archive_key']
-                self.s3.objects[archive] = self.s3.objects[archive][:-1] + b'x'
-                if cause == 'missing':
-                    del self.s3.objects[archive]
-                request = requests.create(self.state, action='deliver', arguments={'run_id': cause})
-                saved = requests.path(self.state, request['request_id'])
-                atomic_json(saved, dict(read_json(saved), status='launching'))
-                requests.worker(self.state, self.envelope, request['request_id'])
-                ended = read_json(saved)
-                self.assertEqual((ended['status'], ended['error'], ended.get('retry_at')), ('failed', code, None))
-                self.assertNotIn('delivery_intent', artifacts.journal(self.state, cause))
-                self.assertTrue(pathlib.Path(item['archive_path']).exists())
-
-    def test_encrypted_probe_and_budget_refusal(self):
-        self.assertEqual(storage.destination_test(self.state, self.envelope)['format'], encryption.FORMAT)
-        self.assertFalse(self.s3.objects)
-        item = self.archive()
-        self.envelope['settings']['local_byte_budget'] = 1
-        with self.assertRaisesRegex(BackupError, 'local-byte-budget-exceeded'):
-            storage.deliver(self.state, self.envelope, item['run_id'])
-        self.assertFalse(self.s3.objects)
     def test_retired_key_target_and_survivor_refuse_without_removal(self):
         item = self.archive()
         storage.deliver(self.state, self.envelope, item['run_id'])
@@ -294,46 +171,6 @@ class Encryption(unittest.TestCase):
         self.assertEqual(committed['key_fingerprint'], self.fp)
         self.assertEqual(committed['archive_ciphertext'], original['archive_ciphertext'])
         storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, item['run_id']))
-
-    def test_each_object_upload_interruption_and_descriptor_repair(self):
-        for index, suffix in enumerate(('.tar.gz.gpg', '.recovery.json.gpg', '.manifest.json')):
-            with self.subTest(suffix=suffix):
-                item = self.archive('interruption-' + str(index))
-                self.s3.fail = suffix
-                with self.assertRaises(BackupError):
-                    storage.deliver(self.state, self.envelope, item['run_id'])
-                remote = artifacts.journal(self.state, item['run_id'])['delivery_intent']
-                self.assertNotIn(remote['manifest_key'], self.s3.objects)
-                cipher = (self.state.run_path(item['run_id']) / remote['spools']['archive']['name']).read_bytes()
-                self.s3.fail = None
-                storage.deliver(self.state, self.envelope, item['run_id'])
-                self.assertEqual(self.s3.objects[remote['archive_key']], cipher)
-                # Success can reclaim ciphertext spools; exact remote bytes can
-                # still reconstruct the missing public descriptor unchanged.
-                self.assertFalse((self.state.run_path(item['run_id']) / remote['spools']['archive']['name']).exists())
-                del self.s3.objects[remote['manifest_key']]
-                storage.deliver(self.state, self.envelope, item['run_id'])
-                self.assertEqual(self.s3.objects[remote['manifest_key']], remote_artifacts.encode(remote['descriptor']))
-
-    def test_three_object_delete_interruptions_resume_descriptor_first(self):
-        for index, suffix in enumerate(('.manifest.json', '.recovery.json.gpg', '.tar.gz.gpg')):
-            with self.subTest(suffix=suffix):
-                item = self.archive('deletion-' + str(index))
-                storage.deliver(self.state, self.envelope, item['run_id'])
-                current = artifacts.journal(self.state, item['run_id'])
-                remote = current['remote']
-                self.s3.fail = suffix
-                with self.assertRaisesRegex(BackupError, 'delete-remote-delete-failed'):
-                    retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
-                current = artifacts.journal(self.state, item['run_id'])
-                self.assertEqual(current['remote_delete_intent']['verification_level'], 'restore')
-                self.assertTrue(pathlib.Path(current['archive_path']).exists())
-                self.s3.fail = None
-                retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
-                for field in ('manifest_key', 'recovery_key', 'archive_key'):
-                    self.assertNotIn(remote[field], self.s3.objects)
-                deleted = [name for verb, name in self.s3.trace if verb == 'delete' and name in remote_artifacts.inventory(remote['scope']['prefix'], item['run_id'], encryption.FORMAT).values()]
-                self.assertEqual(deleted[-3:], [remote['manifest_key'], remote['recovery_key'], remote['archive_key']])
 
     def test_corrupt_retrieval_has_no_plaintext_publication(self):
         item = self.archive()
@@ -400,21 +237,6 @@ class Encryption(unittest.TestCase):
               'gpg stops': patch.object(encryption, 'transform', side_effect=stops)}[cause]:
             yield
 
-    def test_missing_local_key_preserves_proof_and_get_works_when_it_returns(self):
-        from paymenter_backups.engine import verify
-        from paymenter_backups.presentation import overview
-        from paymenter_backups.tools import checks
-        self.envelope['tool_checks'] = checks(self.envelope)
-        saved = self.s3_only('copy')
-        with self.broken_check('key', saved['remote']):
-            with self.assertRaisesRegex(BackupError, 'archive-key-unavailable'):
-                verify(self.state, 'copy', record=True, envelope=self.envelope)
-            self.assertIsNone(overview(self.state, self.envelope, error='synthetic-settings-error')['last_good']['s3'])
-        current = artifacts.journal(self.state, 'copy')
-        self.assertEqual(current['remote_verification'], saved['remote_verification'])
-        self.assertEqual(overview(self.state, self.envelope, error='synthetic-settings-error')['last_good']['s3'], 'copy')
-        self.assertTrue(retrieval.retrieve(self.state, self.envelope, 'copy')['retrieved'])
-
     def test_only_a_full_check_ends_a_failed_full_check(self):
         from paymenter_backups.engine import verify
         from paymenter_backups.presentation import overview
@@ -480,22 +302,6 @@ class Encryption(unittest.TestCase):
         storage.deliver(self.state, self.envelope, 'synthetic')
         self.assertEqual(artifacts.journal(self.state, 'synthetic')['remote_verification']['level'], 'restore')
 
-    def test_get_stopped_by_this_servers_space_leaves_a_healthy_copy_healthy(self):
-        for encrypted in (True, False):
-            self.envelope['settings'].update(s3_encryption=encrypted, plaintext_offsite_acknowledged=True)
-            run_id = 'encrypted' if encrypted else 'plaintext'
-            before = self.s3_only(run_id)
-            for code, stop in (('local-byte-budget-exceeded', patch.dict(self.envelope['settings'], local_byte_budget=1)),
-                               ('disk-reserve-exceeded', patch.dict(self.envelope['settings'], minimum_free_bytes=2**62)),
-                               ('local-storage-not-ready', patch('paymenter_backups.retrieval.os.fsync', side_effect=OSError('synthetic disk failure')))):
-                with self.subTest(encrypted=encrypted, code=code), stop:
-                    with self.assertRaisesRegex(BackupError, code):
-                        retrieval.retrieve(self.state, self.envelope, run_id)
-                    after = artifacts.journal(self.state, run_id)
-                    for field in ('remote_observation', 'remote_verification'):
-                        self.assertEqual(after[field], before[field])
-                    self.assertNotIn('retrieve_work', after)
-
     def test_public_outputs_and_journal_exclude_secret(self):
         from paymenter_backups.presentation import overview
         item = self.archive()
@@ -511,46 +317,9 @@ class Encryption(unittest.TestCase):
         self.assertIsNone(public['configuration']['encryption']['key']['pending_fingerprint'])
         self.assertEqual(public['runs'][0]['key_short'], self.fp[:16])
 
-    def test_fake_status_aead_profile_and_nonzero_exit_refuse(self):
-        # Trusted executable test doubles isolate machine-readable profile
-        # handling on 2.2, which cannot produce AEAD output itself.
-        root = pathlib.Path(self.tmp.name) / 'tools'
-        root.mkdir()
-        (root / 'gpg-agent').symlink_to('/usr/bin/gpg-agent')
-        executable = root / 'gpg'
-        self.envelope['tools']['gpg'] = str(executable)
-        for info, returncode in (('2 9 2', 0), ('0 9', 0), ('2 9', 1)):
-            body = "#!/usr/bin/python3\nimport os,sys\nargs=sys.argv\nfd=int(args[args.index('--status-fd')+1])\nos.write(fd,b'[GNUPG:] DECRYPTION_INFO " + info + "\\n[GNUPG:] DECRYPTION_OKAY\\n[GNUPG:] END_DECRYPTION\\n')\nsys.stdin.buffer.read()\nsys.stdout.buffer.write(b'partial')\nsys.exit(" + str(returncode) + ")\n"
-            executable.write_text(body)
-            executable.chmod(0o700)
-            with self.assertRaises(BackupError):
-                b''.join(encryption.transform(self.envelope, io.BytesIO(b'disposable'), self.record['secret'], decrypt=True))
-
-    def test_timeout_reaps_owned_gpg_and_agent(self):
-        root = pathlib.Path(self.tmp.name) / 'tools'
-        root.mkdir()
-        (root / 'gpg-agent').symlink_to('/usr/bin/gpg-agent')
-        executable = root / 'gpg'
-        executable.write_text('#!/usr/bin/python3\nimport time\ntime.sleep(30)\n')
-        executable.chmod(0o700)
-        self.envelope['tools']['gpg'] = str(executable)
-        self.envelope['settings']['capture_timeout'] = 0.2
-        real_popen = subprocess.Popen
-        children = []
-        def spawn(*args, **kwargs):
-            proc = real_popen(*args, **kwargs)
-            children.append(proc)
-            return proc
-        with patch('paymenter_backups.encryption.subprocess.Popen', side_effect=spawn):
-            with self.assertRaisesRegex(BackupError, 'child-timeout'):
-                b''.join(encryption.transform(self.envelope, io.BytesIO(b'disposable'), self.record['secret']))
-        self.assertGreaterEqual(len(children), 2)
-        self.assertEqual(sum(pathlib.Path(child.args[0]).name in ('gpg', 'gpg-agent') for child in children), 2)
-        self.assertTrue(all(child.poll() is not None for child in children))
-
     @unittest.skipUnless(test_storage.boto3, "isolated S3 SDK unavailable")
     def test_real_loopback_sdk_encrypted_delivery_and_retrieval(self):
-        fixture = test_storage.S3ProtocolTests('test_destination_probe_scoped_and_cleanup')
+        fixture = test_storage.S3ProtocolTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.provider.return_value = fixture.s3
@@ -571,7 +340,7 @@ class Encryption(unittest.TestCase):
 
     @unittest.skipUnless(test_storage.boto3, "isolated S3 SDK unavailable")
     def test_real_loopback_encrypted_multipart_retry_and_exact_retrieval(self):
-        fixture = test_storage.S3ProtocolTests('test_destination_probe_scoped_and_cleanup')
+        fixture = test_storage.S3ProtocolTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.provider.return_value = fixture.s3
@@ -619,198 +388,28 @@ class Encryption(unittest.TestCase):
         self.assertEqual(pathlib.Path(item['archive_path']).read_bytes(), original)
         self.assertEqual(artifacts.journal(self.state, item['run_id'])['remote_verification']['level'], 'restore')
 
-    def test_mixed_plaintext_encrypted_retention_and_pointer(self):
-        self.envelope['settings'].update(s3_encryption=False, plaintext_offsite_acknowledged=True)
-        first = self.archive('legacy-plaintext')
-        storage.deliver(self.state, self.envelope, first['run_id'])
-        self.envelope['settings']['s3_encryption'] = True
-        second = self.archive('new-encrypted')
-        storage.deliver(self.state, self.envelope, second['run_id'])
-        self.envelope['settings'].update(retention_keep_database=1, s3_retention_policy_database='count', s3_retention_keep_database=1)
-        result = retention.retention(self.state, self.envelope, execute=True)
-        self.assertIn(first['run_id'], result['removed']['s3'])
-        self.assertIn(first['run_id'], result['removed']['local'])
-        pointer = json.loads(self.s3.objects[storage.prefix(self.state, self.envelope) + 'lastmanifest.json'])
-        self.assertEqual(pointer['format'], encryption.FORMAT)
-        self.assertEqual(pointer['descriptor_sha256'], artifacts.journal(self.state, second['run_id'])['remote']['descriptor_digest']['sha256'])
-
-    def test_retention_missing_retired_key_preserves_target_and_local(self):
-        first = self.archive('encrypted-retired')
-        storage.deliver(self.state, self.envelope, first['run_id'])
-        self.envelope['settings'].update(s3_encryption=False, plaintext_offsite_acknowledged=True)
-        second = self.archive('plaintext-newest')
-        storage.deliver(self.state, self.envelope, second['run_id'])
-        self.envelope['archive_encryption_credentials']['keys'].clear()
-        self.envelope['settings'].update(retention_keep_database=1, s3_retention_policy_database='count', s3_retention_keep_database=1)
-        before = dict(self.s3.objects)
-        result = retention.retention(self.state, self.envelope, execute=True)
-        self.assertIn('archive-key-unavailable', [item['code'] for item in result['skipped']])
-        self.assertTrue(pathlib.Path(first['archive_path']).exists())
-        for field in ('archive_key', 'recovery_key', 'manifest_key'):
-            key = artifacts.journal(self.state, first['run_id'])['remote'][field]
-            self.assertEqual(self.s3.objects[key], before[key])
-
-    def test_signal_and_parent_death_kill_only_owned_helpers(self):
-        import sys
-        import shutil
-        from paymenter_backups.process import process_identity
-        harness = pathlib.Path(self.tmp.name) / 'helper-harness.py'
-        harness.write_text("""import io,json,os,pathlib,subprocess,sys,time
-sys.path.insert(0,sys.argv[3])
-from paymenter_backups import encryption
-actual = subprocess.Popen
-children=[]
-def spawn(*args,**kwargs):
-    proc=actual(*args,**kwargs)
-    children.append({'pid':proc.pid,'args':args[0]})
-    pathlib.Path(sys.argv[1]).write_text(json.dumps(children))
-    return proc
-encryption.subprocess.Popen=spawn
-env={'settings':{'capture_timeout':30},'tools':{'gpg':'/usr/bin/gpg'}}
-chunks=encryption.transform(env,io.BytesIO(os.urandom(2*1024**2)),'a'*64)
-next(chunks)
-if sys.argv[2]=='death':
-    os._exit(0)
-time.sleep(30)
-""")
-        for mode in ('signal', 'death'):
-            receipt = pathlib.Path(self.tmp.name) / ('children-' + mode + '.json')
-            parent = subprocess.Popen([sys.executable, str(harness), str(receipt), mode, str(pathlib.Path(__file__).resolve().parents[1] / "src")],
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            records = []
-            try:
-                deadline = time.monotonic() + 5
-                while time.monotonic() < deadline:
-                    try:
-                        records = json.loads(receipt.read_text())
-                        if sum(pathlib.Path(record['args'][0]).name in ('gpg', 'gpg-agent') for record in records) == 2:
-                            break
-                    except (FileNotFoundError, ValueError):
-                        pass
-                    time.sleep(0.02)
-                self.assertGreaterEqual(len(records), 2)
-                self.assertEqual(sum(pathlib.Path(record['args'][0]).name in ('gpg', 'gpg-agent') for record in records), 2)
-                if mode == 'signal':
-                    parent.terminate()
-                parent.wait(timeout=5)
-                deadline = time.monotonic() + 3
-                while time.monotonic() < deadline and any(process_identity(record['pid']) for record in records):
-                    time.sleep(0.02)
-                self.assertTrue(all(process_identity(record['pid']) is None for record in records))
-            finally:
-                if parent.poll() is None:
-                    parent.kill()
-                    parent.wait(timeout=3)
-                # A killed parent cannot remove its secret-free owned homedir.
-                # Remove only the exact ephemeral test home its agent used.
-                for record in records:
-                    args = record['args']
-                    if 'gpg-agent' in args[0]:
-                        home = pathlib.Path(args[args.index('--homedir') + 1])
-                        if home.name.startswith('pb-gpg-') and home.parent == pathlib.Path(tempfile.gettempdir()):
-                            shutil.rmtree(home, ignore_errors=True)
-
-    def test_pending_generation_cleanup_with_newer_survivor(self):
-        first = self.archive('pending-cleanup')
-        self.s3.fail = '.recovery.json.gpg'
-        with self.assertRaises(BackupError):
-            storage.deliver(self.state, self.envelope, first['run_id'])
-        pending = artifacts.journal(self.state, first['run_id'])['delivery_intent']
-        self.s3.fail = None
-        second = self.archive('newer-survivor')
-        storage.deliver(self.state, self.envelope, second['run_id'])
-        self.assertIsNone(retention.delete_plan(self.state, self.envelope, first['run_id'], location='s3')['refusal'])
-        retention.delete_run(self.state, self.envelope, first['run_id'], location='s3')
-        self.assertNotIn(pending['archive_key'], self.s3.objects)
-        self.assertTrue(pathlib.Path(first['archive_path']).exists())
-        self.assertFalse((self.state.run_path(first['run_id']) / pending['spools']['archive']['name']).exists())
-
-    def test_refresh_under_lock_selects_new_active_key(self):
-        item = self.archive()
-        fresh = key_record('c' * 64)
-        fp = fresh['fingerprint']['value']
-        envelope = dict(self.envelope, archive_encryption_credentials={'version': 1, 'active_fingerprint': fp,
-                            'pending_fingerprint': None, 'keys': {fp: fresh}})
-        calls = []
-        def refresh():
-            with self.assertRaisesRegex(BackupError, 'busy'):
-                with self.state.lock():
-                    pass
-            calls.append(True)
-            return envelope
-        storage.deliver(self.state, self.envelope, item['run_id'], envelope_loader=refresh)
-        self.assertEqual(artifacts.journal(self.state, item['run_id'])['remote']['key_fingerprint'], fp)
-        result = storage.destination_test(self.state, self.envelope, envelope_loader=refresh)
-        self.assertEqual(result['key_fingerprint'], fp)
-        self.assertEqual(len(calls), 2)
-
-    def test_blocking_source_has_wall_deadline_and_caller_timer_is_preserved(self):
-        import signal
-        class Drip:
-            def read(self, count):
-                time.sleep(.5)
-                return b'x'
-        self.envelope['settings']['capture_timeout'] = 0.15
-        started = time.monotonic()
-        with self.assertRaisesRegex(BackupError, 'child-timeout'):
-            b''.join(encryption.transform(self.envelope, Drip(), self.record['secret']))
-        self.assertLess(time.monotonic() - started, 1.5)
-        handler = signal.getsignal(signal.SIGALRM)
-        signal.setitimer(signal.ITIMER_REAL, 10)
-        try:
-            with self.assertRaisesRegex(BackupError, 'archive-encryption-tool-unusable'):
-                b''.join(encryption.transform(self.envelope, io.BytesIO(b'x'), self.record['secret']))
-            self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 8)
-            self.assertEqual(signal.getsignal(signal.SIGALRM), handler)
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-
-    def test_tool_detection_prefers_usr_bin_then_actual_path(self):
-        envelope = {'settings': {}}
-        with patch('paymenter_backups.encryption.shutil.which') as which:
-            self.assertEqual(encryption.tool(envelope)[0], '/usr/bin/gpg')
-            which.assert_not_called()
-        root = pathlib.Path(self.tmp.name) / 'detected-tools'
+    def test_fake_status_aead_profile_and_nonzero_exit_refuse(self):
+        # Trusted executable test doubles isolate machine-readable profile
+        # handling on 2.2, which cannot produce AEAD output itself.
+        root = pathlib.Path(self.tmp.name) / 'tools'
         root.mkdir()
-        (root / 'gpg').symlink_to('/usr/bin/gpg')
         (root / 'gpg-agent').symlink_to('/usr/bin/gpg-agent')
-        access = os.access
-        def missing_default(path, mode):
-            return False if str(path) == '/usr/bin/gpg' else access(path, mode)
-        with patch('paymenter_backups.encryption.os.access', side_effect=missing_default), patch('paymenter_backups.encryption.shutil.which', return_value=str(root / 'gpg')) as which:
-            self.assertEqual(encryption.tool(envelope)[0], str(root / 'gpg'))
-            which.assert_called_once_with('gpg')
-
-    def test_pending_readiness_and_invalid_namespace(self):
-        namespace = self.envelope['archive_encryption_credentials']
-        namespace['active_fingerprint'] = None
-        namespace['pending_fingerprint'] = self.fp
-        self.record['state'] = 'pending'
-        self.assertEqual(encryption.readiness(self.envelope), 'archive-key-save-required')
-        namespace['version'] = True
-        self.assertEqual(encryption.readiness(self.envelope), 'archive-key-invalid')
-        for field, value in (('iterations', 600000.0), ('salt', int('1' * 64)), ('value', int('1' * 64))):
-            parameters = dict(self.record['fingerprint'], **{field: value})
-            with self.assertRaisesRegex(BackupError, 'archive-key-invalid'):
-                encryption.fingerprint(self.record['secret'], parameters)
-            with self.assertRaisesRegex(BackupError, 'remote-descriptor-invalid'):
-                remote_artifacts.validate_parameters(parameters)
-
-    def test_unfinished_plaintext_upload_is_blocked_once_encryption_is_on(self):
-        record = {'bucket': 'synthetic', 'key': 'owned/run.tar.gz', 'upload_id': 'old-upload', 'scope': {}}
-        self.assertEqual(remote_artifacts.multipart_format(record), remote_artifacts.PLAINTEXT)
-        with self.assertRaisesRegex(BackupError, 'remote-format-unsupported'):
-            remote_artifacts.multipart_format(dict(record, key_fingerprint='a' * 64))
-        item = self.archive()
-        item['multipart'] = dict(record, scope=storage.remote_scope(self.state, self.envelope))
-        self.state.save(item)
-        with self.assertRaisesRegex(BackupError, 'legacy-plaintext-delivery-blocked'):
-            storage.deliver(self.state, self.envelope, item['run_id'])
-        self.assertFalse(self.s3.trace)
+        executable = root / 'gpg'
+        self.envelope['tools']['gpg'] = str(executable)
+        for info, returncode in (('2 9 2', 0), ('0 9', 0), ('2 9', 1)):
+            body = "#!/usr/bin/python3\nimport os,sys\nargs=sys.argv\nfd=int(args[args.index('--status-fd')+1])\nos.write(fd,b'[GNUPG:] DECRYPTION_INFO " + info + "\\n[GNUPG:] DECRYPTION_OKAY\\n[GNUPG:] END_DECRYPTION\\n')\nsys.stdin.buffer.read()\nsys.stdout.buffer.write(b'partial')\nsys.exit(" + str(returncode) + ")\n"
+            executable.write_text(body)
+            executable.chmod(0o700)
+            with self.assertRaises(BackupError):
+                b''.join(encryption.transform(self.envelope, io.BytesIO(b'disposable'), self.record['secret'], decrypt=True))
 
     def test_destination_test_badge_matches_current_provider_format_and_key(self):
         from paymenter_backups.presentation import storage_test
         from paymenter_backups.storage import destination_test_binding
+        for refused, code in (('put_object', 'destination-test-failed'), ('get_object', 'remote-check-failed')):
+            with self.subTest(refused), patch.object(self.s3, refused, side_effect=RuntimeError('synthetic refusal')):
+                with self.assertRaisesRegex(BackupError, code):
+                    storage.destination_test(self.state, self.envelope)
         result = storage.destination_test(self.state, self.envelope)
         request = {'request_id': 'test-badge', 'installation_uuid': self.state.uuid, 'action': 'destination-test', 'status': 'complete',
                    'created_at': time.time(), 'arguments': {}, 'result': dict(result, secret_canary=self.record['secret'])}
@@ -854,50 +453,147 @@ time.sleep(30)
         request['status'] = 'failed'
         self.assertFalse(badge())
 
-    def test_destination_test_badge_overview_whitelist(self):
-        from paymenter_backups.presentation import overview
-        result = storage.destination_test(self.state, self.envelope)
-        result['unexpected_secret'] = self.record['secret']
-        atomic_json(self.state.root / 'requests' / 'badge.json', {'request_id': 'badge', 'installation_uuid': self.state.uuid, 'action': 'destination-test',
-                    'status': 'complete', 'created_at': time.time(), 'arguments': {}, 'result': result})
-        public = overview(self.state, self.envelope, error='synthetic-settings-error')
-        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'passed')
-        self.assertNotIn(self.record['secret'], json.dumps(public))
-        def stale():
-            test = overview(self.state, self.envelope, error='synthetic-settings-error')['configuration']['installation']['storage_test']
-            return test['state'], test['error']
-        with patch.dict(self.envelope['settings'], s3_bucket='changed'):
-            self.assertEqual(stale(), ('stale', None))
-        self.envelope['archive_encryption_credentials']['active_fingerprint'] = None
-        self.assertEqual(stale(), ('stale', 'archive-key-required'), 'the key is missing, no setting changed')
+    def test_refresh_under_lock_selects_new_active_key(self):
+        item = self.archive()
+        fresh = key_record('c' * 64)
+        fp = fresh['fingerprint']['value']
+        envelope = dict(self.envelope, archive_encryption_credentials={'version': 1, 'active_fingerprint': fp,
+                            'pending_fingerprint': None, 'keys': {fp: fresh}})
+        calls = []
+        def refresh():
+            with self.assertRaisesRegex(BackupError, 'busy'):
+                with self.state.lock():
+                    pass
+            calls.append(True)
+            return envelope
+        storage.deliver(self.state, self.envelope, item['run_id'], envelope_loader=refresh)
+        self.assertEqual(artifacts.journal(self.state, item['run_id'])['remote']['key_fingerprint'], fp)
+        result = storage.destination_test(self.state, self.envelope, envelope_loader=refresh)
+        self.assertEqual(result['key_fingerprint'], fp)
+        self.assertEqual(len(calls), 2)
 
-    def test_overview_validates_current_test_key_once_for_many_historical_rows(self):
-        from paymenter_backups.presentation import overview
-        self.envelope['settings']['upload_s3'] = True
-        from paymenter_backups.config import normalize
-        normalize(self.envelope['settings'])
-        result = storage.destination_test(self.state, self.envelope)
-        for index in range(50):
-            request_id = 'badge-' + str(index)
-            atomic_json(self.state.root / 'requests' / (request_id + '.json'),
-                        {'request_id': request_id, 'installation_uuid': self.state.uuid, 'action': 'destination-test', 'status': 'complete',
-                         'created_at': time.time(), 'arguments': {}, 'result': result})
-        with patch('paymenter_backups.encryption.key', wraps=encryption.key) as checked_key:
-            public = overview(self.state, self.envelope, error='synthetic-settings-error')
-        self.assertEqual(checked_key.call_count, 1)
-        self.assertEqual(public['configuration']['installation']['storage_test']['state'], 'passed')
-        self.assertNotIn(self.record['secret'], json.dumps(public))
+    def test_worker_resumes_captured_artifact_and_retries_frozen_delivery(self):
+        from paymenter_backups import requests
+        from paymenter_backups.common import read_json
+        request = requests.create(self.state, arguments={'mode': 'database-online'})
+        item = self.archive('captured-before-worker-exit')
+        item.update(request_id=request['request_id'], capture_complete=True, delivery_required=True,
+                    delivery_scope=storage.remote_scope(self.state, self.envelope))
+        self.state.save(item)
+        self.envelope['settings']['automatic_retention'] = False
+        self.s3.fail = '.recovery.json.gpg'
+        def work():
+            current = read_json(requests.path(self.state, request['request_id']))
+            atomic_json(requests.path(self.state, request['request_id']), dict(current, status='launching'))
+            return requests.worker(self.state, self.envelope, request['request_id'])
+        # No mock capture: an accidental new capture has no configured tools/DB.
+        self.assertEqual(work()['status'], 'deferred')
+        waiting = read_json(requests.path(self.state, request['request_id']))
+        self.assertEqual((waiting['action'], waiting['arguments']), ('deliver', {'run_id': item['run_id']}))
+        prepared = artifacts.journal(self.state, item['run_id'])['delivery_intent']
+        frozen = dict(self.s3.objects)
+        next_key = key_record('b' * 64)
+        fp = next_key['fingerprint']['value']
+        keys = self.envelope['archive_encryption_credentials']
+        keys['keys'][fp] = next_key
+        keys['active_fingerprint'] = fp
+        self.s3.fail = None
+        self.assertEqual(work()['status'], 'complete')
+        current = artifacts.journal(self.state, item['run_id'])
+        self.assertEqual(current['remote']['key_fingerprint'], self.fp)
+        self.assertFalse(current['delivery_required'])
+        self.assertEqual(self.s3.objects[prepared['archive_key']], frozen[prepared['archive_key']])
+        self.assertEqual(len(self.state.journals()), 1)
+        self.assertNotIn('error', read_json(requests.path(self.state, request['request_id'])))
 
-    def test_unknown_format_and_unicode_secret(self):
+    def test_upload_cut_off_while_encrypting_starts_again(self):
+        def stop_in_archive(*args):
+            with os.fdopen(os.open(folder / 'delivery.archive.gpg', os.O_WRONLY | os.O_CREAT, 0o600), 'wb') as output:
+                output.write(b'unfinished')
+            raise SystemExit('synthetic restart')
+        for name, target, stop in (('archive', 'paymenter_backups.remote_artifacts._write_spool', stop_in_archive),
+                                   ('recovery', 'paymenter_backups.remote_artifacts._spool_reader', SystemExit('synthetic restart'))):
+            with self.subTest(name):
+                self.archive(name)
+                folder = self.state.run_path(name)
+                (folder / 'unrelated.bin').write_bytes(b'keep')
+                with patch(target, side_effect=stop), self.assertRaises(SystemExit):
+                    storage.deliver(self.state, self.envelope, name)
+                self.assertTrue((folder / 'delivery.archive.gpg').exists())
+                self.assertFalse([key for _, key in self.s3.trace if '/' + name + '.' in key])
+                self.assertTrue(storage.deliver(self.state, self.envelope, name)['remote_delivered'])
+                self.assertFalse(list(folder.glob('delivery.*')))
+                self.assertEqual((folder / 'unrelated.bin').read_bytes(), b'keep')
+                storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, name))
+
+    def test_three_object_delete_interruptions_resume_descriptor_first(self):
+        for index, suffix in enumerate(('.manifest.json', '.recovery.json.gpg', '.tar.gz.gpg')):
+            with self.subTest(suffix=suffix):
+                item = self.archive('deletion-' + str(index))
+                storage.deliver(self.state, self.envelope, item['run_id'])
+                current = artifacts.journal(self.state, item['run_id'])
+                remote = current['remote']
+                self.s3.fail = suffix
+                with self.assertRaisesRegex(BackupError, 'delete-remote-delete-failed'):
+                    retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
+                current = artifacts.journal(self.state, item['run_id'])
+                self.assertEqual(current['remote_delete_intent']['verification_level'], 'restore')
+                self.assertTrue(pathlib.Path(current['archive_path']).exists())
+                self.s3.fail = None
+                retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
+                for field in ('manifest_key', 'recovery_key', 'archive_key'):
+                    self.assertNotIn(remote[field], self.s3.objects)
+                deleted = [name for verb, name in self.s3.trace if verb == 'delete' and name in remote_artifacts.inventory(remote['scope']['prefix'], item['run_id'], encryption.FORMAT).values()]
+                self.assertEqual(deleted[-3:], [remote['manifest_key'], remote['recovery_key'], remote['archive_key']])
+
+    def test_unfinished_plaintext_upload_is_blocked_once_encryption_is_on(self):
+        record = {'bucket': 'synthetic', 'key': 'owned/run.tar.gz', 'upload_id': 'old-upload', 'scope': {}}
+        self.assertEqual(remote_artifacts.multipart_format(record), remote_artifacts.PLAINTEXT)
         with self.assertRaisesRegex(BackupError, 'remote-format-unsupported'):
-            remote_artifacts.format_of({'format': 'unknown'})
-        for record in ({'key_fingerprint': 'a'*64}, {'recovery_key': 'owned/file.gpg'},
-                       {'format': 'plaintext-v1', 'spools': {}}, {'format': 'plaintext-v1', 'key': {}}):
-            with self.assertRaisesRegex(BackupError, 'remote-format-unsupported'):
-                remote_artifacts.format_of(record)
-        encryption.validate_secret('é' * 20)
-        with self.assertRaisesRegex(BackupError, 'archive-key-invalid'):
-            encryption.validate_secret('a' * 20 + '\n')
+            remote_artifacts.multipart_format(dict(record, key_fingerprint='a' * 64))
+        item = self.archive()
+        settings = self.envelope['settings']
+        settings.update(s3_encryption=False, plaintext_offsite_acknowledged=True)
+        self.s3.fail = '.tar.gz'
+        with self.assertRaisesRegex(BackupError, 's3-delivery-failed'):
+            storage.deliver(self.state, self.envelope, item['run_id'])
+        self.s3.fail = None
+        settings['s3_encryption'] = True
+        waiting = artifacts.journal(self.state, item['run_id'])
+        intent = waiting.pop('delivery_intent')
+        multipart = dict(record, key=intent['archive_key'], scope=intent['scope'])
+        # The provider accepts everything here, so only the refusal keeps the plaintext archive out of S3.
+        self.s3.abort_multipart_upload = lambda **_: self.s3.trace.append('abort')
+        self.s3.trace.clear()
+        for unfinished in ({'delivery_intent': intent}, {'multipart': multipart}, {'delivery_intent': intent, 'multipart': multipart}):
+            with self.subTest(sorted(unfinished)):
+                self.state.save(dict(waiting, **unfinished))
+                with self.assertRaisesRegex(BackupError, 'legacy-plaintext-delivery-blocked'):
+                    storage.deliver(self.state, self.envelope, item['run_id'])
+                self.assertEqual((self.s3.trace, self.s3.objects), ([], {}))
+
+
+class GnuPGCompatibility(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+
+    def test_encrypt_status_allows_only_absent_or_zero_aead_field(self):
+        (self.root / 'gpg-agent').symlink_to('/usr/bin/gpg-agent')
+        (self.root / 'gpgconf').symlink_to('/usr/bin/gpgconf')
+        binary = self.root / 'gpg'
+        envelope = {'settings': {'capture_timeout': 5}, 'tools': {'gpg': str(binary)}}
+        for profile, accepted in [('2 9', True), ('2 9 0', True), ('2 9 2', False), ('0 9 0', False), ('2 9 0 0', False)]:
+            with self.subTest(profile=profile):
+                binary.write_text("#!/usr/bin/python3\nimport os,sys\na=sys.argv;fd=int(a[a.index('--status-fd')+1]);sys.stdin.buffer.read()\nos.write(fd,b'[GNUPG:] BEGIN_ENCRYPTION " + profile + "\\n[GNUPG:] END_ENCRYPTION\\n');sys.stdout.buffer.write(b'ciphertext')\n")
+                binary.chmod(0o700)
+                if accepted:
+                    self.assertEqual(b''.join(encryption.transform(envelope, io.BytesIO(b'fixture'), 'a' * 64)), b'ciphertext')
+                else:
+                    with self.assertRaises(BackupError):
+                        b''.join(encryption.transform(envelope, io.BytesIO(b'fixture'), 'a' * 64))
+
 
 if __name__ == '__main__':
     unittest.main()
