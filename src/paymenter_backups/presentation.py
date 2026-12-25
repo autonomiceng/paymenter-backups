@@ -308,10 +308,9 @@ def billing_window(settings, billing):
              'window_before': None, 'window_after': None}
     try:
         daily = datetime.datetime.strptime(value['time'], '%H:%M')
-        from .maintenance import job_lock_wait
-        wait = max(settings['lock_timeout'], job_lock_wait(dict(settings, mode='database-online')))
-        before = wait + settings['capture_timeout'] + 30 + settings['billing_margin_seconds']
-        after = 60 + settings['billing_margin_seconds']
+        from .maintenance import billing_window as protected
+        # The wider of the two backup types' windows.
+        before, after = protected(dict(settings, mode='database-online'))
         value['window_before'] = (daily - datetime.timedelta(seconds=before)).strftime('%H:%M')
         value['window_after'] = (daily + datetime.timedelta(seconds=after)).strftime('%H:%M')
     except (TypeError, ValueError, OverflowError):
