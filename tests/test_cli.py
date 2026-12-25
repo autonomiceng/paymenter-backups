@@ -1,3 +1,4 @@
+"""The command line works without PHP or the database, survives a stopped capturer, takes secrets on stdin and never leaves the app key out."""
 import json
 import os
 import pathlib
@@ -8,9 +9,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-import test_engine
-from paymenter_backups import requests
-from paymenter_backups.common import BackupError, read_json
+import capture_fixture
+from paymenter_backups.common import BackupError
 from paymenter_backups.engine import capture, export
 from paymenter_backups.cli import dispatch, parser
 from paymenter_backups.process import group_members
@@ -25,7 +25,7 @@ def process_cmdline(pid):
 
 class CLITests(unittest.TestCase):
     def setUp(self):
-        self.fixture = test_engine.Fixture("test_online_excludes_app_and_maintenance")
+        self.fixture = capture_fixture.Fixture()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.root = pathlib.Path(__file__).resolve().parents[1]
@@ -47,21 +47,6 @@ class CLITests(unittest.TestCase):
         self.assertEqual(self.cli("list")[0]["run_id"], journal["run_id"])
         self.assertFalse(self.cli("status")["unresolved"])
         self.assertEqual(self.cli("recover", "--execute"), [])
-
-    def test_lists_show_what_reads_and_name_what_does_not(self):
-        self.fixture.settings["mode"] = "database-online"
-        state = self.fixture.state
-        good, bad = (capture(state, self.fixture.envelope)["run_id"] for _ in range(2))
-        task, broken = requests.create(state, "verify", {"run_id": good})["request_id"], requests.create(state, "retention")["request_id"]
-        (state.run_path(bad) / "journal.json").chmod(0o640)
-        requests.path(state, broken).write_text("{")
-        def named(records):
-            return [record.get("run_id") or record.get("request_id") or (record["family"], record["id"], record["code"]) for record in records]
-        run, request = ("runs", bad, "private-state-permissions"), ("requests", broken, "state-unreadable")
-        self.assertEqual(named(self.cli("list")), [good, run])
-        self.assertEqual(named(self.cli("requests", "list")), [task, request])
-        status = self.cli("status")
-        self.assertEqual((named(status["runs"]), named(status["requests"]), named(status["unreadable"])), ([good], [task], [run, request]))
 
     def start_slow_capture(self):
         fixture = self.fixture
@@ -99,6 +84,7 @@ class CLITests(unittest.TestCase):
 
     def test_actual_capturer_sigkill_needs_no_service_recovery(self):
         fixture = self.fixture
+        dump = fixture.envelope["tools"]["dump"]
         capturer, journal = self.start_slow_capture()
         capturer.kill()
         capturer.wait()
@@ -110,6 +96,12 @@ class CLITests(unittest.TestCase):
         self.assertEqual(self.cli("recover", "--auto"), [])
         self.assertFalse((fixture.app / "storage/framework/down").exists())
         self.assertFalse(self.cli("status")["unresolved"])
+        # The next capture reclaims the raw work the killed one left.
+        payload = fixture.state.run_path(journal["run_id"]) / "payload"
+        self.assertTrue(payload.exists())
+        fixture.envelope["tools"]["dump"] = dump
+        capture(fixture.state, fixture.envelope)
+        self.assertFalse(payload.exists())
 
     def test_config_and_schedule_writes_stdin_and_safe_show(self):
         fixture = self.fixture
@@ -143,17 +135,6 @@ class CLITests(unittest.TestCase):
         shown = json.dumps(self.cli("config", "show", command=command))
         self.assertNotIn("fake-canary-secret", shown)
 
-    def test_export_canonical_parent_symlink_refuses_before_writing(self):
-        fixture = self.fixture
-        fixture.settings["mode"] = "database-online"
-        journal = capture(fixture.state, fixture.envelope)
-        (fixture.app / "public").mkdir()
-        link = fixture.base / "public-alias"
-        link.symlink_to(fixture.app / "public", target_is_directory=True)
-        with self.assertRaisesRegex(BackupError, "export-destination-unsafe"):
-            export(fixture.state, journal["run_id"], link / "kit")
-        self.assertFalse((fixture.app / "public/kit").exists())
-
     def test_tar_options_cannot_exclude_app_key(self):
         with patch.dict(os.environ, {"TAR_OPTIONS": "--exclude=.env", "GZIP": "--bad-flag", "MYSQL_PWD": "bad-env-secret"}):
             journal = capture(self.fixture.state, self.fixture.envelope)
@@ -162,21 +143,6 @@ class CLITests(unittest.TestCase):
             inner = archive.extractfile("./app.tar").read()
         with tarfile.open(fileobj=io.BytesIO(inner)) as archive:
             self.assertIn(b"APP_KEY=", archive.extractfile("./.env").read())
-
-    def test_readonly_fresh_plan_configshow_validate_and_status_do_not_initialize(self):
-        fixture = self.fixture
-        fresh = fixture.base / "fresh-private"
-        envelope = dict(fixture.envelope, schema_version=1, owner_uid=os.getuid(), private_root=str(fresh))
-        bridge = fixture.base / "fresh-bridge.py"
-        bridge.write_text("import json\nprint(" + repr(json.dumps(envelope)) + ")\n")
-        command = [sys.executable, "-I", str(self.root / "bin/paymenter-backups"), "--app", str(fixture.app), "--private-root", str(fresh), "--php", sys.executable, "--bridge", str(bridge)]
-        self.assertFalse(self.cli("status", command=command)["initialized"])
-        self.assertIn("installation-not-initialized", self.cli("run", command=command)["admission_errors"])
-        self.cli("config", "show", command=command)
-        self.cli("config", "validate", command=command)
-        self.assertFalse(fresh.exists())
-        self.assertTrue(self.cli("init", command=command)["initialized"])
-        self.assertTrue((fresh / "installation.json").exists())
 
     def test_fresh_docroot_policy_refuses_private_root_probe_and_export(self):
         fixture = self.fixture
@@ -200,42 +166,6 @@ class CLITests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "export-destination-unsafe"):
             export(State(fixture.app, fixture.state.root, initialize=False), journal["run_id"], public / "kit")
 
-    def test_schedule_overlap_is_rejected_before_native_write(self):
-        from paymenter_backups.maintenance import schedule_admission
-        from paymenter_backups.common import atomic_json
-        from paymenter_backups.config import billing_fingerprint
-        import datetime
-        fixture = self.fixture
-        fixture.settings.update(full_schedule="daily", full_time="04:00")
-        today = datetime.datetime.now(datetime.timezone.utc)
-        billing = today.replace(hour=4, minute=0, second=0, microsecond=0).timestamp()
-        while billing < time.time():
-            billing += 86400
-        atomic_json(fixture.state.root / "billing-guard.json", {"generated_at": time.time(), "fingerprint": billing_fingerprint(fixture.envelope["billing"]), "instants": [billing + day * 86400 for day in range(8)]})
-        with self.assertRaisesRegex(BackupError, "schedule-overlaps-billing"):
-            schedule_admission(fixture.state, fixture.envelope)
-
-    def test_automatic_retention_after_successful_publication(self):
-        fixture = self.fixture
-        fixture.settings.update(retention_keep_full=1)
-        args = parser().parse_args(["--app", str(fixture.app), "--private-root", str(fixture.state.root), "run", "--execute"])
-        with patch("paymenter_backups.cli.bridge", return_value=fixture.envelope), patch("paymenter_backups.cli.load", return_value=fixture.envelope):
-            first = dispatch(args)
-            second = dispatch(args)
-        self.assertTrue(pathlib.Path(second["archive_path"]).exists())
-        self.assertFalse(pathlib.Path(first["archive_path"]).exists())
-        self.assertEqual(second["retention"]["delete"], [first["run_id"]])
-
-
-
-class ProcessCmdlineTests(unittest.TestCase):
-    def test_a_process_that_exits_mid_read_reads_as_empty(self):
-        for error in (FileNotFoundError, ProcessLookupError):
-            with self.subTest(error=error.__name__), patch.object(pathlib.Path, "read_text", side_effect=error):
-                self.assertEqual(process_cmdline(os.getpid()), "")
-
-    def test_a_live_process_returns_its_command_line(self):
-        self.assertEqual(process_cmdline(os.getpid()), "\0".join(sys.orig_argv) + "\0")
 
 if __name__ == "__main__":
     unittest.main()

@@ -74,8 +74,8 @@ the scheduler and its locks is in [installation](INSTALL.md#scheduler-and-job-lo
   services, and active, enabled or static services, with bounded reads. The tick caches
   it for the page at most every five minutes; the page calls data older than 15 minutes
   stale. Capture always discovers again: a cache never authorizes it.
-- It lists only units that run as the backup's own account. A timer of root or another
-  user that writes the site is not seen: stop it during a full backup.
+- It lists only jobs that run as the backup's own account. A job that runs as root or
+  another user and writes the site is not seen: stop it during a full backup.
 - It refuses with no scheduler, failed or incomplete discovery, unsupported or unlocked
   jobs, unsafe or missing locks, or a lock list that differs from what it found. Full
   backups also refuse continuous workers.

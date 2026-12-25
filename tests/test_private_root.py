@@ -1,4 +1,4 @@
-"""A first config Save accepts only safe Backups runtime files."""
+"""Private state lives outside the app, belongs to one installation, is owner-only and holds only Backups' own files."""
 import json
 import os
 import pathlib
@@ -8,6 +8,18 @@ from unittest.mock import patch
 
 from paymenter_backups import cli
 from paymenter_backups.common import BackupError, State, atomic_json
+
+from capture_fixture import Fixture
+
+
+class PrivateBindingTests(Fixture):
+    def test_private_binding_and_outside_app(self):
+        with self.assertRaisesRegex(BackupError, "private-root-inside-app"):
+            State(self.app, self.app / "private")
+        alternate = self.base / "another-app"
+        alternate.mkdir()
+        with self.assertRaisesRegex(BackupError, "installation-mismatch"):
+            State(alternate, self.state.root)
 
 
 class PrivateStoreInitializationTests(unittest.TestCase):
@@ -50,6 +62,12 @@ class PrivateStoreInitializationTests(unittest.TestCase):
         self.assertTrue((self.root / "installation.json").is_file())
         self.assertEqual(json.loads((self.root / "billing-guard.json").read_text())["instants"], [2])
 
+    def test_private_root_must_have_exact_owner_private_mode(self):
+        self.root.chmod(0o750)
+
+        with self.assertRaisesRegex(BackupError, "owner-mismatch"):
+            State(self.app, self.root, initialize=False)
+
     def test_first_save_refuses_a_billing_guard_with_public_permissions(self):
         self.own_file("identity.lock")
         guard = self.root / "billing-guard.json"
@@ -72,12 +90,6 @@ class PrivateStoreInitializationTests(unittest.TestCase):
 
         self.assertFalse((self.root / "installation.json").exists())
 
-    def test_private_root_must_have_exact_owner_private_mode(self):
-        self.root.chmod(0o750)
-
-        with self.assertRaisesRegex(BackupError, "owner-mismatch"):
-            State(self.app, self.root, initialize=False)
-
     def test_first_save_still_refuses_foreign_files_and_old_keys(self):
         for name, content in (("foreign.txt", b"unrelated"), ("credentials.json", b"old-key-file")):
             with self.subTest(name=name):
@@ -96,3 +108,7 @@ class PrivateStoreInitializationTests(unittest.TestCase):
                     with self.assertRaisesRegex(BackupError, "installation-state-orphaned"):
                         cli.dispatch(args)
                 write.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

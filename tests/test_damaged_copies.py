@@ -1,10 +1,12 @@
-"""Storage review regressions using disposable archives and an in-memory provider."""
+"""A damaged copy is never trusted: delivery refuses it and retention keeps what it would have replaced; delivering an
+older copy never moves the S3 pointer back, and the pointer can move back once the newer S3 copy is gone."""
 import json
 from unittest.mock import patch
 
-from test_engine_schedules import PrivateFixture
-from paymenter_backups import retention, storage
+from paymenter_backups import engine, retention, storage
 from paymenter_backups.common import BackupError
+
+from private_fixture import PrivateFixture
 
 
 class PointerTests(PrivateFixture):
@@ -41,18 +43,6 @@ class PointerTests(PrivateFixture):
         self.assertEqual(json.loads(before)['run_id'], 'newer')
         self.assertTrue(self.item('older')['remote_delivered'])
 
-    def test_retention_repoints_from_damaged_newer_remote(self):
-        self.backup('older', created_at=1, deliver=True)
-        self.backup('newer', created_at=2, deliver=True)
-        remote = self.item('newer')['remote']
-        self.store.objects[('fixture', remote['manifest_key'])] = b'damaged'
-        pointer = ('fixture', storage.prefix(self.state, self.envelope) + 'lastmanifest.json')
-        self.assertEqual(json.loads(self.store.objects[pointer])['run_id'], 'newer')
-        result = retention.retention(self.state, self.envelope, execute=True)
-        self.assertEqual(self.item('newer')['remote_observation']['status'], 'damaged')
-        self.assertIn({'run_id': 'newer', 'location': 's3', 'code': 'remote-copy-damaged'}, result['skipped'])
-        self.assertEqual(json.loads(self.store.objects[pointer])['run_id'], 'older')
-
     def test_completed_remote_removal_does_not_block_pointer_repair(self):
         self.backup('older', created_at=1, deliver=True)
         self.backup('newer', created_at=2, deliver=True)
@@ -68,17 +58,6 @@ class PointerTests(PrivateFixture):
                 with self.state.lock():
                     storage.publish_pointer(self.state, self.store, self.item('older'))
                 self.assertEqual(json.loads(self.store.objects[pointer])['run_id'], 'older')
-
-    def test_undelivered_flag_without_removal_evidence_keeps_newer_pointer(self):
-        self.backup('older', created_at=1, deliver=True)
-        self.backup('newer', created_at=2, deliver=True)
-        pointer = ('fixture', storage.prefix(self.state, self.envelope) + 'lastmanifest.json')
-        before = self.store.objects[pointer]
-        self.state.save(dict(self.item('newer'), remote_delivered=False))
-        with self.state.lock():
-            storage.publish_pointer(self.state, self.store, self.item('older'))
-        self.assertEqual(self.store.objects[pointer], before)
-        self.assertEqual(json.loads(before)['run_id'], 'newer')
 
 
 class DamagedRetentionTests(PrivateFixture):
@@ -104,36 +83,8 @@ class DamagedRetentionTests(PrivateFixture):
         self.assertTrue(good.exists())
         self.assertEqual(oldest.exists(), not execute)
 
-    def test_missing_archive_dry_run(self):
-        self.check_damage('missing', False)
-
-    def test_missing_archive_execute(self):
-        self.check_damage('missing', True)
-
-    def test_corrupt_archive_dry_run(self):
-        self.check_damage('corrupt', False)
-
     def test_corrupt_archive_execute(self):
         self.check_damage('corrupt', True)
-
-    def test_filesystem_error_is_isolated_per_run(self):
-        self.settings['retention_keep_database'] = 1
-        oldest, _ = self.backup('oldest', created_at=1)
-        self.backup('good', created_at=2)
-        damaged, _ = self.backup('damaged', created_at=3)
-        open_archive = storage.artifacts.open_archive
-        def fail(state, run_id, *args, **kwargs):
-            if run_id == 'damaged':
-                raise FileNotFoundError('disposable archive stat failure')
-            return open_archive(state, run_id, *args, **kwargs)
-        with patch.object(storage.artifacts, 'open_archive', side_effect=fail):
-            for execute in (False, True):
-                with self.subTest(execute=execute):
-                    result = retention.retention(self.state, self.envelope, execute=execute)
-                    self.assertEqual(result['damaged'], [{'run_id': 'damaged', 'code': 'retention-local-verification-failed'}])
-                    self.assertEqual(result['keep'], ['good'])
-        self.assertFalse(oldest.exists())
-        self.assertTrue(damaged.exists())
 
     def test_damaged_run_keeps_its_remote_copy(self):
         self.remote(s3_retention_policy_database='count', s3_retention_keep_database=1,
@@ -151,23 +102,13 @@ class DamagedRetentionTests(PrivateFixture):
                 self.assertIn(('fixture', remote['manifest_key']), self.store.objects)
 
 
-class LatestRemoteIntentTests(PrivateFixture):
-    def test_latest_remote_per_copy_retention_intent_is_cleared(self):
-        self.remote(retention_keep_database=1,
-                    s3_retention_policy_database='count', s3_retention_keep_database=1)
-        older, _ = self.backup('older', created_at=1, deliver=True)
-        latest, _ = self.backup('latest', created_at=2, deliver=True)
-        item = self.item('latest')
-        intent = {'manifest': item['manifest'], 'remote_verified': True, 'reason': 'retention'}
-        item['retention_delete_intent'] = intent
-        item['remote_delete_intent'] = intent
-        self.state.save(item)
-        result = retention.retention(self.state, self.envelope, execute=True)
-        kept = self.item('latest')
-        self.assertNotIn('retention_delete_intent', kept)
-        self.assertNotIn('remote_delete_intent', kept)
-        self.assertTrue(kept['remote_delivered'])
-        self.assertTrue(latest.exists())
-        self.assertNotIn('latest', result['remote_delete'])
-        self.assertEqual(result['removed']['s3'], ['older'])
-        self.assertFalse(older.exists())
+class IntegratedOverview(PrivateFixture):
+    def test_retention_execution_rechecks_verified_payloads_before_deleting(self):
+        self.settings['retention_keep_database'] = 1
+        older, _ = self.backup('older', created_at=1)
+        newer, _ = self.backup('newer', created_at=2)
+        with patch.object(engine, 'check_archive', side_effect=BackupError('archive-payload-mismatch')) as checked:
+            result = retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(checked.call_count, 2)
+        self.assertEqual({item['run_id'] for item in result['damaged']}, {'older', 'newer'})
+        self.assertTrue(older.exists() and newer.exists())

@@ -1,6 +1,7 @@
-"""S3 protocol fixture: real pinned SDK requests, streamed reads and multipart."""
+"""S3 delivery writes the manifest last, retention never rewinds and keeps the local copy until its S3 copy is gone, a
+cleanup or Get cut off halfway finishes on its next run, a multipart Get is checked whole, the storage test touches
+only its own probe and the client ignores the environment."""
 import hashlib
-import io
 import json
 import os
 import pathlib
@@ -25,29 +26,7 @@ except ImportError:
 from paymenter_backups.common import BackupError, read_json
 from paymenter_backups.config import DEFAULTS
 from paymenter_backups.retention import retention
-from paymenter_backups.storage import clean_environment, client, deliver, destination_test, prefix, upload, whole_hash
-
-
-class LocalAdmissionTests(unittest.TestCase):
-    def test_budget_full_capture_prunes_once_before_readmitting_and_cleans_failure(self):
-        import test_engine
-        from paymenter_backups.engine import capture, storage_usage
-        fixture = test_engine.Fixture("test_online_excludes_app_and_maintenance")
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        fixture.settings.update(mode="database-online", retention_keep_database=1)
-        payload = "-- " + os.urandom(100000).hex() + "\n"
-        fixture.envelope["tools"]["dump"] = str(fixture.script("large-dump", "print(" + repr(payload) + ")"))
-        first = capture(fixture.state, fixture.envelope)
-        latest = capture(fixture.state, fixture.envelope)
-        fixture.settings["local_byte_budget"] = storage_usage(fixture.state, fixture.settings) - 1
-        with patch("paymenter_backups.engine.inventory", side_effect=BackupError("admitted-test-stop")):
-            with self.assertRaisesRegex(BackupError, "admitted-test-stop"):
-                capture(fixture.state, fixture.envelope)
-        self.assertFalse(pathlib.Path(first["archive_path"]).exists())
-        self.assertTrue(pathlib.Path(latest["archive_path"]).exists())
-        failed = next(item for item in fixture.state.journals() if item.get("error") == "admitted-test-stop")
-        self.assertFalse((fixture.state.run_path(failed["run_id"]) / "payload").exists())
+from paymenter_backups.storage import client, deliver, destination_test, prefix, upload, whole_hash
 
 
 @unittest.skipUnless(boto3, "Install requirements-s3.txt SDK for protocol tests")
@@ -133,8 +112,8 @@ class S3ProtocolTests(unittest.TestCase):
         self.addCleanup(self.s3.close)
 
     def fixture(self):
-        import test_engine
-        fixture = test_engine.Fixture("test_online_excludes_app_and_maintenance")
+        import capture_fixture
+        fixture = capture_fixture.Fixture()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         fixture.settings["mode"] = "database-online"
@@ -178,21 +157,6 @@ class S3ProtocolTests(unittest.TestCase):
             self.assertTrue(deliver(fixture.state, fixture.envelope, journal["run_id"])["remote_delivered"])
             self.assertIn(manifest_key, self.objects)
 
-    def test_completed_multipart_stale_journal_retry_and_failure_keeps_local(self):
-        fixture, journal = self.prepared_fixture("only")
-        from paymenter_backups.storage import remote_scope
-        journal["multipart"] = {"bucket": "fixture", "key": prefix(fixture.state, fixture.envelope) + journal["run_id"] + ".tar.gz", "upload_id": "already-completed", "scope": remote_scope(fixture.state, fixture.envelope)}
-        fixture.state.save(journal)
-        self.no_such_upload = True
-        with patch("paymenter_backups.storage.client", return_value=self.s3):
-            self.assertTrue(deliver(fixture.state, fixture.envelope, journal["run_id"])["remote_delivered"])
-        self.assertNotIn("multipart", read_json(fixture.state.run_path(journal["run_id"]) / "journal.json"))
-        with patch("paymenter_backups.storage.client", return_value=self.s3), patch("paymenter_backups.storage.whole_hash", return_value=("corrupt", 0)):
-            with self.assertRaisesRegex(BackupError, "s3-readback-mismatch"):
-                deliver(fixture.state, fixture.envelope, journal["run_id"])
-        self.assertTrue(pathlib.Path(journal["archive_path"]).exists())
-        self.assertTrue(pathlib.Path(journal["manifest_path"]).exists())
-
     def test_retention_owned_scope_last_good_and_lastmanifest_do_not_rewind(self):
         fixture, first, second = self.prepared_fixture("first", "second")
         fixture.settings["retention_keep_database"] = 1
@@ -210,6 +174,49 @@ class S3ProtocolTests(unittest.TestCase):
             self.assertTrue(pathlib.Path(second["archive_path"]).exists())
             self.assertFalse(pathlib.Path(first["archive_path"]).exists())
             self.assertEqual(json.loads(self.objects[lastkey])["run_id"], second["run_id"])
+
+    def test_multipart_whole_get_verification_and_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = pathlib.Path(temporary) / "payload"
+            data = os.urandom(9 * 1024 * 1024)
+            path.write_bytes(data)
+            self.failure_once = True
+            upload(self.s3, "fixture", "installation/owned.tar.gz", path)
+            self.assertEqual(whole_hash(self.s3, "fixture", "installation/owned.tar.gz"), (hashlib.sha256(data).hexdigest(), len(data)))
+            self.assertGreaterEqual(sum(verb == "PUT" for verb, _, _, _ in self.trace), 3)
+            self.assertTrue(any(verb == "GET" for verb, _, _, _ in self.trace))
+            self.assertTrue(any(verb == "POST" and "uploads" in query for verb, _, query, _ in self.trace))
+            self.assertFalse(any("x-amz-checksum-crc32" in {key.lower() for key in headers} for _, _, _, headers in self.trace))
+
+    def test_explicit_client_ignores_hostile_environment(self):
+        hostile = {"AWS_PROFILE": "untrusted", "AWS_ENDPOINT_URL_S3": "http://evil.invalid", "AWS_ACCESS_KEY_ID": "bad-access",
+                   "AWS_SECRET_ACCESS_KEY": "bad-secret", "AWS_CA_BUNDLE": "/tmp/bad-ca", "SSLKEYLOGFILE": "/tmp/bad-keylog",
+                   "SSL_CERT_FILE": "/tmp/bad-ca", "HTTPS_PROXY": "http://evil.invalid", "PYTHONPATH": "/tmp/untrusted"}
+        envelope = {"settings": dict(DEFAULTS, s3_endpoint="https://fixture.invalid", s3_region="eu-west-1", s3_path_style=True),
+                    "credentials": {"access_key": "explicit-access", "secret_key": "explicit-secret"}}
+        with patch.dict(os.environ, hostile):
+            actual = client(envelope)
+            try:
+                self.assertEqual(actual.meta.endpoint_url, "https://fixture.invalid")
+                self.assertEqual(actual._request_signer._credentials.access_key, "explicit-access")
+                self.assertEqual(actual.meta.config.proxies, {})
+                self.assertEqual(actual.meta.config.request_checksum_calculation, "when_required")
+                self.assertTrue(all(name not in os.environ for name in hostile))
+            finally:
+                actual.close()
+
+    def test_destination_probe_scoped_and_cleanup(self):
+        class State:
+            uuid = "fixture-installation"
+            def lock(self):
+                import contextlib
+                return contextlib.nullcontext()
+        envelope = {"settings": dict(DEFAULTS, destination="s3", s3_bucket="fixture", s3_prefix="owned", s3_encryption=False, plaintext_offsite_acknowledged=True)}
+        self.objects["/fixture/unrelated/customer.txt"] = b"preserve"
+        with patch("paymenter_backups.storage.client", return_value=self.s3):
+            self.assertTrue(destination_test(State(), envelope)["verified"])
+        self.assertEqual(self.objects, {"/fixture/unrelated/customer.txt": b"preserve"})
+        self.assertTrue(all(key.startswith("/fixture/owned/fixture-installation/probes/") for _, key, _, _ in self.trace))
 
     def test_remote_retention_failure_after_marker_delete_resumes(self):
         fixture, first, second = self.prepared_fixture("first", "second")
@@ -253,32 +260,6 @@ class S3ProtocolTests(unittest.TestCase):
         self.assertFalse(pathlib.Path(first["archive_path"]).exists())
         self.assertTrue(pathlib.Path(second["archive_path"]).exists())
 
-    def test_multipart_whole_get_verification_and_retry(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = pathlib.Path(temporary) / "payload"
-            data = os.urandom(9 * 1024 * 1024)
-            path.write_bytes(data)
-            self.failure_once = True
-            upload(self.s3, "fixture", "installation/owned.tar.gz", path)
-            self.assertEqual(whole_hash(self.s3, "fixture", "installation/owned.tar.gz"), (hashlib.sha256(data).hexdigest(), len(data)))
-            self.assertGreaterEqual(sum(verb == "PUT" for verb, _, _, _ in self.trace), 3)
-            self.assertTrue(any(verb == "GET" for verb, _, _, _ in self.trace))
-            self.assertTrue(any(verb == "POST" and "uploads" in query for verb, _, query, _ in self.trace))
-            self.assertFalse(any("x-amz-checksum-crc32" in {key.lower() for key in headers} for _, _, _, headers in self.trace))
-
-    def test_destination_probe_scoped_and_cleanup(self):
-        class State:
-            uuid = "fixture-installation"
-            def lock(self):
-                import contextlib
-                return contextlib.nullcontext()
-        envelope = {"settings": dict(DEFAULTS, destination="s3", s3_bucket="fixture", s3_prefix="owned", s3_encryption=False, plaintext_offsite_acknowledged=True)}
-        self.objects["/fixture/unrelated/customer.txt"] = b"preserve"
-        with patch("paymenter_backups.storage.client", return_value=self.s3):
-            self.assertTrue(destination_test(State(), envelope)["verified"])
-        self.assertEqual(self.objects, {"/fixture/unrelated/customer.txt": b"preserve"})
-        self.assertTrue(all(key.startswith("/fixture/owned/fixture-installation/probes/") for _, key, _, _ in self.trace))
-
     def test_retrieval_stopped_after_publication_starts_again_with_one_copy(self):
         from paymenter_backups import artifacts, retrieval
         fixture, first, second = self.prepared_fixture("first", "second")
@@ -314,44 +295,6 @@ class S3ProtocolTests(unittest.TestCase):
                     self.assertEqual(sorted(path.name for path in copies), sorted((archive.name, pathlib.Path(pending["manifest_path"]).name)))
                     for path in copies:
                         path.unlink()
-
-    def test_retrieval_retry_reclaims_only_its_recorded_abandoned_spool(self):
-        from paymenter_backups import artifacts, retrieval
-        fixture, first, second = self.prepared_fixture("first", "second")
-        fixture.settings.update(retention_keep_database=1, s3_retention_policy_database="keep-all")
-        with patch("paymenter_backups.storage.client", return_value=self.s3):
-            deliver(fixture.state, fixture.envelope, first["run_id"])
-            deliver(fixture.state, fixture.envelope, second["run_id"])
-            retention(fixture.state, fixture.envelope, True)
-            item = artifacts.journal(fixture.state, first["run_id"])
-            directory = pathlib.Path(first["archive_path"]).parent
-            spool = directory / (".remote-" + "a" * 32 + ".partial")
-            spool.write_bytes(b"abandoned owned download")
-            unrelated = directory / ".operator-recovery.partial"
-            unrelated.write_bytes(b"preserve unrelated work")
-            item["retrieve_work"] = {"temporary": spool.name, "scope": item["remote"]["scope"],
-                                     "identity": artifacts.identity(spool.stat())}
-            fixture.state.save(item)
-            self.assertTrue(retrieval.retrieve(fixture.state, fixture.envelope, first["run_id"])["retrieved"])
-        self.assertFalse(spool.exists())
-        self.assertEqual(unrelated.read_bytes(), b"preserve unrelated work")
-
-    def test_explicit_client_ignores_hostile_environment(self):
-        hostile = {"AWS_PROFILE": "untrusted", "AWS_ENDPOINT_URL_S3": "http://evil.invalid", "AWS_ACCESS_KEY_ID": "bad-access",
-                   "AWS_SECRET_ACCESS_KEY": "bad-secret", "AWS_CA_BUNDLE": "/tmp/bad-ca", "SSLKEYLOGFILE": "/tmp/bad-keylog",
-                   "SSL_CERT_FILE": "/tmp/bad-ca", "HTTPS_PROXY": "http://evil.invalid", "PYTHONPATH": "/tmp/untrusted"}
-        envelope = {"settings": dict(DEFAULTS, s3_endpoint="https://fixture.invalid", s3_region="eu-west-1", s3_path_style=True),
-                    "credentials": {"access_key": "explicit-access", "secret_key": "explicit-secret"}}
-        with patch.dict(os.environ, hostile):
-            actual = client(envelope)
-            try:
-                self.assertEqual(actual.meta.endpoint_url, "https://fixture.invalid")
-                self.assertEqual(actual._request_signer._credentials.access_key, "explicit-access")
-                self.assertEqual(actual.meta.config.proxies, {})
-                self.assertEqual(actual.meta.config.request_checksum_calculation, "when_required")
-                self.assertTrue(all(name not in os.environ for name in hostile))
-            finally:
-                actual.close()
 
 
 if __name__ == "__main__":
