@@ -355,12 +355,15 @@ class CoordinatedSaveTests(PrivateFixture):
             self.assertEqual((self.state.root / 'paused').read_text(), point)
             owner.kill()
             owner.communicate(timeout=5)
+            self.wait_until_the_writer_is_gone()
         finally:
             if owner.poll() is None: owner.kill()
             hold.close()
             (self.state.root / 'pause-at').unlink()
             (self.state.root / 'paused').unlink(missing_ok=True)
-        # The writer dies with its owner, so the Save's locks come free.
+
+    def wait_until_the_writer_is_gone(self):
+        """The writer dies with its owner, and the Save's locks come free then. Released earlier, the pause would let it commit."""
         for name in ('config.lock', 'tick.lock', 'credentials.lock'):
             with (self.state.root / name).open('r+b') as lock:
                 deadline = time.monotonic() + 3
