@@ -178,6 +178,11 @@ def available_runs(state):
                   key=lambda item: item["created_at"], reverse=True)
 
 
+def current(state, items):
+    """Rereads each journal when a search reaches it, so finding a survivor reads the newest few, not every backup."""
+    return (artifacts.journal(state, item["run_id"]) for item in items)
+
+
 def recorded_mode(state, item):
     """Only agreement with the owned manifest can establish a retention kind."""
     mode = item.get('mode')
@@ -191,7 +196,7 @@ def recorded_mode(state, item):
 
 def local_survivor(state, items, excluded, checked=None, mode=None):
     if mode is not None:
-        items = [item for item in items if recorded_mode(state, item) == mode]
+        items = (item for item in items if recorded_mode(state, item) == mode)
     checked = {} if checked is None else checked
     for item in items:
         if item["run_id"] in excluded or not item.get("local_complete") or artifacts.deleting(item) or item.get("local_delete_intent"):
@@ -215,7 +220,7 @@ def local_survivor(state, items, excluded, checked=None, mode=None):
 
 def remote_survivor(state, envelope, items, excluded, checked=None, mode=None):
     if mode is not None:
-        items = [item for item in items if recorded_mode(state, item) == mode]
+        items = (item for item in items if recorded_mode(state, item) == mode)
     checked = {} if checked is None else checked
     for item in items:
         if item["run_id"] in excluded or not item.get("remote_delivered") or artifacts.deleting(item) or item.get("remote_delete_intent"):
@@ -374,7 +379,7 @@ def _retention(state, envelope, execute, local_only, mode=None):
     if local_candidates:
         for _ in range(keep):
             try:
-                protected_local.add(local_survivor(state, available_runs(state), protected_local, checked_local, mode))
+                protected_local.add(local_survivor(state, current(state, available), protected_local, checked_local, mode))
             except BackupError:
                 break
     # Presence observations repair lifecycle-stale discovery. Full archive
@@ -385,11 +390,11 @@ def _retention(state, envelope, execute, local_only, mode=None):
         s3 = storage.client(envelope)
         pointer = storage.prefix(state, envelope) + "lastmanifest.json"
         try:
-            overall = next((run for run in available_runs(state) if run.get("remote_delivered") and storage.scope_matches(state, envelope, run) and not artifacts.deleting(run) and storage.found((run.get("remote_observation") or {}).get("status"))), None)
+            overall = next((run for run in current(state, available) if run.get("remote_delivered") and storage.scope_matches(state, envelope, run) and not artifacts.deleting(run) and storage.found((run.get("remote_observation") or {}).get("status"))), None)
             if overall:
                 storage.publish_pointer(state, s3, overall)
             elif not any(item.get("remote_delivered") and storage.scope_matches(state, envelope, item)
-                         and (item.get("remote_observation") or {}).get("status") == "unknown" for item in available_runs(state)):
+                         and (item.get("remote_observation") or {}).get("status") == "unknown" for item in current(state, available)):
                 s3.delete_object(Bucket=settings["s3_bucket"], Key=pointer)
         except Exception:
             skipped.append({"run_id": None, "location": "s3", "code": "retention-pointer-update-failed"})
@@ -404,7 +409,7 @@ def _retention(state, envelope, execute, local_only, mode=None):
             if good_remote and item["run_id"] == good_remote["run_id"]:
                 result["protected"].append({"run_id": item["run_id"], "location": "s3", "code": "retention-last-good-s3-copy"})
                 continue
-            remote_survivor(state, envelope, available_runs(state), {item["run_id"]}, checked, mode)
+            remote_survivor(state, envelope, current(state, available), {item["run_id"]}, checked, mode)
             if not item.get("remote_delete_intent"):
                 check_remote_once(state, envelope, item, checked)
             remove_copy(state, envelope, item, "s3", "retention", remote_checked=item["run_id"] in checked and checked[item["run_id"]] is None)
@@ -423,7 +428,7 @@ def _retention(state, envelope, execute, local_only, mode=None):
                 result["protected"].append({"run_id": item["run_id"], "location": "local", "code": "retention-last-good-local-copy"})
             continue
         try:
-            local_survivor(state, available_runs(state), {item["run_id"]}, checked_local, mode)
+            local_survivor(state, current(state, available), {item["run_id"]}, checked_local, mode)
             # Removing only the local copy of an S3 backup requires current
             # full remote verification; expired pairs can be removed together.
             if settings["destination"] == "s3" and item.get("remote_delivered"):
@@ -437,11 +442,11 @@ def _retention(state, envelope, execute, local_only, mode=None):
             item["retention_error"] = {"code": error.code, "location": "local", "at": time.time()}
             state.save(item)
     if not local_only and settings["destination"] == "s3" and any(storage.scope_matches(state, envelope, item) for item in items):
-        refreshed = [item for item in available_runs(state) if item.get("remote_delivered") and storage.scope_matches(state, envelope, item)
-                     and not item.get("remote_delete_intent") and storage.found((item.get("remote_observation") or {}).get("status"))]
+        newest = next((item for item in current(state, available) if item.get("remote_delivered") and storage.scope_matches(state, envelope, item)
+                       and not item.get("remote_delete_intent") and storage.found((item.get("remote_observation") or {}).get("status"))), None)
         try:
-            if refreshed:
-                storage.publish_pointer(state, s3, refreshed[0])
+            if newest:
+                storage.publish_pointer(state, s3, newest)
         except Exception:
             skipped.append({"run_id": None, "location": "s3", "code": "retention-pointer-update-failed"})
     return result
