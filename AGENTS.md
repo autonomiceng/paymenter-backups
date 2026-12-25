@@ -1,11 +1,18 @@
 # Development guide
 
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing execution,
-maintenance, storage, configuration, scheduling, or recovery. It defines module
-contracts and consistency guarantees. Scheduling, admission and capture modes are
-in [docs/SCHEDULING.md](docs/SCHEDULING.md); administrator page contracts are in
-[docs/ADMIN-UI.md](docs/ADMIN-UI.md). Read [docs/MAINTENANCE.md](docs/MAINTENANCE.md)
-for release validation and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution setup.
+## Docs
+
+- [README.md](README.md): what Backups does, requirements, first install and use.
+- [CONTRIBUTING.md](CONTRIBUTING.md): set up, run the tests and submit a change.
+- [docs/INSTALL.md](docs/INSTALL.md): before installing or commissioning a server: data folder, scheduler locks, health check, S3.
+- [docs/CLI.md](docs/CLI.md): before using the terminal or changing a setting, its default or a command.
+- [docs/RECOVERY.md](docs/RECOVERY.md): before restoring, recovering a stopped run or changing anything a restore depends on.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): before changing storage, secrets, cleanup, encryption or recovery.
+- [docs/SCHEDULING.md](docs/SCHEDULING.md): before changing when backups run, job locks, the billing window or what a capture holds.
+- [docs/ADMIN-UI.md](docs/ADMIN-UI.md): before changing the Backups page or its words.
+- [docs/MAINTENANCE.md](docs/MAINTENANCE.md): before a dependency change or a release.
+
+## Rules
 
 Keep Paymenter application files, native schema, themes, and root Composer
 dependencies upstream. Native settings contain non-secret configuration; durable
@@ -19,21 +26,14 @@ Do not add extension-specific branding or theme overrides.
 
 Paymenter must stay upgradable without extension releases. Follow [Keeping Paymenter upgradable](docs/ARCHITECTURE.md#keeping-paymenter-upgradable): no container rebinding, native route remaps, global hooks or version gates.
 
-Set up a Python virtual environment and install `requirements-s3.txt` with
-`pip install --require-hashes`. Run
-`PYTHONPATH=src python -W error::ResourceWarning -m unittest discover -s tests -v`,
-then `python -m compileall -q src tools`. Lint PHP on 8.3 and 8.4. Build the native
-ZIP twice with `python tools/build_release.py --output PATH` and compare the bytes.
-
 Test behavior: data and who sees it, status, actions, links, refusal reasons, escaping,
 legal and consent words, accessible names. Do not pin other copy; words are reviewed,
 and a reword must not break a test.
 
-Recovery or consistency changes require updated authoritative documentation and
-meaningful isolated tests. Release validation requires passing checks,
-reproducible native ZIPs and exact-ZIP
-isolated restore drills on PHP 8.3 and 8.4. Host and provider validation are
-separate operational checks.
+Recovery or consistency changes need the matching doc updated and meaningful isolated
+tests. A release needs passing checks, reproducible ZIPs and the exact-ZIP restore
+drill on PHP 8.3 and 8.4 ([maintenance](docs/MAINTENANCE.md)). Host and provider
+checks are separate.
 
 Use Conventional Commits. Before committing, verify the effective Git author,
 committer, and signing configuration; preserve contributor attribution.

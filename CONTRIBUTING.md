@@ -26,24 +26,8 @@ changes and update the corresponding authoritative documentation.
 
 ## Build and validate
 
-```sh
-python tools/build_release.py --output dist/first.zip
-python tools/build_release.py --output dist/second.zip
-cmp dist/first.zip dist/second.zip
-python tools/native_integration.py --release dist/first.zip --php /path/to/php --composer /path/to/composer
-```
-
-Run the native integration command with PHP 8.3 and 8.4. It creates a disposable
-Paymenter application and MariaDB instance, installs the exact ZIP, and performs
-an encrypted full backup and isolated restore. It needs MariaDB server/client,
-Composer, ACL tools, and the PHP extensions listed in CI. See
-[maintenance](docs/MAINTENANCE.md) for prerequisites, browser checks, and cleanup.
-`--skip-restore` is for development and does not complete release validation.
-
-Before release, compare reproducible ZIPs,
-and finish the exact-ZIP native restore drill. Record the artifact hash and
-actual check results. Test real providers and the target host separately;
-isolated fixtures establish their own narrower checks.
+Building reproducible ZIPs, the native restore drill on PHP 8.3 and 8.4, browser
+checks and release steps are in [maintenance](docs/MAINTENANCE.md).
 
 ## Submit changes
 

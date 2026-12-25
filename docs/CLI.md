@@ -1,8 +1,7 @@
 # Command line
 
-Use Linux, Python 3.10+ and the application owner's UID. The shipped wrapper
-loads its own engine and pinned SDK; scheduled invocation uses Python `-I`.
-Run locally over ordinary SSH. Do not put credentials in shell arguments.
+Run commands on the server as the site user, over ordinary SSH from elsewhere. The
+shipped engine loads its own pinned SDK. Never put credentials in command arguments.
 
 ```sh
 python3 -I /path/to/Backups/runtime/cli.py \
@@ -11,13 +10,13 @@ python3 -I /path/to/Backups/runtime/cli.py \
   status
 ```
 
-Development uses `bin/paymenter-backups` with the same arguments. Global flags
-precede the workflow. Defaults: app is the working directory, private root is
-`../paymenter-backups-private`, bridge is `extensions/Others/Backups/bridge.php`,
-PHP is `/usr/bin/php`. Select the actual hosting PHP binary explicitly. Every
-command emits JSON; failures emit a safe error code and optional nonsecret
-field/detail diagnostics to stderr and exit 1.
-`--version` and `--help` need no application.
+A source checkout uses `bin/paymenter-backups` with the same arguments. Global flags
+come before the command. Defaults: the app is the working directory, the private root
+is `paymenter-backups-private` beside the app, the bridge is
+`extensions/Others/Backups/bridge.php` in the app, and PHP is `/usr/bin/php`: name the
+site's real CLI PHP. Every command prints JSON. A failure prints a safe error code,
+with an optional field and detail, to stderr and exits 1. `--version` and `--help`
+need no application.
 
 | Workflow | Behavior |
 | --- | --- |
@@ -54,44 +53,24 @@ field/detail diagnostics to stderr and exit 1.
 | `recovery-key export --output /private/new-key.json [--fingerprint FULL]` | Export one recovery secret and its identity to a new private file |
 | `credentials-rewrap` | Re-encrypt the S3 credentials and archive keys under the current APP_KEY |
 
-`status`, `list`, `overview --offline`, `verify`, `recover` and requests work without PHP,
-Laravel, database or provider startup. Recovery-kit export and recovery-key
-export require a cold PHP/PDO read of the current native document roots before
-validating the output location. Missing capture tools, billing settings or invalid
-unrelated capture settings do not prevent that privacy check; unreadable roots
-refuse export. Archive-key operations and APP_KEY rewrapping also work without
-billing settings, while preserving installation and credential checks.
-Configuration reads and plans use the
-cold PHP/PDO bridge. Native config writes require a bootable application.
-Native MySQL/MariaDB host/socket connections and `DB_URL` are honored. Native
-database TLS options currently refuse with `database-tls-unsupported`; matching
-dump/client TLS configuration is required before that connection mode can be
-supported. The engine never silently downgrades a configured TLS connection.
-Ordinary configuration and backup-status reads never create private directories,
-locks or installation identity. Key operations require initialized state and take
-the shared credential lock; reveal/export also write secret-free audit evidence.
-Before first capture, `init`, `config set`, `readiness --prepare` or `run --execute` provisions
-state explicitly. Native config saves also perform explicit initialization.
-The native installer interface `artisan backups:readiness [--prepare] [--kind=full|database]`
-adds plain next steps and exits 1 until the selected schedule is ready. See
-[installation readiness](INSTALL.md#installation-readiness-and-installer-handoff).
+`status`, `list`, `overview --offline`, `verify`, `recover` and `requests` work without
+PHP, Laravel, the database or S3. Reads never create private state; `init`,
+`config set`, `readiness --prepare` or `run --execute` create it. `export` and
+`recovery-key export` read the current web folders from the database first and
+refuse if they can't, so they need the live database. Native database TLS options
+refuse with `database-tls-unsupported`; don't remove a TLS requirement to get past it.
 
-`config set`, native page Save and direct Artisan saves share configuration/tick
-locks with a ten-second acquisition deadline (`busy` refuses before writes).
-Credential-bearing worker reads wait for a complete settings/keys snapshot.
-Definite failures before credential publication restore only unchanged native
-rows; concurrent editor updates survive, and rejected saves preserve schedule
-epochs and waiting requests. A partial response reports confirmed outcomes;
-`outcome_unknown:true` means a child may have committed without returning its
-receipt. The private save intent then blocks credential-bearing backup work with
-`config-save-outcome-unknown`. Check the current settings and repeat `config set`
-with the intended settings. Only if the uncertain save included S3 credentials,
-enter them again too, or send `{"credentials":{"clear":true}}` to remove the S3
-keys: a settings-only save or `init` cannot resolve those. Secret material
-remains on stdin and never appears in the intent or public response.
+## Saving settings
 
-Examples use a private stdin pipe; substitute real paths and use your secret
-manager rather than saving credential JSON in shell history:
+`config set`, the page's Save and `artisan backups:config-set` share one ten-second
+lock; `busy` means nothing was written. A refused save restores only the rows it
+changed. `outcome_unknown: true` means a step may have committed without answering:
+backup work that needs credentials then stops with `config-save-outcome-unknown`.
+Check the current settings and repeat `config set` with the intended settings. If the
+uncertain save included S3 keys, send them again, or `{"credentials":{"clear":true}}`
+to remove them; a settings-only save or `init` can't clear it.
+
+Pipe secrets from your secret manager rather than saving JSON in shell history:
 
 ```sh
 printf '%s\n' '{"settings":{"no_concurrent_ddl_acknowledged":true}}' |
@@ -104,20 +83,54 @@ printf '%s\n' '{"run_id":"RUN-ID"}' |
   bin/paymenter-backups --app /srv/paymenter requests create --action verify
 ```
 
-Request arguments are `run_id` for `verify`, `deliver` and `delete`, `execute`
-(`true` is required for `retention` deletion and for `delete`), `location`
-(`local`, `s3` or `all`, for deletion), `mode`
-(`full-quiesced` or `database-online`, `run` only) and `actor`, a numeric
-administrator ID recorded for audit. Repeating an identical waiting manual
-request returns the waiting request. A `delete` request is refused while
-another request for that backup is active.
+The credential envelope is `{"credentials":{"access_key":"…","secret_key":"…",
+"session_token":"…"}}`; `session_token` is optional. Clearing the S3 keys keeps the
+recovery keys. Capture stops with `credentials-unreadable` when the file can't be read:
+fix APP_KEY or restore the file before you enter credentials again.
 
-`delete ID` previews both copies by default. Use `--location local` or
-`--location s3` to remove one copy. Execution holds the run lock, fully verifies
-another survivor at each affected location, records a separate intent for each
-copy and resumes after failure. It refuses conflicting tasks and uncertain or
-changed S3 locations. Local deletion remains available when an older S3 copy
-is outside the current settings. It never changes retention settings. Example:
+Request arguments: `run_id` for `verify`, `deliver` and `delete`; `execute` (`true` is
+required for `retention` deletion and for `delete`); `location` (`local`, `s3` or
+`all`) for deletion; `mode` (`full-quiesced` or `database-online`) for `run`; `actor`,
+a numeric administrator ID for the audit. An identical waiting manual request returns
+the one already waiting. A `delete` is refused while another request for that backup is
+active.
+
+## Settings
+
+Keys, defaults and rules shared by the page, `config set` and the engine. Stored rows
+with other keys are ignored.
+
+| Keys | Defaults | Rules |
+| --- | --- | --- |
+| full_schedule / full_time / full_weekdays | off / 03:00 / [6] | off,daily,weekly; HH:MM; JSON weekdays 0-6, nonempty for weekly |
+| database_schedule / database_time / database_weekdays | off / 02:00 / [0,1,2,3,4,5,6] | off,hourly,daily,weekly; HH:MM; JSON weekdays, nonempty for weekly |
+| database_every_hours / database_minute | 1 / 0 | hourly: N in 1,2,3,4,6,8,12; minute 0-59 |
+| schedule_timezone | UTC | shared valid timezone |
+| keep_local / upload_s3 | true / false | booleans; at least one true |
+| retention_keep_full / retention_keep_database | 7 / 24 | positive integers |
+| s3_retention_policy_full / s3_retention_policy_database | local-count / local-count | local-count,count,age,keep-all |
+| s3_retention_keep_full / s3_retention_keep_database | 30 / 168 | positive integers |
+| s3_retention_days_full / s3_retention_days_database | 90 / 90 | positive integers |
+| full_host_assumptions_acknowledged | false | boolean; full only |
+| no_concurrent_ddl_acknowledged | existing false default | boolean; both kinds |
+| s3_encryption / gpg | true / empty | boolean / optional absolute executable path |
+| job_lock_paths | [] | absolute JSON list; empty means derive |
+| python,php,dump,mysql,tar,gzip | empty | optional absolute paths; empty means detect |
+| plaintext_offsite_acknowledged | false | required for plaintext S3; freshly submitted when disabling encryption |
+| local_path / extra_docroots | empty / [] | absolute path, empty means `PRIVATE_ROOT/backups`; absolute JSON list of every other web folder on the account |
+| local_byte_budget / minimum_free_bytes | 10 GiB / 1 GiB | positive integers, in bytes |
+| capture_timeout / lock_timeout / billing_margin_seconds | 300 / 15 / 120 | seconds |
+| request_max_age | 86400 | seconds a queued task waits before it expires |
+| s3_timeout / s3_retries | 30 / 3 | positive integers |
+| automatic_retention | true | false means cleanup runs only on `retention apply` |
+
+Weekdays run from Monday 0 to Sunday 6. Size the byte budget against the real hosting
+quota: free space on the disk is not a quota.
+
+## Backups and copies
+
+`delete ID` previews both copies; `--location local` or `--location s3` removes one.
+It never changes cleanup settings.
 
 ```sh
 bin/paymenter-backups --app /srv/paymenter delete RUN-ID
@@ -125,34 +138,38 @@ bin/paymenter-backups --app /srv/paymenter delete RUN-ID --execute
 bin/paymenter-backups --app /srv/paymenter delete RUN-ID --location local --execute
 ```
 
-`overview` is the administrator page's status source and a compact terminal
-summary. Each run shows a status code (`ready`, `damaged`, `running`, `failed`,
-`attention`, `interrupted`, `deleting`, `delete-interrupted` or `deleted`),
-size, copy locations and whether a recorded verification still matches the
-archive (`download: ready`) or a new check is needed (`verify`).
+`overview` is the page's status source. Each run has a status (`ready`, `damaged`,
+`running`, `failed`, `attention`, `interrupted`, `deleting`, `delete-interrupted` or
+`deleted`), size, locations, and either `download: ready` or `verify` when a new check
+is needed.
 
-Credential stdin envelope: `{"credentials":{"access_key":"…","secret_key":"…",
-"session_token":"…"}}`; `session_token` is optional. It never enters native
-setting rows or public output. Credentials are encrypted through the native
-Encrypter and bound to installation UUID, cipher and APP_KEY fingerprint. Key
-rotation honors native previous keys. An unreadable store refuses changes;
-resolve the APP_KEY or file binding before deliberately re-entering credentials.
-Configuration and credentials are coordinated across separate atomic writes.
-A definite credential refusal restores unchanged native settings and preserves
-the existing store; concurrent editor updates survive. An ambiguous commit
-keeps the durable save intent and pauses credential-bearing backup work until a
-complete Save resubmits the S3 keys. Inspect redacted config before
-retrying. The native Extensions lifecycle form exposes no Backups settings and
-preserves the external credential store.
-S3 writes preserve the archive-key namespace and archive-key writes preserve S3.
-All credential paths share an owner-private file lock.
+For an S3-only backup, `retrieve ID` previews and `retrieve ID --execute` verifies it
+and publishes a copy in the current backup folder within the disk limits. An
+interrupted transfer keeps its original folder. `verify ID --record` checks the local
+copy, or the S3 copy when there is none.
 
-If the saved data-directory path is relative, contains `..` or names a symlink,
-correct that native pin from the terminal. Use the existing canonical directory
-containing `installation.json`; do not select a new directory. First run
-`status` with that explicit `--private-root` and confirm `initialized: true` and
-the known installation UUID. The read does not create state. Then use the same
-directory in both the flag and the settings payload:
+To keep seven full backups here and 90 days of full backups in S3:
+
+```json
+{"settings":{"retention_keep_full":7,"s3_retention_policy_full":"age","s3_retention_days_full":90}}
+```
+
+Use `_database` in place of `_full` for database backups. Failed uploads, damaged
+copies and fresh retrievals can go over the count for a while. If S3 bucket rules also
+expire objects, keep at least two complete full backups for longer than the time
+between scheduled full backups.
+
+S3 without encryption needs `upload_s3=true`, `s3_encryption=false`, an HTTPS endpoint
+(blank means AWS for the region), region, bucket, prefix, path-style choice and
+`plaintext_offsite_acknowledged=true`. The installation UUID is always added to the
+prefix. Credentials and their permissions: [installation](INSTALL.md#s3).
+
+## Fix the saved data folder
+
+If the saved data-folder path is relative, contains `..` or names a symlink, correct it
+here. Use the existing folder that holds `installation.json`; never pick a new one.
+First run `status` with that `--private-root` and confirm `initialized: true` and the
+known installation UUID. Then put the same folder in both the flag and the settings:
 
 ```sh
 printf '%s\n' '{"settings":{"private_root":"/srv/paymenter-backups-private"}}' |
@@ -161,167 +178,11 @@ printf '%s\n' '{"settings":{"private_root":"/srv/paymenter-backups-private"}}' |
     --php /usr/bin/php config set
 ```
 
-Choose the application's actual CLI PHP binary. The explicit directory is
-checked against its application, owner and installation binding; the proposed
-pin must equal that bound directory. After the successful status precheck, using
-that same canonical directory preserves UUID and encrypted credentials and moves
-no private files. If status cannot identify the known UUID, stop; do not run
-`config set`. That command can initialize a fresh directory, so a guessed path
-does not establish the identity of the existing installation.
+That keeps the UUID and the encrypted credentials and moves no files. If `status`
+can't show the known UUID, stop: `config set` can start a fresh folder, and a guessed
+path doesn't prove the old installation's identity.
 
-Full backups never contact the web server, so they need no site password. One
-saved by an earlier version is ignored, and the next credential write drops it.
-Capture stops with `credentials-unreadable` when the credential file cannot be
-read. Piping `{"credentials":{"clear":true}}` into `config set` removes the S3
-keys and keeps the archive keys.
-
-Defaults and prerequisites:
-
-* Both schedules are off. Weekly weekdays use Monday
-  0 to Sunday 6. Enabling or editing starts at the next future slot. After an
-  outage, one fresh backup is queued instead of a backlog. Unstarted tasks
-  expire `request_max_age` after creation, default 24 hours, except database
-  backups that have waited for jobs or lock verification, including later
-  transient deferrals such as billing windows.
-  Local DST gaps skip nonexistent slots; repeated wall slots execute once.
-* Mode `full-quiesced`, local storage, 7 full and 24 database backups kept. Automatic
-  retention follows successful run/delivery publication; set
-  `automatic_retention=false` to require explicit retention apply. Failed
-  remote delivery keeps its local copy, and deletion intent is durable/retryable.
-  Local artifacts
-  default to `PRIVATE_ROOT/backups`. Backups from version 0.3 stay in
-  `PRIVATE_ROOT/artifacts`.
-  `local_path` may choose another canonical
-  owner-private location outside the app and every hosting document root.
-  Declare every additional hosting document root with `extra_docroots` (JSON
-  absolute path list). Canonical app/public is always excluded. This policy is
-  stored privately for offline artifact checks and refreshed by native config
-  saves. Both export commands always refresh it in memory from native rows,
-  including after a failed initialization; they never rely on the cached policy
-  to authorize plaintext output.
-* Byte budget 10 GiB, minimum free reserve 1 GiB. Per-child file-size limits
-  bound capture output. Capture and retrieval reserve checks use filesystem
-  free space once per second or per 64 MiB, plus completion. Full history
-  accounting runs at output boundaries. Reserve and budget include retained failed payloads. A
-  filesystem's available space does not establish a hosting subscription quota.
-  Size these limits against the actual quota and expected app/database size.
-* Capture timeout 300 seconds, lock wait 15 seconds, billing margin 120 seconds.
-  A billing guard older than 180 seconds always refuses. Full capture has a shared
-  deadline across inventory, dump, app capture and stability dump. Coordinated
-  database-only capture shares one deadline across inventory and dump, with no drain.
-  Its lock wait is max(lock_timeout, 60 seconds), reserving 390 seconds at defaults
-  plus the billing margin. Job/lock-verification waits retain automatic retries
-  past request_max_age. Full mode keeps its configured lock wait.
-* Set `no_concurrent_ddl_acknowledged=true` only after excluding concurrent DDL.
-  Full capture also requires `full_host_assumptions_acknowledged=true`,
-  native file maintenance, no external symlink targets and supported
-  local/database storage drivers. Acknowledgement
-  does not make uncontrolled writers or external durable state safe.
-* Configure existing job lock paths, owned by the app UID. Real account cron
-  must directly run `flock PATH php APP/artisan schedule:run` / `queue:work`, or
-  `cd APP && flock PATH php artisan …`. Exclusive `-x`, nonblocking `-n`, wait
-  `-w N` and exit code `-E N` are recognized. Shared locks, force workers,
-  compound shell tails, fd locks and unverified cron forms refuse full mode.
-  Existing systemd timer services can also use the same explicit flock command.
-  The runner reads their service command and Unix user, with a bounded discovery
-  deadline. It never installs or changes jobs. Verify cron/service semantics
-  and request/worker bounds on the deployment.
-  For an app at `/app`, set the process environment variable
-  `PAYMENTER_BACKUPS_GUARDED_SCHEDULER=/opt/paymenter/scheduler.php` for PHP, cron
-  and the standalone CLI (see [installation](INSTALL.md)). It is empty by default,
-  so only the standard Artisan form is accepted until configured.
-  The guarded scheduler may then run
-  `flock PATH /usr/local/bin/php /opt/paymenter/scheduler.php`, with no interpreter or
-  script arguments. Only the configured script path and this interpreter/app root
-  are accepted.
-  The script must be root-owned, regular, and not group or world writable, with
-  no file or parent-directory symlinks. Its safety is rechecked before admission
-  and when reading cached readiness.
-  Discovered guarded commands stay intact in replacement suggestions.
-
-Refresh a terminal billing guard with the booted native command:
-
-```sh
-php /srv/paymenter/artisan backups:guard
-```
-
-The native minute tick observes the actual CronJob event expression/timezone and
-next eight days of UTC billing instants. Full admission requires a fresh matching
-guard and excludes the protected billing minute, waits, drain, capture, cleanup
-and margin. Online database mode also needs the guard when taking job locks;
-it checks before locking and after waiting, without maintenance or a drain.
-Only a complete fresh launcher check proving no coordination is set up permits
-an unlocked database snapshot with no billing guard; the page shows that it can
-overlap jobs. Failed discovery/verification and busy locks defer and retry, without
-a failed backup. Database job waits retain retries past request_max_age. One warning
-appears after a day without progress; check scheduler/queue jobs and their lock setup.
-Backups cannot safely stop jobs during data changes or guess their lock setup.
-Billing daily jobs do not catch up automatically. UTC is recommended.
-
-The tick is the only detached launcher. It launches one durable request with
-closed inherited descriptors and a new session. Administrator pages write
-requests; PHP-FPM never performs capture or delivery. Tick recovery runs while
-maintenance is active and before cold configuration reads. Foreground capture
-preserves strict pre-existing maintenance; scheduled captures skip it.
-
-For S3 without encryption set `upload_s3=true`, `s3_encryption=false`, HTTPS endpoint (or AWS default), region, bucket, prefix,
-path-style selection and `plaintext_offsite_acknowledged=true`. The UUID is
-always appended to the prefix. A blank endpoint uses the AWS S3 endpoint for
-the region. Request/response checksum policy is
-`when_required`; complete streamed GET SHA256 validates archive and manifest.
-The manifest is published after the archive; `lastmanifest.json` points to the
-newest delivered run. Failed delivery preserves local artifacts. SDK transport
-uses explicit credentials, verified TLS, bounded retry/timeouts and no inherited
-proxy, CA, profile, endpoint override or TLS key logging.
-
-Grant only the installation prefix, `PREFIX/INSTALLATION-UUID/`; a restored
-installation with a new UUID needs its own grant: PutObject/GetObject/DeleteObject and
-multipart create/upload/complete/abort permissions. Do not change bucket policy
-through this extension. Versioning and Object Lock are optional operator
-choices; DeleteObject under versioning creates delete markers rather than
-purging old versions. Retention preserves a good copy at each location and never scans
-or deletes other installation prefixes. Failed/unresolved runs remain outside
-retention until reviewed. Tracked incomplete multipart work is visible in its
-journal and aborts on delivery retry; resolve a changed destination explicitly.
-
-To keep seven full backups on this server and 90 days of full backups in S3,
-pass this JSON to `config set`.
-
-```json
-{"settings":{"retention_keep_full":7,"s3_retention_policy_full":"age","s3_retention_days_full":90}}
-```
-
-Use the suffix `_full` for full backups and `_database` for database backups.
-For example, `retention_keep_database` controls the database count on this server.
-Set `s3_retention_policy_database` to `local-count` (the default) to use that
-count in S3, `count` to use `s3_retention_keep_database`, `age` to use
-`s3_retention_days_database`, or `keep-all` to keep every copy.
-Age uses the backup's creation time. Cleanup runs after successful capture or
-delivery when automatic retention is on, or on `retention apply`. Failed uploads,
-damaged copies and freshly retrieved copies may temporarily exceed the count.
-Skipped copies and partial cleanup are visible in overview and run details.
-Bucket lifecycle can remove objects independently; this extension does not
-manage that policy, old object versions or Object Lock.
-Set bucket rules to keep at least two complete full backups for longer than
-the interval between scheduled full backups.
-
-For an S3-only backup, `retrieve ID` previews and `retrieve ID --execute` verifies
-and publishes a copy in the current Backup folder under the disk limits.
-An interrupted transfer keeps its original folder. Automatic cleanup protects
-the retrieved copy for 24 hours. The page queues the same workflow and offers
-Download when it finishes. `verify ID --record` checks the local copy when one
-exists, or the recorded S3 copy when it does not. Old remote records without
-provider binding require an explicit verified delivery retry before destructive
-operations. Fully deleted historical records remain deleted.
-
-
-## Independent schedules
-
-Settings start with both schedules off, local storage on and S3 upload off. Full
-schedule defaults to 03:00/Sunday; database to hourly interval 1/minute 0 or
-daily/weekly 02:00/all weekdays. Full supports off/daily/weekly; database also
-supports hourly intervals 1,2,3,4,6,8,12 at local divisible hours and minute 0-59.
-Examples:
+## Schedules
 
 ```sh
 printf '%s\n' '{"frequency":"hourly","every_hours":2,"minute":15,"timezone":"UTC"}' |
@@ -333,58 +194,23 @@ bin/paymenter-backups --app /srv/paymenter schedule disable --kind full
 bin/paymenter-backups --app /srv/paymenter schedule disable
 ```
 
-Unqualified set/enable selects the sole non-off kind or refuses
-schedule-kind-required; it never enables both. Explicit enable of an off kind
-uses daily for full/hourly for database. Enabling/editing starts
-in the future, including an exact-minute save. Timezone edits reset both epochs;
-other edits affect only their kind. Catch-up is one latest slot within eight
-days per kind, with expiry measured from queue creation. DST gaps skip and
-repeated wall times run once. Both due obligations are queued with explicit
-modes; eligible full wins an initial tie, deferred work is retried fairly.
-A service-recovered full snapshot whose recorded database snapshot lower bound
-is at or after a waiting scheduled database slot can satisfy that slot only while
-an available generation passes current verification. Satisfaction is durable
-before delivery; an existing coverage receipt survives later retention or
-provider loss. Manual tasks remain.
+Without `--kind`, `set` and `enable` pick the only schedule that is on, or refuse with
+`schedule-kind-required`; they never turn both on. Enabling a schedule that is off
+uses daily for full and hourly for database. How slots, catch-up and DST work:
+[scheduling](SCHEDULING.md#schedules).
 
-Retention uses retention_keep_full=7 / retention_keep_database=24 and
-s3_retention_policy_{full,database}=local-count, inactive counts 30/168 and
-ages 90/90. Ordinary deletion requires another verified same-kind copy at each
-selected location. Unknown/inconsistent modes stay. Newest S3 copies are
-protected separately by kind. Keep-local/upload-S3 must have at least one true.
-S3-only uploads require full remote proof before journaled local staging removal;
-already-delivered/remote-only retry follows the same proof. Retrieved copies
-have a 24-hour lease; only expired retrievals can use this same-run exception.
-This exception does not authorize ordinary Delete. Disk budgets include staging.
+Refresh the billing guard from a terminal before the scheduler has ticked:
 
-Settings validation and initialization use credential-free read-settings, so
-unreadable saved keys do not prevent nonsecret repair. Combined credential
-submissions merge requested S3 keys in one credential write; omitted
-or null groups stay unchanged. Settings and credentials are separate resources.
-Binary paths may be blank to detect via fixed trusted directories; explicit pins
-remain authoritative. PHP follows the hosting version. Overview names the tool,
-store and job behind a refusal and returns clock-time billing-window boundaries.
+```sh
+php /srv/paymenter/artisan backups:guard
+```
 
-Encryption defaults on. New S3 delivery requires usable GnuPG and an active
-acknowledged recovery key. Missing key setup or an unusable encryption tool
-blocks delivery rather than local capture; failed uploads retain their local
-source. Encrypted delivery publishes the archive ciphertext and encrypted
-recovery document before its public descriptor. Retrieval and remote survivor
-checks decrypt and fully verify the recorded generation. Older copies keep their
-recorded format. Encryption never falls back to plaintext. Plaintext
-upload requires acknowledgement, including a fresh explicit acknowledgement
-when turning encryption off.
+## Recovery keys
 
-## Recovery-key setup and rotation
-
-After `init`, use `encryption-key generate` to create a pending random key, or
-pipe `{"passphrase":"…"}` from your secret manager into `encryption-key import`.
-Passphrases preserve exact UTF-8, require at least 20 characters, forbid control
-characters and allow at most 1024 bytes. Generated keys are 64 lowercase hex
-characters. Ordinary command output contains only the fingerprint and state.
-
-Export the pending key to a new file in an owner-private directory outside the
-application and every document root, then save it outside this server:
+After `init`, `encryption-key generate` creates a pending random key, or pipe
+`{"passphrase":"…"}` from your secret manager into `encryption-key import`. Export the
+pending key to a new file in an owner-private folder outside the app and every web
+root, save it off this server, confirm it, then test the destination:
 
 ```sh
 bin/paymenter-backups --app /srv/paymenter encryption-key generate
@@ -394,18 +220,10 @@ printf '%s\n' '{"fingerprint":"FULL-FINGERPRINT-FROM-GENERATE"}' |
 bin/paymenter-backups --app /srv/paymenter destination-test
 ```
 
-Acknowledgement must name the exact full pending fingerprint and activates it
-under the run lock. A pending first key cannot authorize uploads; during rotation,
-the acknowledged active key stays in use until the replacement is activated.
-Prepared deliveries keep their original fingerprint. Retired keys remain saved
-for earlier copies; keep every exported key. `--fingerprint` selects an older key
-for export. Import accepts an exported JSON record and preserves its fingerprint
-parameters. `discard-pending` removes only the unactivated replacement.
-
-Destination tests use the current remote format and, for encryption, the active
-acknowledged key in an upload/readback/decrypt/compare/cleanup round trip. Repeat
-the test after changing the destination, enabling encryption or activating a new
-key. `credentials-rewrap` preserves all keys and S3 credentials while
-rewrapping under the current APP_KEY; do it before removing a previous APP_KEY.
-See [RECOVERY.md](RECOVERY.md) for the separately saved key and fresh-machine
-restore procedure.
+Confirming takes the exact full pending fingerprint. While a new key is pending, the
+active key stays in use. `--fingerprint` exports an older key. Import accepts an
+exported record and keeps its fingerprint. `discard-pending` removes only the pending
+key. Run `credentials-rewrap` before you remove a previous APP_KEY: it keeps every key
+and the S3 credentials. Repeat `destination-test` after changing the destination,
+turning on encryption or activating a new key. Restoring with a key:
+[recovery](RECOVERY.md).
