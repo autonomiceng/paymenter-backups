@@ -10,7 +10,7 @@ import json
 import time
 
 from . import artifacts, encryption, remote_artifacts, requests, storage
-from .common import BackupError, TRANSIENT_ERRORS, atomic_json
+from .common import MODES, BackupError, TRANSIENT_ERRORS, atomic_json, json_bytes
 from .engine import verify
 
 
@@ -103,7 +103,7 @@ def remove_remote(state, s3, bucket, base, item, manifest, intent_key, failure, 
         archive_hash = storage.hash_or_missing(s3, bucket, remote["archive_key"], manifest["archive"]["size"])
         if archive_hash is not None and archive_hash != (manifest["archive"]["sha256"], manifest["archive"]["size"]):
             raise BackupError(failure + "-remote-verification-failed")
-        encoded = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+        encoded = json_bytes(manifest)
         manifest_hash = storage.hash_or_missing(s3, bucket, remote["manifest_key"], len(encoded))
         if manifest_hash is not None and manifest_hash != (hashlib.sha256(encoded).hexdigest(), len(encoded)):
             raise BackupError(failure + "-remote-verification-failed")
@@ -181,7 +181,7 @@ def available_runs(state):
 def recorded_mode(state, item):
     """Only agreement with the owned manifest can establish a retention kind."""
     mode = item.get('mode')
-    if mode not in ('full-quiesced', 'database-online'):
+    if mode not in MODES.values():
         return None
     try:
         return mode if storage.owned_manifest(state, item).get('mode') == mode else None
@@ -342,9 +342,9 @@ def _retention(state, envelope, execute, local_only, mode=None):
     remote = [item for item in items if (item.get("remote_delivered") or item.get("remote_delete_intent"))
               and storage.scope_matches(state, envelope, item)
               and ((item.get("remote_observation") or {}).get("status") not in ("missing", "damaged") or item.get("remote_delete_intent"))]
-    policy = settings.get("s3_retention_policy", "local-count")
-    remote_keep = keep if policy == "local-count" else settings.get("s3_retention_keep", 30)
-    remote_old = remote[remote_keep:] if policy in ("local-count", "count") else ([item for item in remote if item["created_at"] < time.time() - settings.get("s3_retention_days", 90) * 86400] if policy == "age" else [])
+    policy = settings["s3_retention_policy"]
+    remote_keep = keep if policy == "local-count" else settings["s3_retention_keep"]
+    remote_old = remote[remote_keep:] if policy in ("local-count", "count") else ([item for item in remote if item["created_at"] < time.time() - settings["s3_retention_days"] * 86400] if policy == "age" else [])
     # Previews rely on durable observations and perform no provider reads.
     # S3 can expire before the local count does. Only completed automatic
     # pruning proves that a missing remote copy was deliberately retired.
@@ -492,7 +492,7 @@ def _apply(state, envelope, execute, local_only):
                     skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': error.code})
             elif storage.scope_matches(state, envelope, item) and not artifacts.deleting(item):
                 staging.append(item['run_id'])
-    for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
+    for kind, mode in MODES.items():
         settings = dict(envelope['settings'], retention_keep=envelope['settings']['retention_keep_' + kind])
         for suffix in ('policy', 'keep', 'days'):
             settings['s3_retention_' + suffix] = settings['s3_retention_' + suffix + '_' + kind]

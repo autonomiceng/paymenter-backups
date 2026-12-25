@@ -21,6 +21,22 @@ def job_lock_wait(settings):
     return max(settings["lock_timeout"], DATABASE_LOCK_WAIT) if settings.get("mode") == "database-online" else settings["lock_timeout"]
 
 
+def billing_hold(settings):
+    """Seconds a backup admitted now may keep Paymenter's jobs waiting."""
+    return job_lock_wait(settings) + settings["capture_timeout"] + 30
+
+
+def billing_window(settings):
+    """Seconds before and after a billing instant in which no backup may start."""
+    margin = settings["billing_margin_seconds"]
+    return billing_hold(settings) + margin, 60 + margin
+
+
+def overlaps_billing(start, settings, instants):
+    before, after = billing_window(settings)
+    return any(billing - before <= start <= billing + after for billing in instants)
+
+
 TEMPLATE_LIMIT = 65536
 
 MARKERS = ("storage/framework/down", "storage/framework/maintenance.php")
@@ -80,12 +96,9 @@ def billing_admission(state, envelope, now=None):
         protected = [float(item) for item in guard["instants"]]
     except (KeyError, TypeError, ValueError, BackupError):
         raise BackupError("billing-guard-stale") from None
-    bound = job_lock_wait(settings) + settings["capture_timeout"] + 30
-    margin = settings["billing_margin_seconds"]
-    for instant in protected:
-        if now <= instant + 60 + margin and now + bound >= instant - margin:
-            raise BackupError("billing-window-protected")
-    return {"admitted_at": now, "hold_deadline": now + bound,
+    if overlaps_billing(now, settings, protected):
+        raise BackupError("billing-window-protected")
+    return {"admitted_at": now, "hold_deadline": now + billing_hold(settings),
             "protected_instants": protected, "effective_timezone": guard.get("timezone"),
             "expression": guard.get("expression")}
 
@@ -251,7 +264,7 @@ def schedule_admission(state, envelope):
     """Validate future backup slots against observed native billing instants."""
     from .requests import due_slots
     from .config import schedule_settings
-    settings = schedule_settings(envelope["settings"], "full")
+    settings = dict(schedule_settings(envelope["settings"], "full"), mode="full-quiesced")
     if not settings["enabled"]:
         return
     envelope = dict(envelope, settings=settings)
@@ -274,7 +287,5 @@ def schedule_admission(state, envelope):
             if instant < now or slot in seen:
                 continue
             seen.add(slot)
-            bound = settings["lock_timeout"] + settings["capture_timeout"] + 30
-            margin = settings["billing_margin_seconds"]
-            if any(instant <= billing + 60 + margin and instant + bound >= billing - margin for billing in guard["instants"]):
+            if overlaps_billing(instant, settings, guard["instants"]):
                 raise BackupError("schedule-overlaps-billing")

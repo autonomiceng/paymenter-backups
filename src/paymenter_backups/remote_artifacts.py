@@ -6,7 +6,7 @@ import os
 import re
 
 from .common import BackupError
-from .encryption import FORMAT, SCHEME, ITERATIONS
+from .encryption import FORMAT, parameters_valid
 from .engine import DiskReserve
 
 PLAINTEXT = 'plaintext-v1'
@@ -68,9 +68,7 @@ def valid_hash(value):
 
 
 def validate_parameters(value):
-    if (not isinstance(value, dict) or set(value) != {'scheme', 'salt', 'iterations', 'value'}
-            or value['scheme'] != SCHEME or type(value['iterations']) is not int or value['iterations'] != ITERATIONS
-            or not all(isinstance(value[k], str) and re.fullmatch('[0-9a-f]{64}', value[k]) for k in ('salt', 'value'))):
+    if not parameters_valid(value):
         raise BackupError('remote-descriptor-invalid')
 
 

@@ -1,7 +1,6 @@
 <?php
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
-use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\UnorderedList;
@@ -64,22 +63,15 @@ trait BuildsCommands
         return '* * * * * /usr/bin/flock -n ' . self::cronShell($root . '/queue.lock') . ' ' . self::cronShell($this->binary('php', PHP_BINDIR . '/php')) . ' ' . self::cronShell(base_path('artisan')) . ' queue:work --stop-when-empty --max-time=50 >/dev/null 2>&1';
     }
 
-    /** Paymenter's daily billing time and the window full backups keep clear, as clock times. */
+    /** Paymenter's daily billing time and the window full backups keep clear, as clock times the engine works out. */
     private function billingWindow(): ?array
     {
-        $billing = $this->checks()['billing'] ?? $this->configuration()['billing'] ?? null;
-        if (!is_array($billing) || !is_string($billing['time'] ?? null) || !preg_match('/^\d{2}:\d{2}$/', $billing['time'])) { return null; }
-        $zone = is_string($billing['timezone'] ?? null) && $billing['timezone'] !== '' ? $billing['timezone'] : 'UTC';
-        if (is_string($billing['window_before'] ?? null) && preg_match(Settings::TIME, $billing['window_before'])
-            && is_string($billing['window_after'] ?? null) && preg_match(Settings::TIME, $billing['window_after'])) {
-            return ['time' => $billing['time'], 'timezone' => $zone, 'start' => $billing['window_before'], 'end' => $billing['window_after']];
+        $billing = $this->checks()['billing'] ?? null;
+        foreach (['time', 'window_before', 'window_after'] as $key) {
+            if (!is_string($billing[$key] ?? null) || !preg_match(Settings::TIME, $billing[$key])) { return null; }
         }
-        $stored = $this->formValues();
-        $margin = (int) ($stored['billing_margin_seconds'] ?? 120);
-        $before = (int) $stored['lock_timeout'] + max(1, (int) $stored['capture_timeout']) + 30 + $margin;
-        $after = 60 + $margin;
-        try { $at = CarbonImmutable::createFromFormat('H:i', $billing['time'], $zone); } catch (\Throwable $error) { return null; }
-        return ['time' => $billing['time'], 'timezone' => $zone, 'start' => $at->subSeconds($before)->format('H:i'), 'end' => $at->addSeconds($after)->format('H:i')];
+        $zone = is_string($billing['timezone'] ?? null) && $billing['timezone'] !== '' ? $billing['timezone'] : 'UTC';
+        return ['time' => $billing['time'], 'timezone' => $zone, 'start' => $billing['window_before'], 'end' => $billing['window_after']];
     }
 
     private function billingSentence(): ?string

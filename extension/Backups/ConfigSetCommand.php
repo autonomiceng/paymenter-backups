@@ -136,7 +136,7 @@ final class ConfigSetCommand extends Command
                 'unsupported-database', 'native-secret-row-refused', 'document-roots-invalid',
                 'private-pipe-required', 'application-unavailable', 'private-root-unavailable',
                 'archive-key-change-busy'], true) ? $error->getMessage() : 'config-invalid';
-            $writerCause ??= $code !== 'config-invalid' ? $code : self::exceptionCause($error);
+            $writerCause ??= $code !== 'config-invalid' ? $code : 'unrecognized';
             if ($this->option('defer-init')) {
                 // Artisan's styled error() writes to its console output stream.
                 // Internal callers consume a fixed code and bounded cause.
@@ -167,10 +167,5 @@ final class ConfigSetCommand extends Command
         $rule = is_string($rule) ? explode(':', $rule, 2)[0] : 'invalid';
         $rule = preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,31}$/D', $rule) ? strtolower($rule) : 'invalid';
         return 'validation:' . self::safeInputKey($field) . ':' . $rule;
-    }
-
-    private static function exceptionCause(\Throwable $error): string
-    {
-        return 'unrecognized';
     }
 }

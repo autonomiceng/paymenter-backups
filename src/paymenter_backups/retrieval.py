@@ -1,6 +1,5 @@
 """Retrieval of a verified S3 copy into the owned local backup directory."""
 import contextlib
-import json
 import os
 import re
 import stat
@@ -8,7 +7,7 @@ import time
 import uuid
 
 from . import artifacts, storage
-from .common import BackupError
+from .common import BackupError, json_bytes
 from .engine import DiskReserve, check_archive, destination, output_limit, space, verify
 
 
@@ -128,7 +127,7 @@ def resume_retrieval(state, item, location, directory_fd):
         if pending_fd is not None:
             try:
                 pending_info = os.fstat(pending_fd)
-                expected_data = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+                expected_data = json_bytes(manifest)
                 if (not stat.S_ISREG(pending_info.st_mode) or pending_info.st_uid != os.getuid()
                         or stat.S_IMODE(pending_info.st_mode) != 0o600 or pending_info.st_nlink not in (1, 2)
                         or pending_info.st_size != len(expected_data) or os.read(pending_fd, len(expected_data) + 1) != expected_data
@@ -150,7 +149,7 @@ def resume_retrieval(state, item, location, directory_fd):
             try:
                 manifest_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
                 with os.fdopen(manifest_fd, "wb") as output:
-                    output.write(json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n")
+                    output.write(json_bytes(manifest))
                     output.flush()
                     os.fsync(output.fileno())
                 os.link(name, location[2].name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
@@ -207,7 +206,7 @@ def publish(state, item, location, directory_fd, manifest):
     state.save(item)
     manifest_temporary = temporary + ".manifest"
     try:
-        data = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+        data = json_bytes(manifest)
         descriptor = os.open(manifest_temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
         with os.fdopen(descriptor, "wb") as output:
             output.write(data)

@@ -10,7 +10,7 @@ import uuid
 
 from . import __version__
 from .artifacts import journal as artifact_journal, stream
-from .common import BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
+from .common import MODES, BackupError, State, atomic_json, read_json, private_file, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
 from .engine import capture, export, plan, verify
 from .maintenance import recover
@@ -91,7 +91,7 @@ def parser():
     commands.add_parser("plan")
     sub = commands.add_parser("run")
     sub.add_argument("--execute", action="store_true")
-    sub.add_argument("--mode", choices=("full-quiesced", "database-online"))
+    sub.add_argument("--mode", choices=tuple(MODES.values()))
     sub = commands.add_parser("list")
     sub.add_argument("--limit", type=int, default=30)
     sub.add_argument("--offset", type=int, default=0)
@@ -302,17 +302,7 @@ def set_config(args, state, changes):
         original = bridge(args, "read-settings")
         if "private_root" in settings and pathlib.Path(settings["private_root"] or state.app.parent / "paymenter-backups-private").resolve() != state.root:
             raise BackupError("private-root-move-refused")
-        envelope = {**original, "settings": {**DEFAULTS, **original.get("settings", {}), **settings}}
-        require_fresh_plaintext_ack(original.get("settings", {}), settings)
-        normalize(envelope["settings"])
-        override_tools(envelope, settings, getattr(args, "php", envelope.get("tools", {}).get("php", "/usr/bin/php")))
-        validate(envelope)
-        state.apply_policy(envelope["settings"])
-        if envelope["settings"]["local_path"]:
-            local = pathlib.Path(envelope["settings"]["local_path"]).resolve()
-            if local == state.app or state.app in local.parents:
-                raise BackupError("destination-unsafe")
-            state.guard_location(local, "destination-inside-docroot")
+        envelope = proposed(args, state, original, settings)
         from .commissioning import chosen_schedules, require_ready
         kinds = chosen_schedules(original.get("settings", {}), envelope["settings"], settings)
         if kinds:
@@ -643,8 +633,7 @@ def dispatch(args):
             envelope["settings"]["mode"] = args.mode
         if not args.execute:
             return plan(state, envelope)
-        journal = capture(state, envelope, envelope_loader=lambda: load(args),
-                          database_context=args.database_connection)
+        journal = capture(state, envelope, envelope_loader=lambda: load(args))
         result = {"run_id": journal["run_id"], "local_complete": True, "archive_path": journal["archive_path"]}
         envelope = load(args)
         if envelope["settings"]["destination"] == "s3":
@@ -668,8 +657,7 @@ def dispatch(args):
     if command == "request-worker":
         if not args.execute:
             raise BackupError("execute-required")
-        return worker(state, envelope, args.request_id, envelope_loader=lambda: load(args),
-                      database_context=args.database_connection)
+        return worker(state, envelope, args.request_id, envelope_loader=lambda: load(args))
     if command == "tick":
         # sys.argv[0] is a release wrapper, preserving its isolated runtime paths.
         prefix = [envelope["tools"].get("python", sys.executable), "-I", str(pathlib.Path(sys.argv[0]).resolve()),
@@ -707,9 +695,14 @@ def check_config(args, state, changes):
     permitted = set(DEFAULTS) | {"private_root", "python", "php", "dump", "mysql", "tar", "gzip"}
     if set(settings) - permitted:
         raise BackupError("config-invalid")
-    envelope = bridge(args, "read-settings")
-    require_fresh_plaintext_ack(envelope.get("settings", {}), settings)
-    envelope["settings"] = {**DEFAULTS, **envelope.get("settings", {}), **settings}
+    proposed(args, state, bridge(args, "read-settings"), settings)
+    return {"valid": True}
+
+
+def proposed(args, state, original, settings):
+    """The envelope a save of these settings would write, refused as the save refuses it."""
+    require_fresh_plaintext_ack(original.get("settings", {}), settings)
+    envelope = {**original, "settings": {**DEFAULTS, **original.get("settings", {}), **settings}}
     normalize(envelope["settings"])
     override_tools(envelope, settings, getattr(args, "php", envelope.get("tools", {}).get("php", "/usr/bin/php")))
     validate(envelope)
@@ -720,7 +713,7 @@ def check_config(args, state, changes):
         if local == state.app or state.app in local.parents:
             raise BackupError("destination-unsafe")
         state.guard_location(local, "destination-inside-docroot")
-    return {"valid": True}
+    return envelope
 
 
 def stream_artifact(state, args):

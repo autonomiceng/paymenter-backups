@@ -6,12 +6,11 @@ manifests, database grants, process identities, request results, stderr or
 credential material.
 """
 import datetime
-import pathlib
 import re
 import time
 
 from . import artifacts, retrieval
-from .common import BackupError, private_file, read_json, safe_writer_cause
+from .common import MODES, BackupError, private_file, read_json, safe_writer_cause
 from .config import DEFAULTS
 from .engine import plan, storage_usage
 from .process import process_identity
@@ -255,7 +254,7 @@ def configuration(state, envelope, error=None, encryption_key_status=None, write
         'configured': settings.get('gpg', ''),
         'resolved': tool_status['path'], 'ok': tool_status['ok'], 'code': tool_status['code']}
     result['readiness'] = {}
-    for mode in ('full-quiesced', 'database-online'):
+    for mode in MODES.values():
         proposed = dict(envelope, settings=dict(settings, mode=mode), tool_checks=tool_reports)
         try:
             proposed_plan = plan(state, proposed, jobs, encryption_key_status={'code': result['encryption']['readiness_code']})
@@ -308,10 +307,9 @@ def billing_window(settings, billing):
              'window_before': None, 'window_after': None}
     try:
         daily = datetime.datetime.strptime(value['time'], '%H:%M')
-        from .maintenance import job_lock_wait
-        wait = max(settings['lock_timeout'], job_lock_wait(dict(settings, mode='database-online')))
-        before = wait + settings['capture_timeout'] + 30 + settings['billing_margin_seconds']
-        after = 60 + settings['billing_margin_seconds']
+        from .maintenance import billing_window as protected
+        # The wider of the two backup types' windows.
+        before, after = protected(dict(settings, mode='database-online'))
         value['window_before'] = (daily - datetime.timedelta(seconds=before)).strftime('%H:%M')
         value['window_after'] = (daily + datetime.timedelta(seconds=after)).strftime('%H:%M')
     except (TypeError, ValueError, OverflowError):
@@ -371,7 +369,7 @@ def overview(state, envelope=None, error=None, writer_cause=None):
     verified_remote = {item["run_id"] for item in journals if item.get("remote_verification")}
     last_good = {"local": next((item["run_id"] for item in runs if item["local"] and item["download"] == "ready"), None),
                  "s3": next((item["run_id"] for item in runs if item["s3_usable"] and item["run_id"] in verified_remote), None)}
-    for kind, mode in (('full', 'full-quiesced'), ('database', 'database-online')):
+    for kind, mode in MODES.items():
         last_good[kind] = next((item['run_id'] for item in runs if item['mode'] == mode and
                               ((item['local'] and item['download'] == 'ready') or (item['s3_usable'] and item['run_id'] in verified_remote))), None)
         last_good['s3_' + kind] = next((item['run_id'] for item in runs if item['mode'] == mode and item['s3_usable'] and item['run_id'] in verified_remote), None)

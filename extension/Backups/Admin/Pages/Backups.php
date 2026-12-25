@@ -167,8 +167,7 @@ class Backups extends Page implements HasTable
     {
         $this->authorizeAction();
         $this->settingsForm->fill($this->formValues());
-        $this->publicDirectoriesRepairPin = in_array('extra_docroots', $this->malformedKeys, true)
-            ? hash('sha256', serialize($this->storedRows)) : null;
+        $this->publicDirectoriesRepairPin = $this->repairPin();
         $this->s3KeysForm->fill();
         $this->encryptionForm->fill(['source' => 'generate']);
     }

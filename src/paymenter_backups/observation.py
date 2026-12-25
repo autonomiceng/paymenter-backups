@@ -2,12 +2,11 @@
 import time
 
 from . import artifacts
-from .common import BackupError, private_file, read_json
+from .common import MODES, BackupError, private_file, read_json
 from .config import schedule_settings
 from .requests import CAPTURE_ATTEMPTS, iter_evidence, next_slot
 from .storage import scope_matches
 
-MODES = {"full": "full-quiesced", "database": "database-online"}
 TICK_GRACE = 5 * 60
 
 
@@ -50,7 +49,7 @@ def check(state, envelope, now=None):
     active_since = []
     for kind, mode in MODES.items():
         view = schedule_settings(settings, kind)
-        enabled = view["enabled"] and view["schedule_frequency"] != "off"
+        enabled = view["enabled"]
         current = epoch.get("kinds", {}).get(kind, {})
         since = current.get("since", initialized_at)
         if enabled:

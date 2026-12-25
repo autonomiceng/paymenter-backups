@@ -16,7 +16,7 @@ import uuid
 import zlib
 
 from . import artifacts
-from .common import BackupError, TRANSIENT_ERRORS, atomic_json, digest, identity, read_json
+from .common import BackupError, TRANSIENT_ERRORS, atomic_json, digest, identity
 from .maintenance import MARKERS, billing_admission, coordination, strict_payload, schedule_admission
 from .process import boot_id, process_identity, run
 
@@ -458,7 +458,7 @@ def discard_unstarted_capture(state, directory, payload, defaults):
         return False
 
 
-def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=None, database_context=None):
+def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=None):
     with state.lock():
         if envelope_loader is not None:
             requested_mode = envelope['settings']['mode']

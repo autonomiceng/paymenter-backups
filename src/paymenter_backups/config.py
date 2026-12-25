@@ -3,7 +3,6 @@ import math
 import pathlib
 import os
 import re
-import shutil
 import subprocess
 import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -227,7 +226,6 @@ def load(args, credential_free=False, coordinated=True, check_tools=True):
     envelope = bridge(args, "read-settings" if credential_free else "read")
     if envelope.get("schema_version") != 1 or pathlib.Path(envelope.get("app", "")).resolve() != pathlib.Path(args.app).resolve():
         raise BackupError("bridge-identity-mismatch")
-    import os
     if envelope.get("owner_uid") != os.getuid() or pathlib.Path(envelope.get("private_root", "")).resolve() != pathlib.Path(args.private_root).resolve():
         raise BackupError("bridge-identity-mismatch")
     envelope["settings"] = dict(DEFAULTS, **envelope.get("settings", {}))

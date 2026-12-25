@@ -126,12 +126,6 @@ PYTHON;
         return [$binaries['python'], '-I', __DIR__ . '/runtime/cli.py', '--app', realpath(base_path()), '--private-root', $root, '--bridge', __DIR__ . '/bridge.php', '--php', $binaries['php'], ...($databaseContext !== null ? ['--database-connection-stdin'] : []), ...$arguments];
     }
 
-    /** The active request's resolved DB settings, kept off argv and the child environment. */
-    private static function databaseConnectionContext(): array
-    {
-        return DatabaseConnectionContext::capture();
-    }
-
     /** Commands that load or validate the Paymenter database envelope. */
     private static function needsDatabaseConnectionContext(array $arguments): bool
     {
@@ -197,7 +191,7 @@ PYTHON;
         if (in_array($arguments[0] ?? '', ['encryption-key', 'recovery-key', 'credentials-rewrap'], true)) { throw new RuntimeException('sensitive-command-refused'); }
         $databaseContext = null;
         if (self::needsDatabaseConnectionContext($arguments)) {
-            $databaseContext = self::databaseConnectionContext();
+            $databaseContext = DatabaseConnectionContext::capture();
             $input ??= [];
             $input['_database_connection'] = $databaseContext;
             $input['_framework_context'] = FrameworkStores::capture(app('config'));
@@ -305,7 +299,7 @@ PYTHON;
     public static function saveConfiguration(array $settings, ?array $credentials = null): array
     {
         $input = ['settings' => $settings ?: new \stdClass];
-        $databaseContext = self::databaseConnectionContext();
+        $databaseContext = DatabaseConnectionContext::capture();
         $input['_database_connection'] = $databaseContext;
         $input['_framework_context'] = FrameworkStores::capture(app('config'));
         if ($credentials !== null) { $input['credentials'] = $credentials; }
@@ -324,25 +318,19 @@ PYTHON;
         $process->setTimeout(300);
         try { $process->run(); }
         catch (\Symfony\Component\Process\Exception\ProcessTimedOutException $error) {
-            $failure = self::recordNativeWriterFailure('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"writer-timeout"}}');
-            throw new EngineCommandException($failure['code'], $failure['field'], $failure['cause'] ?? null);
+            self::writerFailed('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"writer-timeout"}}');
         }
         if (!$process->isSuccessful()) {
             $failure = self::errorDetails($process->getErrorOutput(), 'config-save-outcome-unknown');
             if (($failure['cause'] ?? null) !== null || in_array($failure['code'], ['command-not-registered', 'config-write-outcome-unknown', 'config-write-failed'], true)) {
-                $failure = self::recordNativeWriterFailure($process->getErrorOutput());
-                throw new EngineCommandException($failure['code'], $failure['field'], $failure['cause'] ?? null);
+                self::writerFailed($process->getErrorOutput());
             }
             throw new RuntimeException($failure['code']);
         }
         try { $result = json_decode($process->getOutput(), true, 32, JSON_THROW_ON_ERROR); }
-        catch (\JsonException $error) {
-            $failure = self::recordNativeWriterFailure('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"writer-output-invalid"}}');
-            throw new EngineCommandException($failure['code'], $failure['field'], $failure['cause'] ?? null);
-        }
+        catch (\JsonException $error) { $result = null; }
         if (!is_array($result) || !is_bool($result['updated'] ?? null)) {
-            $failure = self::recordNativeWriterFailure('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"writer-output-invalid"}}');
-            throw new EngineCommandException($failure['code'], $failure['field'], $failure['cause'] ?? null);
+            self::writerFailed('{"error":"config-write-outcome-unknown","detail":{"writer_cause":"writer-output-invalid"}}');
         }
         $cause = self::safeWriterCause($result['writer_cause'] ?? null);
         if ($cause !== null) {
@@ -353,14 +341,30 @@ PYTHON;
         return $result;
     }
 
+    /** Record a native writer failure for the page, then raise it. */
+    private static function writerFailed(string $stderr): never
+    {
+        $failure = self::recordNativeWriterFailure($stderr);
+        throw new EngineCommandException($failure['code'], $failure['field'], $failure['cause'] ?? null);
+    }
+
+    /** A cold bridge child. Database and framework context travel on stdin, never argv or the environment. */
+    private static function bridgeProcess(string $php, string $verb, string $root, array $payload, int $timeout, ?array $frameworkContext = null): Process
+    {
+        $process = new Process([$php, __DIR__ . '/bridge.php', $verb, '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', $root],
+            base_path(), self::safeEnvironment(), json_encode(['database_connection' => DatabaseConnectionContext::capture(),
+                'framework_context' => $frameworkContext ?? FrameworkStores::capture(app('config')), 'payload' => $payload], JSON_THROW_ON_ERROR));
+        $process->setTimeout($timeout);
+        return $process;
+    }
+
     /** Standalone secret edits use the same coordinator as combined Save. */
     public static function publishCredentialsWhileLocked(array $input, string $root, ?array $frameworkContext = null): void
     {
         // Internal native finalizer owns both inherited flocks and native row
         // locks. Read committed rows in the cold child; it writes only secrets.
-        $process = new Process([PHP_BINARY, __DIR__ . '/bridge.php', 'credentials-write', '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', $root],
-            base_path(), self::safeEnvironment(), json_encode(['database_connection' => self::databaseConnectionContext(), 'framework_context' => FrameworkStores::validateContext($frameworkContext ?? FrameworkStores::capture(app('config'))), 'payload' => $input], JSON_THROW_ON_ERROR));
-        $process->setTimeout(30);
+        $process = self::bridgeProcess(PHP_BINARY, 'credentials-write', $root, $input, 30,
+            FrameworkStores::validateContext($frameworkContext ?? FrameworkStores::capture(app('config'))));
         try { $process->run(); }
         catch (\Throwable $error) { throw new RuntimeException('config-save-outcome-unknown'); }
         if (!$process->isSuccessful()) { throw new RuntimeException(self::errorCode($process->getErrorOutput(), 'config-save-outcome-unknown')); }
@@ -430,10 +434,8 @@ PYTHON;
         abort_unless(\Illuminate\Support\Facades\Auth::user()?->hasPermission('admin.extensions.update') ?? false, 403);
         $actor = \Illuminate\Support\Facades\Auth::id();
         $input['actor'] = $actor === null ? null : (int) $actor;
-        $process = new Process([self::php(), __DIR__ . '/bridge.php', $verb, '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', self::privateRoot()],
-            base_path(), self::safeEnvironment(), json_encode(['database_connection' => self::databaseConnectionContext(), 'framework_context' => FrameworkStores::capture(app('config')), 'payload' => $input], JSON_THROW_ON_ERROR));
         // PBKDF2 and durable credential writes are bounded; this never starts a transfer.
-        $process->setTimeout(10);
+        $process = self::bridgeProcess(self::php(), $verb, self::privateRoot(), $input, 10);
         $process->run();
         if (!$process->isSuccessful()) { throw new RuntimeException(self::errorCode($process->getErrorOutput(), 'archive-key-unavailable')); }
         $result = json_decode($process->getOutput(), true, 16, JSON_THROW_ON_ERROR);
@@ -444,8 +446,7 @@ PYTHON;
     public static function credentials(array $input): void
     {
         // Secrets never create private storage; Save settings does that first.
-        $process = new Process([self::php(), __DIR__ . '/bridge.php', 'credentials-write', '--database-connection-stdin', '--app', realpath(base_path()), '--private-root', self::privateRoot()], base_path(), self::safeEnvironment(), json_encode(['database_connection' => self::databaseConnectionContext(), 'framework_context' => FrameworkStores::capture(app('config')), 'payload' => $input], JSON_THROW_ON_ERROR));
-        $process->setTimeout(10);
+        $process = self::bridgeProcess(self::php(), 'credentials-write', self::privateRoot(), $input, 10);
         $process->run();
         if (!$process->isSuccessful()) {
             throw new RuntimeException(self::errorCode($process->getErrorOutput(), 'credentials-save-failed'));

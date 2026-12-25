@@ -4,17 +4,15 @@ import contextlib
 import hashlib
 import json
 import math
-import pathlib
 import time
 import uuid
 
-from .common import BackupError, TRANSIENT_ERRORS, atomic_json, private_file, read_json
+from .common import MODES, BackupError, TRANSIENT_ERRORS, atomic_json, private_file, read_json
 from .process import detach, process_identity
 from .config import configured_timezone, schedule_settings
 
 ACTIONS = ("run", "verify", "deliver", "retrieve", "retention", "destination-test", "delete")
 ACTIVE = ("pending", "deferred", "launching", "running")
-MODES = ("full-quiesced", "database-online")
 CAPTURE_RETRY_ERRORS = frozenset({"child-failed", "child-timeout", "capture-timeout",
                                  "capture-interrupted", "capture-failed", "dump-empty", "extension-files-changed"})
 CAPTURE_ATTEMPTS = 3
@@ -69,7 +67,7 @@ def create(state, action="run", arguments=None, slot=None, scheduled_metadata=No
         raise BackupError("request-arguments-invalid")
     if set(arguments) - {"run_id", "execute", "mode", "actor", "location"}:
         raise BackupError("request-arguments-invalid")
-    if "mode" in arguments and (action != "run" or arguments["mode"] not in MODES):
+    if "mode" in arguments and (action != "run" or arguments["mode"] not in MODES.values()):
         raise BackupError("request-arguments-invalid")
     if "actor" in arguments and (type(arguments["actor"]) is not int or arguments["actor"] < 0):
         raise BackupError("request-arguments-invalid")
@@ -209,15 +207,8 @@ def due_slots(settings, now=None, since=None, window_seconds=None, kind=None):
             continue
         if since is not None and minute * 60 <= since:
             continue
-        local = datetime.datetime.fromtimestamp(minute * 60, zone)
-        if local.fold:
-            continue
-        if not slot_matches(settings, local):
-            continue
-        if settings["schedule_frequency"] == "weekly" and local.weekday() not in settings["schedule_weekdays"]:
-            continue
-        slot = local.strftime("%Y-%m-%dT%H:%M") + "@" + settings["schedule_timezone"]
-        if slot not in seen:
+        slot = slot_at(settings, minute, zone)
+        if slot is not None and slot not in seen:
             seen.add(slot)
             yield slot, minute * 60
 
@@ -233,23 +224,24 @@ def next_slot(settings, now=None, horizon=8 * 86400, kind=None):
     start = int(now // 60) + 1
     seen = {slot for slot, _ in due_slots(settings, now, window_seconds=86400)}
     for minute in range(start, start + horizon // 60):
-        local = datetime.datetime.fromtimestamp(minute * 60, zone)
-        if local.fold:
-            continue
-        if not slot_matches(settings, local):
-            continue
-        if settings["schedule_frequency"] == "weekly" and local.weekday() not in settings["schedule_weekdays"]:
-            continue
-        slot = local.strftime("%Y-%m-%dT%H:%M") + "@" + settings["schedule_timezone"]
-        if slot not in seen:
+        slot = slot_at(settings, minute, zone)
+        if slot is not None and slot not in seen:
             return minute * 60
     return None
 
 
-def slot_matches(settings, local):
+def slot_at(settings, minute, zone):
+    """The schedule slot a UTC minute starts, or None. A repeated local time runs at its first pass only."""
+    local = datetime.datetime.fromtimestamp(minute * 60, zone)
+    if local.fold:
+        return None
     if settings["schedule_frequency"] == "hourly":
-        return local.hour % settings["database_every_hours"] == 0 and local.minute == settings["database_minute"]
-    return local.strftime("%H:%M") == settings["schedule_time"]
+        matches = local.hour % settings["database_every_hours"] == 0 and local.minute == settings["database_minute"]
+    else:
+        matches = local.strftime("%H:%M") == settings["schedule_time"]
+    if not matches or (settings["schedule_frequency"] == "weekly" and local.weekday() not in settings["schedule_weekdays"]):
+        return None
+    return local.strftime("%Y-%m-%dT%H:%M") + "@" + settings["schedule_timezone"]
 
 
 def schedule_fingerprint(settings):
@@ -290,7 +282,7 @@ def tick(state, envelope, command_prefix, envelope_loader=None, database_context
         refresh_cache(state, envelope, now)
         epoch = _sync_schedule(state, settings, now)
         dues = {}
-        for kind, mode in (("full", "full-quiesced"), ("database", "database-online")):
+        for kind, mode in MODES.items():
             view = schedule_settings(settings, kind)
             current = epoch["kinds"][kind]
             due = []
@@ -468,27 +460,27 @@ def _reconcile_coverage(state, envelope, cheap_only):
                 atomic_json(path(state, item["request_id"]), item)
 
 
-def worker(state, envelope, request_id, envelope_loader=None, database_context=None):
+def worker(state, envelope, request_id, envelope_loader=None):
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
         if item["status"] != "launching":
             raise BackupError("request-not-launchable")
         item.update({"status": "running", "worker": process_identity(__import__("os").getpid())})
         atomic_json(path(state, request_id), item)
-    return execute_request(state, item, envelope, envelope_loader, database_context)
+    return execute_request(state, item, envelope, envelope_loader)
 
 
 def terminal_destination_test(state, envelope_loader):
     """Run now without queuing a second test or consuming a waiting one."""
     item = new_request(state, uuid.uuid4().hex, "destination-test", {}, None)
     item.update(status="running", attempts=1)
-    execute_request(state, item, None, envelope_loader, None, terminal=True)
+    execute_request(state, item, None, envelope_loader, terminal=True)
     if item.get("error"):
         raise BackupError(item["error"])
     return item["result"]
 
 
-def execute_request(state, item, envelope, envelope_loader, database_context, *, terminal=False):
+def execute_request(state, item, envelope, envelope_loader, *, terminal=False):
     from .engine import capture, verify
     from .retention import delete_run, retention
     from .retrieval import retrieve
@@ -506,7 +498,7 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
                 with state.lock("requests.lock"):
                     atomic_json(path(state, request_id), item)
                 journal = capture(state, envelope, scheduled=bool(item.get("slot")), request_id=request_id,
-                                  envelope_loader=envelope_loader, database_context=database_context)
+                                  envelope_loader=envelope_loader)
             result = {"run_id": journal["run_id"], "local_complete": journal["local_complete"]}
             if journal.get("delivery_required", envelope["settings"]["destination"] == "s3"):
                 resume_delivery(item, journal)
