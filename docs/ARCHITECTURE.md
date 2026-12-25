@@ -113,11 +113,12 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 
 - Cleanup groups backups by the type their manifest records. An unknown or mismatched
   type is never deleted and never counts as a survivor.
-- Each location keeps the newest verified N of each type. A delete needs another fully
-  verified backup of that type at that location, and the newest S3 copy of each type is
-  always kept.
-- S3 policies per type: `local-count` (the default: the local count), `count`, `age`
-  (from creation, in UTC) and `keep-all`.
+- This server keeps the newest verified N of each type, N being the local count. S3
+  policies per type: `local-count` (the default) keeps the same N, `count` its own N,
+  `age` every copy younger than its days (from creation, in UTC), which can leave fewer
+  than N, and `keep-all` every copy.
+- A delete needs another fully verified backup of that type at that location, and the
+  newest S3 copy of each type is always kept.
 - Cleanup runs after a successful capture or upload while automatic cleanup is on, or
   on request. It never changes bucket rules or policy and does not delete at an exact
   time. Bucket lifecycle rules can remove copies on their own.

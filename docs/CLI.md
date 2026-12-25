@@ -118,9 +118,11 @@ with other keys are ignored.
 | python,php,dump,mysql,tar,gzip | empty | optional absolute paths; empty means detect |
 | plaintext_offsite_acknowledged | false | required for plaintext S3; freshly submitted when disabling encryption |
 | local_path / extra_docroots | empty / [] | absolute path, empty means `PRIVATE_ROOT/backups`; absolute JSON list of every other web folder on the account |
-| local_byte_budget / minimum_free_bytes | 10 GiB / 1 GiB | positive integers, in bytes |
+| local_byte_budget / minimum_free_bytes | 10 GiB / 1 GiB | bytes; the budget is positive, the free-space reserve may be 0 |
 | capture_timeout / lock_timeout / billing_margin_seconds | 300 / 15 / 120 | seconds |
-| request_max_age | 86400 | seconds a queued task waits before it expires; an upload to S3 never expires |
+| request_max_age | 86400 | seconds a queued task waits before it expires; an upload to S3, and a database backup that has started waiting for jobs, never expire |
+| s3_region / s3_bucket / s3_endpoint | us-east-1 / empty / empty | bucket required for S3; endpoint empty for AWS, else an `https://` URL without credentials, query or fragment |
+| s3_prefix / s3_path_style | paymenter / false | folder in the bucket, without empty, `.` or `..` parts; boolean |
 | s3_timeout / s3_retries | 30 / 3 | positive integers |
 | automatic_retention | true | false means cleanup runs only on `retention apply` |
 

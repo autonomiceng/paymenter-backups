@@ -86,7 +86,7 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
    secret group in one pass, so one response shows every problem, then runs the engine's
    `config check`, then writes only changed rows. A failure before the credentials are
    written restores only the rows it changed. If the outcome is unknown, work that needs
-   credentials waits until a complete Save sends the keys again
+   credentials waits until a complete Save sends the keys again or clears them
    ([saving settings](CLI.md#saving-settings)).
 4. **Secrets are write-only.** S3 keys and the passphrase are cleared on every response,
    including failed saves. Fields show and hide in the browser, so choosing an option
@@ -132,8 +132,9 @@ recovery window: at least 15 minutes, or three capture attempts with their timeo
 retry delays. Offsite adds the S3 timeout times its retries, plus five minutes. A
 schedule that is off is never late, and a stopped scheduler matters only while a
 schedule is on; its check-in has five minutes' grace. Failed or expired backup requests
-alert at once; deferred retries stay quiet until the copy is late. A failed engine read
-keeps open incidents and alerts after four minutes.
+alert on the next health check run; deferred retries stay quiet until the copy is late.
+A failed engine read keeps open incidents and alerts on the first health check run at
+least four minutes after it began.
 
 ## States
 
