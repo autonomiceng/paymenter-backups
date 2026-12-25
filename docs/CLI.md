@@ -34,7 +34,7 @@ need no application.
 | `run --execute` | Foreground full backup (`full-quiesced`), then delivery if configured. `remote_delivered: true` follows S3 readback |
 | `run --execute --mode database-online` | Transactional SQL snapshot only |
 | `list`, `status` | Offline durable runs, recovery state and requests. A record that can't be read is `{family, id, code}`: last in `list`, under `unreadable` in `status` |
-| `overview [--offline]` | Whitelisted backups, tasks and readiness; no archive paths, manifests or results |
+| `overview [--offline]` | Whitelisted backups, tasks and readiness; no archive paths, manifests or results. Offline, `in_s3` and `s3_usable` repeat the last recorded upload or check, not what S3 holds now |
 | `verify ID [--show]` | Offline whole archive, gzip trailer and payload verification |
 | `verify ID --record` | Same check under the run lock; records the identity that enables admin download |
 | `deliver ID` | Idempotent S3 delivery; repairs missing/corrupt remote markers; prepares an unfinished upload again after a destination change |
@@ -120,7 +120,7 @@ with other keys are ignored.
 | local_path / extra_docroots | empty / [] | absolute path, empty means `PRIVATE_ROOT/backups`; absolute JSON list of every other web folder on the account |
 | local_byte_budget / minimum_free_bytes | 10 GiB / 1 GiB | positive integers, in bytes |
 | capture_timeout / lock_timeout / billing_margin_seconds | 300 / 15 / 120 | seconds |
-| request_max_age | 86400 | seconds a queued task waits before it expires |
+| request_max_age | 86400 | seconds a queued task waits before it expires; an upload to S3 never expires |
 | s3_timeout / s3_retries | 30 / 3 | positive integers |
 | automatic_retention | true | false means cleanup runs only on `retention apply` |
 

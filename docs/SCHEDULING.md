@@ -19,7 +19,7 @@ the scheduler and its locks is in [installation](INSTALL.md#scheduler-and-job-lo
   both schedules; any other edit only its own.
 - After an outage, only the latest due slot within eight days is queued: one fresh
   backup, never a backlog. A queued task expires `request_max_age` (24 hours) after it
-  was queued.
+  was queued. An upload to S3 has no such limit; [Retries](#retries) says when one ends.
 - Hourly slots skip a DST gap and run a repeated wall time once. UTC avoids both.
 - Saving cancels unstarted scheduled requests of a schedule that was turned off,
   edited or replaced.
