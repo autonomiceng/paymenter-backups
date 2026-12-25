@@ -458,7 +458,7 @@ def discard_unstarted_capture(state, directory, payload, defaults):
         return False
 
 
-def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=None, database_context=None):
+def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=None):
     with state.lock():
         if envelope_loader is not None:
             requested_mode = envelope['settings']['mode']

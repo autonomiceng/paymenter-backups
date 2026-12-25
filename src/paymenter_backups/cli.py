@@ -643,8 +643,7 @@ def dispatch(args):
             envelope["settings"]["mode"] = args.mode
         if not args.execute:
             return plan(state, envelope)
-        journal = capture(state, envelope, envelope_loader=lambda: load(args),
-                          database_context=args.database_connection)
+        journal = capture(state, envelope, envelope_loader=lambda: load(args))
         result = {"run_id": journal["run_id"], "local_complete": True, "archive_path": journal["archive_path"]}
         envelope = load(args)
         if envelope["settings"]["destination"] == "s3":
@@ -668,8 +667,7 @@ def dispatch(args):
     if command == "request-worker":
         if not args.execute:
             raise BackupError("execute-required")
-        return worker(state, envelope, args.request_id, envelope_loader=lambda: load(args),
-                      database_context=args.database_connection)
+        return worker(state, envelope, args.request_id, envelope_loader=lambda: load(args))
     if command == "tick":
         # sys.argv[0] is a release wrapper, preserving its isolated runtime paths.
         prefix = [envelope["tools"].get("python", sys.executable), "-I", str(pathlib.Path(sys.argv[0]).resolve()),

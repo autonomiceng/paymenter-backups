@@ -468,27 +468,27 @@ def _reconcile_coverage(state, envelope, cheap_only):
                 atomic_json(path(state, item["request_id"]), item)
 
 
-def worker(state, envelope, request_id, envelope_loader=None, database_context=None):
+def worker(state, envelope, request_id, envelope_loader=None):
     with state.lock("requests.lock"):
         item = read_request(state, request_id)
         if item["status"] != "launching":
             raise BackupError("request-not-launchable")
         item.update({"status": "running", "worker": process_identity(__import__("os").getpid())})
         atomic_json(path(state, request_id), item)
-    return execute_request(state, item, envelope, envelope_loader, database_context)
+    return execute_request(state, item, envelope, envelope_loader)
 
 
 def terminal_destination_test(state, envelope_loader):
     """Run now without queuing a second test or consuming a waiting one."""
     item = new_request(state, uuid.uuid4().hex, "destination-test", {}, None)
     item.update(status="running", attempts=1)
-    execute_request(state, item, None, envelope_loader, None, terminal=True)
+    execute_request(state, item, None, envelope_loader, terminal=True)
     if item.get("error"):
         raise BackupError(item["error"])
     return item["result"]
 
 
-def execute_request(state, item, envelope, envelope_loader, database_context, *, terminal=False):
+def execute_request(state, item, envelope, envelope_loader, *, terminal=False):
     from .engine import capture, verify
     from .retention import delete_run, retention
     from .retrieval import retrieve
@@ -506,7 +506,7 @@ def execute_request(state, item, envelope, envelope_loader, database_context, *,
                 with state.lock("requests.lock"):
                     atomic_json(path(state, request_id), item)
                 journal = capture(state, envelope, scheduled=bool(item.get("slot")), request_id=request_id,
-                                  envelope_loader=envelope_loader, database_context=database_context)
+                                  envelope_loader=envelope_loader)
             result = {"run_id": journal["run_id"], "local_complete": journal["local_complete"]}
             if journal.get("delivery_required", envelope["settings"]["destination"] == "s3"):
                 resume_delivery(item, journal)
