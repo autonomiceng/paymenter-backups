@@ -188,8 +188,8 @@ def remove_owned(location, names, expected):
         os.close(directory_fd)
 
 
-def owned_file(info):
-    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1
+def owned_file(info, links=(1,)):
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink in links
 
 
 def identity(info):

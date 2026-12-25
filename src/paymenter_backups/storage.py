@@ -113,7 +113,7 @@ def remote_scope(state, envelope):
 
 def destination_id(state, envelope):
     # The folder capture writes to, so spellings of one folder share one id.
-    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": str(destination_path(state, envelope["settings"]).resolve())}
+    value = remote_scope(state, envelope) if envelope["settings"]["destination"] == "s3" else {"local": os.path.realpath(destination_path(state, envelope["settings"]))}
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:32]
 
 

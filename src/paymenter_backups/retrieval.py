@@ -50,7 +50,8 @@ def remove_own(name, expected, directory_fd, temporary):
         info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
     except FileNotFoundError:
         return
-    if expected is not None and artifacts.owned_file(info) and (info.st_dev, info.st_ino) == (expected["device"], expected["inode"]):
+    # Until its work name is gone, a published file has two names.
+    if expected is not None and artifacts.owned_file(info, links=(1, 2)) and (info.st_dev, info.st_ino) == (expected["device"], expected["inode"]):
         os.unlink(name, dir_fd=directory_fd)
     elif temporary:
         # A work file made before its identity was saved is still empty.
