@@ -19,7 +19,7 @@ trait SavesSettings
         $stored = $this->formValues();
         $repairBaseline = $this->storedRows;
         if (($this->publicDirectoriesRepairPin !== null
-                && !hash_equals($this->publicDirectoriesRepairPin, hash('sha256', serialize($repairBaseline))))
+                && !hash_equals($this->publicDirectoriesRepairPin, $this->repairPin() ?? ''))
             || (($state['confirm_public_directories'] ?? false) === true && $this->publicDirectoriesRepairPin === null)) {
             $this->refuseSettings('config-changed');
             return;
@@ -72,11 +72,7 @@ trait SavesSettings
         $savedRoot = $privateRoot === $currentPrivateRoot
             && PrivateStore::isSavedRoot(realpath(base_path()), $currentPrivateRoot);
         $docroots = $changes['extra_docroots'] ?? $this->engineValue('extra_docroots', $stored['extra_docroots']);
-        $problem = PrivateStore::problem(realpath(base_path()), $privateRoot, $docroots, $savedRoot);
-        if ($problem !== null) {
-            $this->refusePrivateRootProblem($problem);
-            return;
-        }
+        if ($this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
         if (array_key_exists('private_root', $userChanges) || array_key_exists('extra_docroots', $userChanges)) {
             try {
                 PrivateStore::root(realpath(base_path()), $privateRoot, false, $docroots);
@@ -117,11 +113,7 @@ trait SavesSettings
             $code = $error instanceof \RuntimeException ? $error->getMessage() : 'config-save-outcome-unknown';
             $cause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException
                 ? Runtime::safeWriterCause($error->cause) : null;
-            $privateProblem = PrivateStore::problem(realpath(base_path()), $privateRoot, $docroots, $savedRoot);
-            if ($privateProblem !== null) {
-                $this->refusePrivateRootProblem($privateProblem);
-                return;
-            }
+            if ($this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
             if ($cause !== null) {
                 $this->overviewError = $code;
                 $this->overviewErrorCause = $cause;
@@ -144,8 +136,7 @@ trait SavesSettings
         $this->overviewError = null;
         $this->overviewErrorCause = null;
         $this->settingsForm->fill($this->formValues());
-        $this->publicDirectoriesRepairPin = in_array('extra_docroots', $this->malformedKeys, true)
-            ? hash('sha256', serialize($this->storedRows)) : null;
+        $this->publicDirectoriesRepairPin = $this->repairPin();
         if (!$checked) {
             (new Extension)->configurationUpdated($record);
             $this->overview();
@@ -156,11 +147,7 @@ trait SavesSettings
         }
         if (($saved['credentials_updated'] ?? false) === true) { $this->secretsSaved['s3'] = true; }
         if (($saved['updated'] ?? false) !== true) {
-            $privateProblem = PrivateStore::problem(realpath(base_path()), $privateRoot, $docroots, $savedRoot);
-            if ($privateProblem !== null) {
-                $this->refusePrivateRootProblem($privateProblem);
-                return;
-            }
+            if ($this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
             $writerCause = Runtime::safeWriterCause($saved['writer_cause'] ?? null);
             if ($writerCause !== null) {
                 $this->overviewError = is_string($saved['error'] ?? null) ? $saved['error'] : 'config-save-outcome-unknown';
@@ -226,6 +213,12 @@ trait SavesSettings
         }
     }
 
+    /** Pins the native rows a public-folder repair is shown against, so Save refuses rows changed since. Null when none is due. */
+    private function repairPin(): ?string
+    {
+        return in_array('extra_docroots', $this->malformedKeys, true) ? hash('sha256', serialize($this->storedRows)) : null;
+    }
+
     private function refuseSettings(string $code, bool $environment = false, ?string $field = null, ?string $cause = null): void
     {
         $field = $field !== null && array_key_exists($field, Settings::LABELS) ? $field : Codes::field($code);
@@ -242,10 +235,13 @@ trait SavesSettings
         Notification::make()->title('Settings not saved')->danger()->body($body)->send();
     }
 
-    private function refusePrivateRootProblem(array $problem): void
+    /** Shows a data folder problem on its field. False when there is none. */
+    private function refusedPrivateRoot(?string $privateRoot, array $docroots, bool $savedRoot): bool
     {
-        $message = Codes::privateRootProblem($problem);
-        $this->addError('settings.private_root', $message);
+        $problem = PrivateStore::problem(realpath(base_path()), $privateRoot, $docroots, $savedRoot);
+        if ($problem === null) { return false; }
+        $this->addError('settings.private_root', Codes::privateRootProblem($problem));
         $this->dispatch('form-validation-error', livewireId: $this->getId());
+        return true;
     }
 }
