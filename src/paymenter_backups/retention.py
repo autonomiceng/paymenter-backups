@@ -172,8 +172,8 @@ def remove_local(state, item, manifest, intent, failure, check_content=True):
         raise BackupError(failure + "-local-delete-failed") from None
 
 
-def available_runs(state):
-    return sorted((item for item in state.journals() if not item.get("retained_deleted")
+def available_runs(state, journals=None):
+    return sorted((item for item in (state.journals() if journals is None else journals) if not item.get("retained_deleted")
                    and (item.get("local_complete") or item.get("remote_delivered") or item.get("local_delete_intent") or item.get("remote_delete_intent"))),
                   key=lambda item: item["created_at"], reverse=True)
 
@@ -291,10 +291,10 @@ def remove_copy(state, envelope, item, location, reason, request_id=None, remote
     finish_copy_state(state, item)
 
 
-def _retention(state, envelope, execute, local_only, mode=None):
+def _retention(state, envelope, execute, local_only, mode=None, journals=None):
     settings = envelope["settings"]
     keep = settings["retention_keep"]
-    available = available_runs(state)
+    available = available_runs(state, journals)
     latest = latest_remote_run(state, envelope, available, mode)
     if execute and not local_only:
         for item in available:
@@ -462,14 +462,18 @@ def save_summary(state, result):
                                               "s3_removed": len(result["removed"]["s3"])})
 
 
-def retention(state, envelope, execute=False, locked=False, local_only=False, envelope_loader=None):
-    """One lock covers cleanup and its summary. A local_only pass changes nothing in S3, so it leaves the last summary alone."""
+def retention(state, envelope, execute=False, locked=False, local_only=False, envelope_loader=None, journals=None):
+    """One lock covers cleanup and its summary. A local_only pass changes nothing in S3, so it leaves the last summary alone.
+
+    A preview may pass the journals its caller just read; cleanup always reads its own.
+    """
+    journals = None if execute else journals
     with contextlib.nullcontext() if locked else state.lock(create=execute):
         try:
             if envelope_loader is not None:
                 envelope = envelope_loader()
                 state.apply_policy(envelope['settings'])
-            result = _apply(state, envelope, execute, local_only)
+            result = _apply(state, envelope, execute, local_only, journals)
         except BackupError as error:
             if execute and not local_only and error.code not in TRANSIENT_ERRORS:
                 atomic_json(state.root / "retention.json", {"at": time.time(), "error": error.code})
@@ -479,12 +483,12 @@ def retention(state, envelope, execute=False, locked=False, local_only=False, en
         return result
 
 
-def _apply(state, envelope, execute, local_only):
+def _apply(state, envelope, execute, local_only, journals=None):
     results = {}
     staging = []
     skipped = []
     if not envelope['settings']['keep_local'] and envelope['settings']['upload_s3']:
-        for item in available_runs(state):
+        for item in available_runs(state, journals):
             if not item.get('local_complete') or not item.get('remote_delivered') or item.get('local_download_until', 0) > time.time():
                 continue
             if recorded_mode(state, item) is None:
@@ -501,7 +505,7 @@ def _apply(state, envelope, execute, local_only):
         settings = dict(envelope['settings'], retention_keep=envelope['settings']['retention_keep_' + kind])
         for suffix in ('policy', 'keep', 'days'):
             settings['s3_retention_' + suffix] = settings['s3_retention_' + suffix + '_' + kind]
-        results[kind] = _retention(state, dict(envelope, settings=settings), execute, local_only, mode)
+        results[kind] = _retention(state, dict(envelope, settings=settings), execute, local_only, mode, journals)
     result = {key: list(dict.fromkeys(value for part in results.values() for value in part[key]))
               for key in ('keep', 'local_delete', 'remote_delete', 'delete')}
     result['local_delete'] = list(dict.fromkeys(staging + result['local_delete']))
@@ -512,7 +516,7 @@ def _apply(state, envelope, execute, local_only):
                   protected=[item for part in results.values() for item in part['protected']],
                   removed={location: list(dict.fromkeys((staging if execute and location == 'local' else []) + [run for part in results.values() for run in part['removed'][location]])) for location in ('local', 's3')},
                   execute_required=not execute)
-    for item in available_runs(state):
+    for item in available_runs(state, journals):
         if recorded_mode(state, item) is None:
             result['skipped'].append({'run_id': item['run_id'], 'location': None, 'code': 'retention-mode-unknown'})
     return result

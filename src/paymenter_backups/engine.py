@@ -35,14 +35,14 @@ def usage(path):
     return total
 
 
-def storage_usage(state, settings, output_root=None, unreadable=None):
+def storage_usage(state, settings, output_root=None, unreadable=None, journals=None):
     """Count all journaled private artifact directories across setting changes."""
     directories = [state.root]
     if settings.get("local_path"):
         directories.append(pathlib.Path(settings["local_path"]).resolve())
     if output_root:
         directories.append(pathlib.Path(output_root).resolve())
-    for item in state.journals(unreadable=unreadable):
+    for item in state.journals(unreadable=unreadable) if journals is None else journals:
         if not item.get("archive_path"):
             continue
         try:
@@ -56,15 +56,19 @@ def storage_usage(state, settings, output_root=None, unreadable=None):
     return sum(usage(directory) for directory in roots if directory.exists())
 
 
-def space(state, settings):
+def space(state, settings, used=None):
     local = pathlib.Path(settings["local_path"]).resolve() if settings.get("local_path") else state.root
-    output_limit(state, settings, local if local.exists() else None)
+    output_limit(state, settings, local if local.exists() else None, used)
 
 
-def output_limit(state, settings, output_root=None):
-    """The bytes that still fit, and the code for whichever limit is reached first."""
+def output_limit(state, settings, output_root=None, used=None):
+    """The bytes that still fit, and the code for whichever limit is reached first.
+
+    A caller that already counted storage_usage passes it as used.
+    """
     free = min(shutil.disk_usage(path).free for path in (state.root, output_root or state.root))
-    available, code = min((settings["local_byte_budget"] - storage_usage(state, settings, output_root), "local-byte-budget-exceeded"),
+    used = storage_usage(state, settings, output_root) if used is None else used
+    available, code = min((settings["local_byte_budget"] - used, "local-byte-budget-exceeded"),
                           (free - settings["minimum_free_bytes"], "disk-reserve-exceeded"))
     if available <= 0:
         raise BackupError(code)
@@ -145,7 +149,7 @@ def destination(state, envelope, *, create=True):
     return path
 
 
-def plan(state, envelope, discovery_inventory=None, probe_locks=True, encryption_key_status=None):
+def plan(state, envelope, discovery_inventory=None, probe_locks=True, encryption_key_status=None, journals=None, used=None):
     settings = envelope["settings"]
     errors = []
     items = []
@@ -207,7 +211,7 @@ def plan(state, envelope, discovery_inventory=None, probe_locks=True, encryption
             add('full-host-assumptions-acknowledgement-required', 'full_host_assumptions_acknowledged')
     if probe_locks and state.initialized:
         try:
-            space(state, settings)
+            space(state, settings, used)
         except BackupError as error:
             add(error.code)
         try:
@@ -217,7 +221,8 @@ def plan(state, envelope, discovery_inventory=None, probe_locks=True, encryption
             add(error.code)
     if not settings["no_concurrent_ddl_acknowledged"]:
         add("no-concurrent-ddl-acknowledgement-required", "no_concurrent_ddl_acknowledged")
-    if any(not item.get("service_recovered") and not item.get("recovery_acknowledged") for item in state.journals()):
+    if any(not item.get("service_recovered") and not item.get("recovery_acknowledged")
+           for item in (state.journals() if journals is None else journals)):
         add("recovery-required")
     # Delivery setup belongs in the page readiness report, while local capture
     # remains admissible and preserves its source if delivery cannot proceed.
