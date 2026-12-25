@@ -151,12 +151,11 @@ class MergedBridgeTests(unittest.TestCase):
         self.assertEqual(json.loads(refused.stderr), {'error': 'credentials-unreadable'})
         self.assertEqual(credential_file.read_bytes(), before)
 
-    def test_s3_write_preserves_archive_records_and_drops_a_site_password_from_an_older_version(self):
+    def test_s3_write_preserves_archive_records(self):
         self.call('archive-key-generate')
         namespace = self.saved()['archive_encryption']
         s3 = {'access_key': 'fake-new', 'secret_key': ' fake secret ', 'session_token': 'fake-token'}
-        self.call('fixture-store', {'values': dict(s3, archive_encryption=namespace, maintenance_probe={
-            'origin': 'https://example.test', 'username': 'fixture', 'password': 'fake password'})})
+        self.call('fixture-store', {'values': dict(s3, archive_encryption=namespace)})
         self.assertEqual(self.call('read')['credentials'], s3)
         credential_file = self.private / 'credentials.json'
         before = credential_file.read_bytes()

@@ -182,8 +182,6 @@ try {
             }
             $credentials = json_decode($encrypter->decryptString($stored['payload']), true, 8, JSON_THROW_ON_ERROR);
             if (!is_array($credentials)) { throw new RuntimeException('credentials-unreadable'); }
-            // Older versions stored a site password. Nothing uses it, so the next write drops it.
-            unset($credentials['maintenance_probe']);
             if (array_key_exists('archive_encryption', $credentials)) {
                 if (!is_array($credentials['archive_encryption'])) { throw new RuntimeException('credentials-unreadable'); }
                 \Paymenter\Extensions\Others\Backups\ArchiveEncryption::namespace($credentials['archive_encryption']);
