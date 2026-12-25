@@ -6,7 +6,6 @@ manifests, database grants, process identities, request results, stderr or
 credential material.
 """
 import datetime
-import pathlib
 import re
 import time
 

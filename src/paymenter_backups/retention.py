@@ -342,9 +342,9 @@ def _retention(state, envelope, execute, local_only, mode=None):
     remote = [item for item in items if (item.get("remote_delivered") or item.get("remote_delete_intent"))
               and storage.scope_matches(state, envelope, item)
               and ((item.get("remote_observation") or {}).get("status") not in ("missing", "damaged") or item.get("remote_delete_intent"))]
-    policy = settings.get("s3_retention_policy", "local-count")
-    remote_keep = keep if policy == "local-count" else settings.get("s3_retention_keep", 30)
-    remote_old = remote[remote_keep:] if policy in ("local-count", "count") else ([item for item in remote if item["created_at"] < time.time() - settings.get("s3_retention_days", 90) * 86400] if policy == "age" else [])
+    policy = settings["s3_retention_policy"]
+    remote_keep = keep if policy == "local-count" else settings["s3_retention_keep"]
+    remote_old = remote[remote_keep:] if policy in ("local-count", "count") else ([item for item in remote if item["created_at"] < time.time() - settings["s3_retention_days"] * 86400] if policy == "age" else [])
     # Previews rely on durable observations and perform no provider reads.
     # S3 can expire before the local count does. Only completed automatic
     # pruning proves that a missing remote copy was deliberately retired.

@@ -16,7 +16,7 @@ import uuid
 import zlib
 
 from . import artifacts
-from .common import BackupError, TRANSIENT_ERRORS, atomic_json, digest, identity, read_json
+from .common import BackupError, TRANSIENT_ERRORS, atomic_json, digest, identity
 from .maintenance import MARKERS, billing_admission, coordination, strict_payload, schedule_admission
 from .process import boot_id, process_identity, run
 

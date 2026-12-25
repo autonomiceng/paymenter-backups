@@ -158,11 +158,11 @@ def run(command, timeout, output=None, input_bytes=None, register=None, budget_c
             group = {"pid": proc.pid, "pgid": proc.pid, "starttime": "unknown", "boot_id": boot_id()}
         if register:
             register(group)
+        if input_bytes is not None:
+            proc.stdin.write(input_bytes)
+            proc.stdin.close()
+        deadline = time.monotonic() + timeout
         if output:
-            if input_bytes is not None:
-                proc.stdin.write(input_bytes)
-                proc.stdin.close()
-            deadline = time.monotonic() + timeout
             while proc.poll() is None:
                 if time.monotonic() >= deadline:
                     raise BackupError("child-timeout")
@@ -173,13 +173,9 @@ def run(command, timeout, output=None, input_bytes=None, register=None, budget_c
             stream.flush()
             os.fsync(stream.fileno())
         else:
-            if input_bytes is not None:
-                proc.stdin.write(input_bytes)
-                proc.stdin.close()
             chunks = []
             stderr = bytearray()
             size = 0
-            deadline = time.monotonic() + timeout
             with selectors.DefaultSelector() as selector:
                 selector.register(proc.stdout, selectors.EVENT_READ)
                 if native_storage_changes is not None:
@@ -210,7 +206,7 @@ def run(command, timeout, output=None, input_bytes=None, register=None, budget_c
         if proc.returncode or (native_storage_changes is not None and stderr):
             # This exception is only for the app tar, never a generic accepted
             # return code. Read errors, mixed diagnostics and every other code fail.
-            if native_storage_changes is None or output or proc.returncode != 1:
+            if native_storage_changes is None or proc.returncode != 1:
                 raise BackupError("child-failed")
             try:
                 native_storage_changes.extend(native_storage_warnings(bytes(stderr)))
