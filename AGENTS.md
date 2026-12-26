@@ -1,5 +1,16 @@
 # Development guide
 
+## Start here
+
+From the repository root with Docker and Python 3.10+:
+
+- `tools/test prepare` builds the Linux test environment. Repeat after changing the test image, SDK or Paymenter pin.
+- `tools/test` checks the current checkout, including native installation and encrypted restore, offline.
+- `python3 tools/build_release.py` writes the upload ZIP and its checksum to `dist/`.
+
+For a single file or host dependencies, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Keep the stock release pinned only in `paymenter.version`.
+
 ## Docs
 
 - [README.md](README.md): what Backups does, requirements, first install and use.
@@ -21,8 +32,6 @@ Page words in quotes.
 - `extension/Backups/` is the Paymenter side: `Admin/Pages/Backups.php` the page, `Admin/Pages/Concerns/` its sections, forms and actions ("Download recovery key": `ManagesRecoveryKeys.php`).
 - `Messages.php` holds the page's shared words; `Messages/` turns engine codes and statuses into words.
 - `Settings.php` and `SettingsWriter.php` hold the settings the page saves.
-- Tests: `PYTHONPATH=src python -m unittest discover -s tests -p 'test_<area>.py' -v` runs one file; a few need PHP. CI runs all with `-p` left out.
-- `tests/integration/` needs PHP and MariaDB: `python tools/native_integration.py --release dist/Backups.zip --composer "$(command -v composer)"` after `python tools/build_release.py --output dist/Backups.zip`.
 
 ## Rules
 

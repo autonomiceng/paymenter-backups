@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import urllib.parse
@@ -239,27 +240,21 @@ def admin_history(args, app, checker, cli, private, run, native_url, work):
             'last_backup_delete_refused': True, 'retention_offered_with_real_backups': True, 'queued_delete_removed_selected_only': True}
 
 
-def panel_regressions(app, php, work):
-    """Run installed-framework tests with explicit prerequisites; skips fail native CI."""
-    node = shutil.which(os.environ.get('NODE_BINARY') or 'node')
-    if not node:
-        raise RuntimeError('Node required for native panel regressions')
+def installed_tests(app, php, all_tests):
+    """Run the unit suite or just the installed panel checks. Never count skips as a pass."""
     environment = child_environment()
-    # Match core CI's src layout without inheriting the parent's Python path.
-    environment['PYTHONPATH'] = str(ROOT / 'src')
-    environment.update(PHP_BINARY=str(php), PAYMENTER_TEST_APP=str(app), TMPDIR=str(work),
-                       NODE_BINARY=str(pathlib.Path(node).resolve()))
-    for key in ('PAYMENTER_BACKUPS_PLAYWRIGHT', 'PLAYWRIGHT_BROWSERS_PATH', 'XDG_CACHE_HOME', 'HOME'):
-        if os.environ.get(key):
-            environment[key] = os.environ[key]
+    environment.update(PYTHONPATH=str(ROOT / 'src'), PHP_BINARY=str(php), PAYMENTER_TEST_APP=str(app),
+                       PAYMENTER_BACKUPS_TEST_PHP=str(php))
+    pattern = 'test_*.py' if all_tests else 'test_panel_*.py'
     program = ("import sys, unittest; "
-               "suite = unittest.defaultTestLoader.discover('tests', pattern='test_panel_*.py'); "
+               "suite = unittest.defaultTestLoader.discover('tests', pattern=sys.argv[1]); "
                "result = unittest.TextTestRunner(verbosity=2).run(suite); "
                "sys.exit(not result.wasSuccessful() or not result.testsRun or bool(result.skipped))")
-    result = subprocess.run([sys.executable, '-W', 'error::ResourceWarning', '-c', program],
-                            cwd=ROOT, env=environment, capture_output=True, text=True, timeout=60)
-    if result.returncode:
-        raise RuntimeError('native panel regressions failed or skipped:\n' + result.stdout + result.stderr)
+    # Keep test paths short for GnuPG agent sockets. Native stdout stays machine-readable.
+    with tempfile.TemporaryDirectory(prefix='units-') as temporary:
+        environment['TMPDIR'] = temporary
+        subprocess.run([sys.executable, '-B', '-W', 'error::ResourceWarning', '-c', program, pattern],
+                       cwd=ROOT, env=environment, stdout=sys.stderr, check=True, timeout=900 if all_tests else 60)
 
 
 def admin_fixture_ready(owner, log_path):
@@ -303,7 +298,7 @@ def admin_fixture_ready(owner, log_path):
                 raise failed('readiness line exceeds 65536 bytes')
 
 
-def admin_contracts(release, php, workbase):
+def admin_contracts(release, php, workbase, archive):
     """Run tests/integration/admin_contracts.php against its own disposable UI fixture.
 
     The contracts change fixture rows, so callers run them after the read-only checks.
@@ -314,7 +309,7 @@ def admin_contracts(release, php, workbase):
     log_path = workbase / 'admin-contracts-fixture.log'
     with log_path.open('wb') as log:
         owner = subprocess.Popen([sys.executable, '-B', str(ROOT / 'tools/native_ui_fixture.py'), 'serve',
-                                  '--release', str(release), '--php', str(php), '--ttl', '1800'],
+                                  '--release', str(release), '--php', str(php), '--archive', str(archive), '--ttl', '1800'],
                                  cwd=ROOT, env=environment, stdout=subprocess.PIPE, stderr=log, text=True)
         try:
             ready = admin_fixture_ready(owner, log_path)
@@ -354,7 +349,8 @@ def main():
     parser.add_argument('--release', required=True)
     parser.add_argument('--archive')
     parser.add_argument('--php', default=shutil.which('php'))
-    parser.add_argument('--composer', default='/usr/bin/composer', help='Composer PHP script, invoked with the selected PHP binary')
+    parser.add_argument('--composer', help=argparse.SUPPRESS)  # Accepted for older callers. Stock already includes vendor.
+    parser.add_argument('--all-tests', action='store_true', help='Run every unit test against the pinned app first')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--gpg-writer', default='/usr/bin/gpg')
     parser.add_argument('--gpg-reader', default='/usr/bin/gpg')
@@ -392,9 +388,10 @@ def main():
     previous_environment = {key: os.environ.get(key) for key in hostile}
     os.environ.update(hostile)
     try:
-        app = fetch(work / 'app', args.archive or workbase / ARCHIVE)
+        stock = pathlib.Path(args.archive).resolve() if args.archive else workbase / ARCHIVE
+        app = fetch(work / 'app', stock)
         original = hashes(app)
-        panel_regressions(app, args.php, work)
+        installed_tests(app, args.php, args.all_tests)
         private = work / 'private'
         private.mkdir(mode=0o700)
         with maria(work) as (sock, db_port):
@@ -753,7 +750,7 @@ def main():
             if (work / 'forbidden-config-cache.php').exists() or (work / 'forbidden-routes-cache.php').exists():
                 raise RuntimeError('inherited APP cache path was used')
             # Last, because the contracts change fixture rows.
-            contracts = admin_contracts(args.release, args.php, workbase)
+            contracts = admin_contracts(args.release, args.php, workbase, stock)
             result = {'hostile_parent_environment_ignored': True, 'database_visibility': visibility, 'adapter_checks': results, 'open_basedir': open_basedir_results, 'restore': restored_results, 'encrypted_restore': encrypted_restore, 'full_artifact_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(), 'release_sha256': release_sha256, 'native_login': True, 'native_migrations': 'no pending', 'native_source_unchanged': True, 'admin_contracts': contracts}
             (work / 'native-integration-last.json').write_text(json.dumps(result, indent=2) + '\n')
             print(json.dumps(result))
