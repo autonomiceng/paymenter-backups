@@ -144,12 +144,14 @@ def request_entry(item):
             "covered_by": identifier(item.get("covered_by"))}
 
 
-def storage_test(state, envelope, binding):
+def storage_test(state, envelope, binding, work=None):
     """The storage test that counts: the newest finished one of the current destination, else the newest. That one shows
     its own error if it failed with no settings recorded, else the key problem, if any. A later failure ends an
     earlier pass. A waiting test ends nothing."""
     waiting, newest, result = False, {}, "none"
-    for item in iter_evidence(state, actions=("destination-test",), statuses=(*ACTIVE, "complete", "failed"), unreadable=[]):
+    if work is None:
+        work = list_requests(state, history=False, unreadable=[])
+    for item in iter_evidence(state, actions=("destination-test",), statuses=(*ACTIVE, "complete", "failed"), work=work):
         if item["status"] in ACTIVE:
             waiting = True
         elif destination_test_matches(item.get("result") or {}, binding):
@@ -162,12 +164,13 @@ def storage_test(state, envelope, binding):
     return {"state": result, "waiting": waiting, "at": number(newest.get("finished_at")), "error": code(newest.get("error"))}
 
 
-def configuration(state, envelope, error=None, encryption_key_status=None, destination_binding=None,
-                  journals=None):
+def configuration(state, envelope, error, journals, work):
     """journals: every backup read just now. Without them each check reads its own, so an unreadable one refuses."""
     if envelope is None:
         return {"available": False, "valid": False, "error": code(error) or "unknown"}
     settings = envelope["settings"]
+    destination_binding = destination_test_binding(state, envelope)
+    encryption_key_status = destination_binding.get("key_status")
     from .maintenance import web_origin
     from .tools import checks
     tool_reports = envelope.get("tool_checks")
@@ -268,8 +271,8 @@ def configuration(state, envelope, error=None, encryption_key_status=None, desti
         result['readiness'][mode] = {'state': state_for(items), 'items': items}
     from .commissioning import check as installation_check
     result['installation'] = installation_check(state, envelope, inventory=jobs, mode_readiness=result['readiness'],
-        destination_binding=destination_binding, encryption_key_status={'code': result['encryption']['readiness_code']},
-        used=used)
+        storage_result=storage_test(state, envelope, destination_binding, work if state.initialized else None),
+        encryption_key_status={'code': result['encryption']['readiness_code']}, used=used)
     if state.root.exists():
         used = storage_usage(state, settings, unreadable=[]) if used is None else used
         result["space"]["used"] = used
@@ -355,13 +358,13 @@ def overview(state, envelope=None, error=None):
     unreadable = []
     journals = state.journals(unreadable=unreadable) if state.initialized else []
     readable = journals if state.initialized and not unreadable else None
-    requests = list_requests(state, history=False, unreadable=unreadable) if state.initialized else []
+    # Both evidence searches need all current work, separate from the limited page of recent history.
+    work = list_requests(state, history=False, unreadable=unreadable) if state.initialized else []
     from .history import recent_page, recent_index
     page = recent_page(state, 'requests') if state.initialized else {'items': [], 'errors': []}
-    requests += page['items']
+    requests = work + page['items']
     active_runs = {(item.get("action"), (item.get("arguments") or {}).get("run_id")) for item in requests if item.get("status") in ACTIVE}
     runs = sorted((run_entry(state, item, active_runs, envelope) for item in journals), key=lambda item: item["created_at"] or 0, reverse=True)
-    destination_binding = destination_test_binding(state, envelope)
     ordered = sorted((request_entry(item) for item in requests), key=lambda item: item["created_at"] or 0, reverse=True)
     active = [item for item in ordered if item["status"] in ACTIVE]
     recent = [item for item in ordered if item["status"] not in ACTIVE][:REQUEST_HISTORY]
@@ -376,13 +379,11 @@ def overview(state, envelope=None, error=None):
     from .history import TERMINAL
     # A request that finished before the last recovered capture cannot carry a later wait time.
     wait_evidence = iter_evidence(state, actions={'run'}, statuses=set(ACTIVE) | TERMINAL | {'failed'},
-                                  terminal_after=recovered_capture_at(journals), unreadable=[]) if state.initialized else ()
+                                  terminal_after=recovered_capture_at(journals), work=work) if state.initialized else ()
     return {"schema_version": 1, "generated_at": time.time(), "initialized": state.initialized,
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
             "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
-            "configuration": configuration(state, envelope, error, encryption_key_status=destination_binding.get("key_status"),
-                                            destination_binding=destination_binding,
-                                            journals=readable), "runs": runs,
+            "configuration": configuration(state, envelope, error, readable, work), "runs": runs,
             "last_good": last_good,
             "recent_runs": [{'run_id': row['id'], 'created_at': row['created_at']} for row in recent_index(state, 'runs') if row['id'] is not None] if state.initialized else [],
             "history_errors": page['errors'], "unreadable": unreadable,

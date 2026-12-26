@@ -121,7 +121,7 @@ def list_requests(state, history=True, unreadable=None):
     return items
 
 
-def iter_evidence(state, *, actions, statuses, terminal_after=None, unreadable=None):
+def iter_evidence(state, *, actions, statuses, terminal_after=None, work=None):
     """Read work first, then one matching terminal payload at a time: active work, then the last finished first.
 
     History names select evidence without opening unrelated receipts; the receipt and payload still decide.
@@ -132,7 +132,8 @@ def iter_evidence(state, *, actions, statuses, terminal_after=None, unreadable=N
     def matches(item):
         return item.get('action') in actions and item.get('status') in statuses
 
-    work = list_requests(state, history=False, unreadable=unreadable)
+    if work is None:
+        work = list_requests(state, history=False)
     seen = {None, *(item['request_id'] for item in work)}
     rows = [item for item in work if matches(item)] + [entry for entry in recent_index(state, 'requests') if entry['id'] not in seen and matches(entry)]
     for entry in sorted(rows, reverse=True, key=lambda row: (row.get('status') in ACTIVE,
