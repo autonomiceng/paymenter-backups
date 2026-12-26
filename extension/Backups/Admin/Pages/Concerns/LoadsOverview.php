@@ -15,25 +15,34 @@ trait LoadsOverview
         $problem = $this->privateRootProblem();
         if ($problem !== null) {
             $this->overviewError = $problem['code'];
-            return $this->overviewCache = ['initialized' => false, 'runs' => [], 'requests' => [], 'scheduler' => ['last_tick_at' => null, 'scheduled_tick_at' => null],
-                'configuration' => ['available' => false, 'valid' => false, 'error' => $this->overviewError], 'maintenance' => false, 'installation_uuid' => null];
+        } else {
+            try {
+                return $this->overviewCache = Runtime::command(['overview'], null, 20);
+            } catch (\Throwable $error) {
+                $this->overviewError = $error instanceof \RuntimeException ? $error->getMessage() : 'engine-unavailable';
+                $this->overviewErrorCause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException
+                    ? Runtime::safeWriterCause($error->cause) : null;
+            }
         }
-        try {
-            return $this->overviewCache = Runtime::command(['overview'], null, 20);
-        } catch (\Throwable $error) {
-            $this->overviewError = $error instanceof \RuntimeException ? $error->getMessage() : 'engine-unavailable';
-            $this->overviewErrorCause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException
-                ? Runtime::safeWriterCause($error->cause) : null;
-            return $this->overviewCache = ['initialized' => false, 'runs' => [], 'requests' => [], 'scheduler' => ['last_tick_at' => null, 'scheduled_tick_at' => null],
-                'configuration' => ['available' => false, 'valid' => false, 'error' => $this->overviewError], 'maintenance' => false, 'installation_uuid' => null];
-        }
+        return $this->overviewCache = ['initialized' => false, 'runs' => [], 'requests' => [], 'scheduler' => ['last_tick_at' => null, 'scheduled_tick_at' => null],
+            'configuration' => ['available' => false, 'valid' => false, 'error' => $this->overviewError],
+            'maintenance' => false, 'installation_uuid' => null, 'private_root_problem' => $problem];
+    }
+
+    /** Use the raw native rows behind this form, never browser input or a defaulted list of web folders. */
+    private function savedPaths(): array
+    {
+        $this->formValues();
+        return ['private_root' => $this->storedRows['private_root']['value'] ?? null,
+            'extra_docroots' => $this->storedRows['extra_docroots']['value'] ?? null];
     }
 
     /** Return a data directory issue the admin can fix before the engine starts. */
     private function privateRootProblem(): ?array
     {
+        if ($this->overviewCache !== null) { return $this->overviewCache['private_root_problem'] ?? null; }
         try {
-            ['private_root' => $configured, 'extra_docroots' => $rawDocroots] = Settings::saved(['private_root', 'extra_docroots']);
+            ['private_root' => $configured, 'extra_docroots' => $rawDocroots] = $this->savedPaths();
             // A damaged list is the engine's refusal to report, not a folder problem.
             $docroots = Settings::documentRoots($rawDocroots);
             $application = realpath(base_path());
@@ -54,12 +63,12 @@ trait LoadsOverview
     private function initialized(): bool
     {
         if ($this->overview()['initialized'] ?? false) { return true; }
-        try { return @is_file(Runtime::privateRoot() . '/installation.json'); }
+        try { return @is_file(Runtime::rootFrom($this->savedPaths()) . '/installation.json'); }
         catch (\Throwable $error) {
             // Keep existing or inaccessible data out of first-time setup while
             // owner, mode, and public-directory checks wait for repair.
             try {
-                $configured = Settings::saved(['private_root'])['private_root'];
+                $configured = $this->savedPaths()['private_root'];
                 $application = realpath(base_path());
                 if ($application === false) { return false; }
                 $path = is_string($configured) && $configured !== '' ? $configured : PrivateStore::defaultPath($application);

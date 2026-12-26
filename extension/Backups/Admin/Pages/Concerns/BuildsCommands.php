@@ -24,7 +24,7 @@ trait BuildsCommands
 
     private function safePrivateRoot(): ?string
     {
-        try { return Runtime::privateRoot(); } catch (\Throwable $error) { return null; }
+        try { return Runtime::rootFrom($this->savedPaths()); } catch (\Throwable $error) { return null; }
     }
 
     private function binary(string $tool, string $fallback): string

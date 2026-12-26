@@ -58,7 +58,7 @@ final class Runtime
     }
 
     /** @param array{private_root: ?string, extra_docroots: ?string} $saved */
-    private static function rootFrom(array $saved, bool $create = false): string
+    public static function rootFrom(array $saved, bool $create = false): string
     {
         return PrivateStore::root(realpath(base_path()), $saved['private_root'], $create, Settings::documentRoots($saved['extra_docroots']));
     }
