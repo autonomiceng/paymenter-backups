@@ -30,8 +30,10 @@ Check that both schedules are off before setup.
 ## Upgrade an installed copy
 
 Keep the previous ZIP, a verified backup, the private data folder and the recovery
-keys safe. Wait for running work to finish and pause the scheduler and workers
-while replacing the code. Upload the new ZIP through **Available Extensions**.
+keys safe. Pause the scheduler and workers and start no backup by hand. Then wait
+until History shows nothing running or waiting. A backup that has started keeps
+running after the pause and fails when its code changes. Upload the new ZIP through
+**Available Extensions**.
 Paymenter replaces the existing folder and keeps the installed row. Leave the
 extension installed. Uninstalling disconnects the settings even though private state
 and the S3 prefix survive.
