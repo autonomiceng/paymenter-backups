@@ -31,18 +31,19 @@ Check that both schedules are off before setup.
 
 Keep the previous ZIP, a verified backup, the private data folder and the recovery
 keys safe. Pause the scheduler and workers and start no backup by hand. Then clear
-any search in History and wait until it shows nothing **Starting** or **Running**. If
+any search in History and wait until no page shows **Starting** or **Running**. If
 the page can't read the backups, assume one is running. A backup that has started
 keeps running after the pause and fails when its code changes. Leave **Queued** and
-**Waiting** backups. They start after the upgrade. Upload the new ZIP through
-**Available Extensions**.
+**Waiting** backups. Upload the new ZIP through **Available Extensions**.
 Paymenter replaces the existing folder and keeps the installed row. Leave the
 extension installed. Uninstalling disconnects the settings even though private state
 and the S3 prefix survive.
 
 Check the version, enabled state, data folder, schedules and history before
 restarting jobs. After the next scheduled tick, run the [health check](#health-check)
-and check [readiness](#installation-readiness-and-installer-handoff). Before going
+and check [readiness](#installation-readiness-and-installer-handoff). A backup that
+waited too long expires, and a newer scheduled one replaces it. Look in History and
+start one by hand if you still need it. Before going
 back to an older release, read the [credential warning](#credentials). For a lost
 site or database follow [recovery](RECOVERY.md#full-restore-into-an-isolated-new-hostpath).
 
