@@ -30,8 +30,9 @@ Check that both schedules are off before setup.
 ## Upgrade an installed copy
 
 Keep the previous ZIP, a verified backup, the private data folder and the recovery
-keys safe. Pause the scheduler and workers and start no backup by hand. Then wait
-until History shows nothing **Starting** or **Running**. A backup that has started
+keys safe. Pause the scheduler and workers and start no backup by hand. Then clear
+any search in History and wait until it shows nothing **Starting** or **Running**. If
+the page can't read the backups, assume one is running. A backup that has started
 keeps running after the pause and fails when its code changes. Leave **Queued** and
 **Waiting** backups. They start after the upgrade. Upload the new ZIP through
 **Available Extensions**.

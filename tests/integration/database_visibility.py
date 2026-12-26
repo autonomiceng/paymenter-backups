@@ -39,7 +39,7 @@ def check_visibility(work, socket_path):
     restricted_counts = counts('inventory_restricted', 'fixture-only')
     if root_counts != {'routines': 1, 'events': 1, 'triggers': 1, 'views': 1}:
         raise RuntimeError('root fixture object inventory incomplete')
-    # The schema grants expose root's trigger on MariaDB 11.8 but hide it on 10.6.
+    # The schema grants expose root's trigger from MariaDB 10.11.16, 11.4.10 and 11.8.6 and hide it before.
     expected = {'routines': 0, 'events': 0, 'triggers': 0, 'views': 1}
     if restricted_counts not in (expected, dict(expected, triggers=1)):
         raise RuntimeError('restricted MariaDB visibility differs; investigate and update disclosed fixture contract: ' + json.dumps(restricted_counts))

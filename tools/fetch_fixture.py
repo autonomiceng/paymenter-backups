@@ -31,6 +31,7 @@ def fetch(destination, archive=None):
         raise RuntimeError('fixture destination must be new')
     archive = pathlib.Path(archive) if archive else destination.parent / ARCHIVE
     download(archive)
+    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.mkdir(mode=0o700)
     with tarfile.open(archive) as tar:
         for member in tar.getmembers():
