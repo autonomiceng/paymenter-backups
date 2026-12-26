@@ -13,7 +13,8 @@ from . import artifacts, retrieval
 from .common import MODES, BackupError, private_file, read_json
 from .engine import plan, storage_usage
 from .process import process_identity
-from .requests import ACTIVE, iter_evidence, list_requests, next_slot
+from .requests import ACTIVE, iter_evidence, list_requests
+from .slots import next_slot
 from .retention import awaits_upload
 from .storage import destination_test_binding, destination_test_current, destination_test_matches, found, remote_readiness
 
