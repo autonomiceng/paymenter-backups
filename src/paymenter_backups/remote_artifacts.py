@@ -5,9 +5,9 @@ import json
 import os
 import re
 
+from . import disk
 from .common import BackupError
 from .encryption import FORMAT, parameters_valid
-from .engine import DiskReserve
 
 PLAINTEXT = 'plaintext-v1'
 LIMIT = 1024 * 1024 + 65536
@@ -152,7 +152,6 @@ def _spool_reader(state, item, kind):
 
 def _write_spool(state, envelope, item, kind, chunks):
     from . import artifacts
-    from .engine import output_limit, space
     location = _location(state, item)
     name = 'delivery.' + kind + '.gpg'
     directory = artifacts.open_directory(location[0])
@@ -161,8 +160,8 @@ def _write_spool(state, envelope, item, kind, chunks):
     try:
         if (os.fstat(directory).st_dev, os.fstat(directory).st_ino) != location.key:
             raise BackupError('delivery-ciphertext-unavailable')
-        available, code = output_limit(state, envelope['settings'])
-        reserve = DiskReserve(state, envelope['settings'], location[0])
+        available, code = disk.output_limit(state, envelope['settings'])
+        reserve = disk.DiskReserve(state, envelope['settings'], location[0])
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
         total, hasher = 0, hashlib.sha256()
         with os.fdopen(os.dup(fd), 'wb') as output:
@@ -177,7 +176,7 @@ def _write_spool(state, envelope, item, kind, chunks):
             output.flush()
             os.fsync(output.fileno())
         reserve.check(total, force=True)
-        space(state, envelope['settings'])
+        disk.space(state, envelope['settings'])
         os.fsync(directory)
         receipt = {'name': name, 'identity': artifacts.identity(os.fstat(fd))}
         item['delivery_intent']['spools'][kind] = receipt

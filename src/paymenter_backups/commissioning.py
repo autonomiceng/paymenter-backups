@@ -45,7 +45,8 @@ def recent(path, field, now, maximum, installation_uuid=None):
 
 def local_storage(state, envelope, prepare=False, used=None):
     """Probe only our own temporary file, never change permissions on existing storage."""
-    from .engine import destination, space
+    from .disk import space
+    from .engine import destination
     if not state.initialized:
         raise BackupError('installation-not-initialized')
     path = destination(state, envelope, create=prepare)
@@ -67,7 +68,7 @@ def local_storage(state, envelope, prepare=False, used=None):
 
 
 def check(state, envelope, prepare=False, inventory=None, now=None, mode_readiness=None,
-          destination_binding=None, encryption_key_status=None, report_local_test=True, used=None):
+          storage_result=None, encryption_key_status=None, report_local_test=True, used=None):
     from . import discovery, tools
     from .engine import plan
     from .presentation import storage_test
@@ -110,10 +111,9 @@ def check(state, envelope, prepare=False, inventory=None, now=None, mode_readine
     except (OSError, BackupError) as failure:
         item('local_storage', failure.code if isinstance(failure, BackupError) else 'local-storage-not-ready')
     uploads = settings.get('upload_s3', settings['destination'] == 's3')
-    test = None
-    if uploads or report_local_test:
-        binding = destination_binding if destination_binding is not None else destination_test_binding(state, envelope)
-        test = storage_test(state, envelope, binding)
+    test = storage_result
+    if test is None and (uploads or report_local_test):
+        test = storage_test(state, envelope, destination_test_binding(state, envelope))
     if uploads:
         from . import encryption
         offsite_code = encryption.readiness(envelope, key_status=encryption_key_status)

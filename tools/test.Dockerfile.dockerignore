@@ -1,0 +1,5 @@
+*
+!paymenter.version
+!requirements-s3.txt
+!tools/fetch_fixture.py
+!tools/paymenter_pin.py

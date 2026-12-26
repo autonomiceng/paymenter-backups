@@ -19,6 +19,7 @@ from .requests import cancel, create, list_requests, terminal_destination_test, 
 from .native_writer import run as run_native_writer
 from .retention import delete_plan, delete_run, retention
 from .retrieval import retrieve, retrieve_plan
+from .slots import next_slot
 from .storage import clean_environment, deliver
 
 
@@ -414,7 +415,6 @@ def dispatch(args):
         return {"valid": True}
     if command == "schedule":
         settings = load(args, credential_free=True)["settings"]
-        from .requests import next_slot
         if args.verb == "show":
             return {"timezone": settings["schedule_timezone"],
                     "schedules": {kind: {key.removeprefix(kind + "_"): value for key, value in settings.items() if key.startswith(kind + "_") and key in (kind + "_schedule", kind + "_time", kind + "_weekdays", "database_every_hours", "database_minute")}

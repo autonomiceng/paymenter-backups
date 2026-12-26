@@ -15,7 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 import test_admin_contracts as archive_fixture
 from capture_fixture import both, engine_settings
-from paymenter_backups import artifacts, discovery, engine, requests, retention, retrieval, storage
+from paymenter_backups import artifacts, discovery, disk, requests, retention, retrieval, storage
 from paymenter_backups.common import BackupError, read_json
 from paymenter_backups.engine import destination
 from paymenter_backups.presentation import overview
@@ -307,11 +307,11 @@ class RetentionLifecycle(unittest.TestCase):
         self.backup("older", 10)
         self.backup("newer", 20)
         retention.retention(self.state, self.envelope, execute=True)
-        used = engine.storage_usage(self.state, self.envelope["settings"])
+        used = disk.storage_usage(self.state, self.envelope["settings"])
         for room in (0, 1):
             for code, budget, free in (("local-byte-budget-exceeded", used + room, 1024**3),
                                        ("disk-reserve-exceeded", 1024**3, room)):
                 with self.subTest(code=code, room=room), patch.dict(self.envelope["settings"], local_byte_budget=budget):
-                    with patch.object(engine.shutil, "disk_usage", return_value=types.SimpleNamespace(free=free)):
+                    with patch.object(disk.shutil, "disk_usage", return_value=types.SimpleNamespace(free=free)):
                         with self.assertRaisesRegex(BackupError, code):
                             retrieval.retrieve(self.state, self.envelope, "older")

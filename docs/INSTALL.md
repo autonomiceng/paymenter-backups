@@ -20,10 +20,31 @@ python3 tools/build_release.py
 (cd dist && sha256sum -c Backups-*.zip.sha256)
 ```
 
-The ZIP has one top-level `Backups/` folder. Upload it in Paymenter's extension page,
-then install and enable Backups. Or extract that folder to `extensions/Others/Backups`
-and use the native extension install command. Private state and the S3 prefix survive
-an uninstall.
+The ZIP has one top-level `Backups/` folder. In Paymenter's **Available Extensions**,
+open **Ready to Install / Upload** and upload the ZIP. You can also extract that
+folder to `extensions/Others/Backups` yourself and open the same tab.
+Choose **Install** for Backups, then enable it on the extension's edit page and save.
+Uploading files or running the install hook alone does not create the extension row.
+Check that both schedules are off before setup.
+
+## Upgrade an installed copy
+
+Keep the previous ZIP, a verified backup, the private data folder and the recovery
+keys safe. Pause the scheduler and workers and start no backup by hand. Then clear
+any search in History and wait until it shows nothing **Starting** or **Running**. If
+the page can't read the backups, assume one is running. A backup that has started
+keeps running after the pause and fails when its code changes. Leave **Queued** and
+**Waiting** backups. They start after the upgrade. Upload the new ZIP through
+**Available Extensions**.
+Paymenter replaces the existing folder and keeps the installed row. Leave the
+extension installed. Uninstalling disconnects the settings even though private state
+and the S3 prefix survive.
+
+Check the version, enabled state, data folder, schedules and history before
+restarting jobs. After the next scheduled tick, run the [health check](#health-check)
+and check [readiness](#installation-readiness-and-installer-handoff). Before going
+back to an older release, read the [credential warning](#credentials). For a lost
+site or database follow [recovery](RECOVERY.md#full-restore-into-an-isolated-new-hostpath).
 
 ## Data folder and first save
 

@@ -45,7 +45,7 @@ class UploadDestination(unittest.TestCase):
 
     def test_upload_for_a_changed_destination_ends_and_staff_start_it_again(self):
         from paymenter_backups import requests
-        from paymenter_backups.engine import storage_usage
+        from paymenter_backups.disk import storage_usage
         settings = self.envelope['settings']
         settings['automatic_retention'] = False
         work, press, own_upload, state_of = self.work, self.press, self.own_upload, self.upload_state

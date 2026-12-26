@@ -9,18 +9,38 @@ logs outside the repository.
 
 ## Set up and test
 
-Use Linux, Python 3.10+, and PHP 8.3+. Install the pinned SDK in a virtual
-environment so the S3 protocol tests run without skips:
+From the repository root, use Docker with Linux containers and Python 3.10+.
+No existing Paymenter site, PHP, Composer, database or cloud account is needed.
+
+```sh
+tools/test prepare
+tools/test
+python3 tools/build_release.py
+```
+
+Preparation downloads the test runtime, the SDK wheels with hashes from
+`requirements-s3.txt` and the official archive pinned in `paymenter.version`.
+Repeat it after changing the Dockerfile or either pin. Tests use the current
+checkout read-only, without external networking. They lint PHP, compile Python,
+compare two ZIPs and run every unit test with the stock app and the native
+install and encrypted restore drill. A skipped test fails the run. Allow several
+GiB of free Docker storage for the disposable apps, MariaDB and backups.
+
+The last command independently builds the upload ZIP and checksum in `dist/`
+using PyPI. See [installation](docs/INSTALL.md) for verification and deployment.
+
+For one unit file on a Linux host with PHP 8.3+, GnuPG and Python 3.10+:
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --require-hashes -r requirements-s3.txt
-PYTHONPATH=src python -W error::ResourceWarning -m unittest discover -s tests -v
-python -m compileall -q src tools
+PYTHONPATH=src python -W error::ResourceWarning -m unittest discover -s tests -p 'test_storage.py' -v
 ```
 
-Lint PHP files in `extension/` and `tests/integration/` on PHP 8.3 and 8.4.
+Tests using Paymenter dependencies also need `PAYMENTER_TEST_APP` pointing at
+a disposable stock release and `PHP_BINARY` set to the absolute PHP CLI path.
+Use `tools/test` for the complete run.
 Add meaningful regression coverage for consistency, recovery, or secret-handling
 changes and update the corresponding authoritative documentation.
 
