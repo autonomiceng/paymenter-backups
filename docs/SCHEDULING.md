@@ -157,7 +157,7 @@ snapshot while pages can still write.
   failed inventory query. Seeing none is accepted with the current user's grants
   recorded, without claiming hidden objects don't exist: on MariaDB 10.6 an account
   limited to its own schema sees views but not routines, events or triggers defined by
-  root.
+  root. On MariaDB 11.8 the same account also sees the trigger, which blocks the dump.
 - Don't add dump options that need `mysql.proc` privileges. There is one dump; live
   changes never start a second.
 

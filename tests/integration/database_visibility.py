@@ -39,14 +39,26 @@ def check_visibility(work, socket_path):
     restricted_counts = counts('inventory_restricted', 'fixture-only')
     if root_counts != {'routines': 1, 'events': 1, 'triggers': 1, 'views': 1}:
         raise RuntimeError('root fixture object inventory incomplete')
-    if restricted_counts != {'routines': 0, 'events': 0, 'triggers': 0, 'views': 1}:
+    # The schema grants expose root's trigger on MariaDB 11.8 but hide it on 10.6.
+    expected = {'routines': 0, 'events': 0, 'triggers': 0, 'views': 1}
+    if restricted_counts not in (expected, dict(expected, triggers=1)):
         raise RuntimeError('restricted MariaDB visibility differs; investigate and update disclosed fixture contract: ' + json.dumps(restricted_counts))
-    try:
-        inventory(envelope, defaults, 10, lambda group: None)
-        raise RuntimeError('visible nonzero view admitted')
-    except BackupError as error:
-        if error.code != 'unsupported-db-objects': raise
+
+    def refused(kinds):
+        try:
+            inventory(envelope, defaults, 10, lambda group: None)
+        except BackupError as error:
+            if error.code != 'unsupported-db-objects' or set(error.detail['kinds']) != kinds:
+                raise
+        else:
+            raise RuntimeError('visible unsupported objects admitted: ' + str(kinds))
+
+    trigger_visible = restricted_counts['triggers'] == 1
+    refused({'tables', 'triggers'} if trigger_visible else {'tables'})
     sql('DROP VIEW inventory_fixture.fixture_view;')
+    if trigger_visible:
+        refused({'triggers'})
+        sql('DROP TRIGGER inventory_fixture.fixture_trigger;')
     hidden = inventory(envelope, defaults, 10, lambda group: None)
     if hidden['state'] != 'visible-zero' or 'hidden objects are unknown' not in hidden['scope']:
         raise RuntimeError('limited-visibility manifest scope missing')
