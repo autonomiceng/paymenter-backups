@@ -27,7 +27,7 @@ Keep the stock release pinned only in `paymenter.version`.
 
 Page words in quotes.
 - `src/paymenter_backups/` is the Python engine: `engine.py` capture and restore ("Create backup"), `requests.py` queued work, `slots.py` schedule times, `cli.py` and `key_cli.py` the terminal and its keys.
-- `storage.py` S3 settings and upload ("Encrypt backups in S3"), `retrieval.py` "Get from S3", `retention.py` "Cleanup" and "Delete", `history.py` the list of backups.
+- `disk.py` local byte budget and free space, `storage.py` S3 settings and upload ("Encrypt backups in S3"), `retrieval.py` "Get from S3", `retention.py` "Cleanup" and "Delete", `history.py` the list of backups.
 - `presentation.py` builds the overview the page and terminal show: codes, sizes, times and the billing window ("Full backups").
 - `extension/Backups/` is the Paymenter side: `Admin/Pages/Backups.php` the page, `Admin/Pages/Concerns/` its sections, forms and actions ("Download recovery key": `ManagesRecoveryKeys.php`).
 - `Messages.php` holds the page's shared words; `Messages/` turns engine codes and statuses into words.

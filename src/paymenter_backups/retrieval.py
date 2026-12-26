@@ -5,9 +5,9 @@ import re
 import time
 import uuid
 
-from . import artifacts, storage
+from . import artifacts, disk, storage
 from .common import BackupError, json_bytes
-from .engine import DiskReserve, check_archive, destination, output_limit, space, verify
+from .engine import check_archive, destination, verify
 
 
 def target_paths(state, envelope, item, *, create=False):
@@ -81,10 +81,10 @@ def cleanup_retrieve_work(state, item, location, directory_fd):
 def save_archive(state, envelope, item, location, directory_fd, archive, manifest):
     """Keep the archive S3 returns in a private, recorded file, within the space limits."""
     settings = envelope["settings"]
-    available, code = output_limit(state, settings, location[0])
+    available, code = disk.output_limit(state, settings, location[0])
     if manifest["archive"]["size"] > available:
         raise BackupError(code)
-    reserve = DiskReserve(state, settings, location[0])
+    reserve = disk.DiskReserve(state, settings, location[0])
     work = item["retrieve_work"] = {"temporary": ".remote-" + uuid.uuid4().hex + ".partial", "scope": item["remote"]["scope"], "identity": None}
     state.save(item)
     descriptor = os.open(work["temporary"], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory_fd)
@@ -97,7 +97,7 @@ def save_archive(state, envelope, item, location, directory_fd, archive, manifes
             reserve.check(output.tell())
         os.fsync(descriptor)
         reserve.check(output.tell(), force=True)
-    space(state, settings)
+    disk.space(state, settings)
 
 
 def check_saved(item, location, manifest):

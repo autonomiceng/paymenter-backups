@@ -11,7 +11,8 @@ import time
 
 from . import artifacts, retrieval
 from .common import MODES, BackupError, private_file, read_json
-from .engine import plan, storage_usage
+from .disk import storage_usage
+from .engine import plan
 from .process import process_identity
 from .requests import ACTIVE, iter_evidence, list_requests
 from .slots import next_slot

@@ -5,9 +5,9 @@ import pathlib
 import unittest
 from unittest.mock import patch
 
-from paymenter_backups import engine, remote_artifacts
+from paymenter_backups import disk, engine, remote_artifacts
 from paymenter_backups.common import BackupError
-from paymenter_backups.engine import capture, storage_usage
+from paymenter_backups.engine import capture
 from paymenter_backups.maintenance import MARKERS
 
 from capture_fixture import Fixture
@@ -28,7 +28,7 @@ class OutputLimitTests(Fixture):
         self.envelope["tools"]["dump"] = str(self.script("large-dump", "print(" + repr(payload) + ")"))
         first = capture(self.state, self.envelope)
         latest = capture(self.state, self.envelope)
-        self.settings["local_byte_budget"] = storage_usage(self.state, self.settings) - 1
+        self.settings["local_byte_budget"] = disk.storage_usage(self.state, self.settings) - 1
         with patch("paymenter_backups.engine.inventory", side_effect=BackupError("admitted-test-stop")):
             with self.assertRaisesRegex(BackupError, "admitted-test-stop"):
                 capture(self.state, self.envelope)
@@ -41,7 +41,7 @@ class EncryptedScaling(PrivateFixture):
         # The process limit stops a file at the last byte that fits, before the next poll can see it.
         script = self.script('growing-dump', "import sys\nsys.stdout.buffer.write(b'x'*65536)")
         for code in ('local-byte-budget-exceeded', 'disk-reserve-exceeded'):
-            with self.subTest(code=code), patch.object(engine, 'output_limit', return_value=(4096, code)):
+            with self.subTest(code=code), patch.object(disk, 'output_limit', return_value=(4096, code)):
                 with self.assertRaisesRegex(BackupError, code):
                     engine.run_output_tool(self.state, self.settings, 'dump', [script], 10, self.state.root / 'database.sql', stdout=True)
 
@@ -56,8 +56,8 @@ class EncryptedScaling(PrivateFixture):
         self.state.save(item)
         for oversized in (True, False):
             with self.subTest(oversized=oversized):
-                with patch.object(engine, 'output_limit', return_value=(128, 'disk-reserve-exceeded')):
-                    with patch.object(engine, 'space', side_effect=None if oversized else BackupError('local-byte-budget-exceeded')):
+                with patch.object(disk, 'output_limit', return_value=(128, 'disk-reserve-exceeded')):
+                    with patch.object(disk, 'space', side_effect=None if oversized else BackupError('local-byte-budget-exceeded')):
                         with self.assertRaisesRegex(BackupError, 'disk-reserve-exceeded' if oversized else 'local-byte-budget-exceeded'):
                             remote_artifacts._write_spool(self.state, self.envelope, item, 'archive', iter([b'x' * (129 if oversized else 128)]))
                 self.assertFalse((directory / 'delivery.archive.gpg').exists())
@@ -66,11 +66,11 @@ class EncryptedScaling(PrivateFixture):
 
     def test_reserve_checks_byte_and_time_boundaries_without_history(self):
         from types import SimpleNamespace
-        guard = engine.DiskReserve(self.state, {'minimum_free_bytes': 100}, self.state.root)
-        with patch('shutil.disk_usage', return_value=SimpleNamespace(free=101)) as disk:
+        guard = disk.DiskReserve(self.state, {'minimum_free_bytes': 100}, self.state.root)
+        with patch('shutil.disk_usage', return_value=SimpleNamespace(free=101)) as disk_usage:
             with patch('time.monotonic', return_value=1):
                 guard.check(0)
-                disk.return_value = SimpleNamespace(free=99)
+                disk_usage.return_value = SimpleNamespace(free=99)
                 guard.check(64 * 1024**2 - 1)
                 with self.assertRaisesRegex(BackupError, 'disk-reserve-exceeded'):
                     guard.check(64 * 1024**2)

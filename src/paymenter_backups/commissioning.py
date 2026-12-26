@@ -45,7 +45,8 @@ def recent(path, field, now, maximum, installation_uuid=None):
 
 def local_storage(state, envelope, prepare=False, used=None):
     """Probe only our own temporary file, never change permissions on existing storage."""
-    from .engine import destination, space
+    from .disk import space
+    from .engine import destination
     if not state.initialized:
         raise BackupError('installation-not-initialized')
     path = destination(state, envelope, create=prepare)
