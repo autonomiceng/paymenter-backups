@@ -31,8 +31,9 @@ Check that both schedules are off before setup.
 
 Keep the previous ZIP, a verified backup, the private data folder and the recovery
 keys safe. Pause the scheduler and workers and start no backup by hand. Then wait
-until History shows nothing running or waiting. A backup that has started keeps
-running after the pause and fails when its code changes. Upload the new ZIP through
+until History shows nothing **Starting** or **Running**. A backup that has started
+keeps running after the pause and fails when its code changes. Leave **Queued** and
+**Waiting** backups. They start after the upgrade. Upload the new ZIP through
 **Available Extensions**.
 Paymenter replaces the existing folder and keeps the installed row. Leave the
 extension installed. Uninstalling disconnects the settings even though private state
