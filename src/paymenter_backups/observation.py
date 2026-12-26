@@ -4,7 +4,8 @@ import time
 from . import artifacts
 from .common import MODES, BackupError, private_file, read_json
 from .config import schedule_settings
-from .requests import CAPTURE_ATTEMPTS, iter_evidence, next_slot
+from .requests import CAPTURE_ATTEMPTS, iter_evidence
+from .slots import next_slot
 from .storage import scope_matches
 
 TICK_GRACE = 5 * 60

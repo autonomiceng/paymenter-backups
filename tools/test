@@ -1,0 +1,20 @@
+#!/bin/sh
+# Keep the checkout read-only. The database, restores and ZIPs live only in this container.
+set -eu
+cd "$(dirname "$0")/.."
+image=paymenter-backups-test
+case "$*" in
+    prepare) exec docker build -f tools/test.Dockerfile -t "$image" . ;;
+    '') ;;
+    *) echo 'Usage: tools/test [prepare]' >&2; exit 2 ;;
+esac
+exec docker run --rm --init --network none -i -v "$PWD:/repo:ro" "$image" sh -eu <<'CHECKS'
+export PATH=/opt/test/bin:$PATH PYTHONDONTWRITEBYTECODE=1
+PYTHONPYCACHEPREFIX=/tmp/compiled python3 -m compileall -q src tools
+find extension tests/integration -name '*.php' -exec php -l {} +
+for name in first second; do
+    python3 tools/build_release.py --wheelhouse /opt/test/wheels --output "/tmp/$name.zip"
+done
+cmp /tmp/first.zip /tmp/second.zip
+python3 tools/native_integration.py --all-tests --release /tmp/first.zip --archive /opt/test/paymenter.tar.gz
+CHECKS

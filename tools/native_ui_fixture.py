@@ -290,6 +290,8 @@ def serve(args):
     workbase = private_work_directory('paymenter-backups-ui-')
     work = private_work_directory('ui-', workbase)
     print(json.dumps({'preparing': str(work)}), flush=True)
+    if args.archive:
+        shutil.copyfile(args.archive, workbase / ARCHIVE)
     app = fetch(work / 'app', workbase / ARCHIVE)
     original = hashes(app)
     private = work / 'private'
@@ -355,7 +357,8 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     serve_parser = sub.add_parser('serve')
     serve_parser.add_argument('--release', required=True)
-    serve_parser.add_argument('--php', default='/opt/plesk/php/8.3/bin/php')
+    serve_parser.add_argument('--archive')
+    serve_parser.add_argument('--php', default=shutil.which('php'))
     serve_parser.add_argument('--port', type=int)
     serve_parser.add_argument('--bind', default='127.0.0.1')
     serve_parser.add_argument('--url', help='HTTP URL resolving to selected loopback/Tailscale bind and port')

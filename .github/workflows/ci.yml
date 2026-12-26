@@ -30,7 +30,6 @@ jobs:
           name: native-extension
           path: dist/first.zip
   native:
-    # Playwright 1.60.0 ships Chromium for Ubuntu 24.04, not 26.04.
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -47,21 +46,16 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: intl, pdo_mysql, mbstring, zip, dom
-          tools: composer:v2
           coverage: none
       - run: sudo apt-get update && sudo apt-get install -y mariadb-server mariadb-client acl
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
-      - run: |
-          npm install --prefix "$RUNNER_TEMP/backups-browser" --ignore-scripts --no-audit --no-fund playwright@1.60.0
-          "$RUNNER_TEMP/backups-browser/node_modules/.bin/playwright" install --with-deps chromium
-          echo "NODE_BINARY=$(command -v node)" >> "$GITHUB_ENV"
-          echo "PAYMENTER_BACKUPS_PLAYWRIGHT=$RUNNER_TEMP/backups-browser/node_modules/playwright" >> "$GITHUB_ENV"
+      - run: python -m pip install --require-hashes -r requirements-s3.txt
       - run: |
           set -euo pipefail
           while IFS= read -r -d '' source; do
             php -l "$source"
           done < <(find extension tests/integration -name '*.php' -print0)
       - run: python tools/build_release.py --output dist/Backups.zip
-      - run: python tools/native_integration.py --release dist/Backups.zip --composer "$(command -v composer)"
+      - run: python tools/native_integration.py --all-tests --release dist/Backups.zip

@@ -8,8 +8,9 @@ import stat
 import time
 
 from .common import BackupError, atomic_json, identity, read_json
-from .config import billing_fingerprint
+from .config import billing_fingerprint, schedule_settings
 from .process import app_workers, ask_bounded_workers_to_finish, group_members
+from .slots import due_slots
 
 
 DATABASE_LOCK_WAIT = 60
@@ -262,8 +263,6 @@ def recover(state, execute=False, auto=False, run_id=None, acknowledge=False):
 
 def schedule_admission(state, envelope):
     """Validate future backup slots against observed native billing instants."""
-    from .requests import due_slots
-    from .config import schedule_settings
     settings = dict(schedule_settings(envelope["settings"], "full"), mode="full-quiesced")
     if not settings["enabled"]:
         return

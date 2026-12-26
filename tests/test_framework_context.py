@@ -17,6 +17,8 @@ from test_database_context import MARIADB_CONTEXT
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PHP = os.environ.get('PAYMENTER_BACKUPS_TEST_PHP') or shutil.which('php')
 CANARY = 'fixture-store-secret'
+# PHP -n can lack POSIX. getmyuid() would give the script owner, which can differ on a mounted checkout.
+POSIX_STUB = 'function posix_geteuid() { return %d; }' % os.geteuid()
 
 
 @unittest.skipUnless(PHP, 'PHP CLI required for framework context')
@@ -53,7 +55,7 @@ class FrameworkContextFixture(unittest.TestCase):
         source = source.replace('public function where($key, $value) { $this->key = $value; return $this; }',
             "public function __call($name, $args) { if ($name === 'where') { $this->key = $args[1]; } return $this; }")
         source = source.replace('namespace Illuminate\\Support\\Facades {',
-            'namespace Paymenter\\Extensions\\Others\\Backups { function posix_geteuid() { return getmyuid(); } }\n'
+            'namespace Paymenter\\Extensions\\Others\\Backups { ' + POSIX_STUB + ' }\n'
             'namespace Illuminate\\Support\\Facades {')
         source = source.replace('return match ($name) {',
             '$values = json_decode(' + json.dumps(json.dumps(self.values)) + ', true);\n'
@@ -110,7 +112,7 @@ namespace Illuminate\Foundation {
 }
 namespace App\Models { class Extension { public function getMorphClass() { return 'extension'; } } }
 namespace {
-    function posix_geteuid() { return getmyuid(); }
+    ''' + POSIX_STUB + r'''
     class ColdConfig {
         private array $values = [
             'database.default' => 'cold-db', 'cache.default' => 'file',

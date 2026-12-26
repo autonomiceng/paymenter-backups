@@ -14,12 +14,37 @@ $app = require $base . '/bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 function check($test, $message) { if (!$test) { throw new RuntimeException($message); } }
 if ($mode === 'upload') {
+    $extensions = App\Models\Extension::where('extension', 'Backups')->where('type', 'other');
+    $existing = $extensions->first();
+    if ($existing) { $before = $existing->settings()->orderBy('id')->get()->toJson(); }
     $service = new App\Services\Extensions\UploadExtensionService;
     check($service->handle($argv[3]) === 'other', 'native uploader failed');
-    $record = App\Models\Extension::firstOrCreate(['extension' => 'Backups', 'type' => 'other'], ['name' => 'Backups', 'enabled' => true]);
-    (new Paymenter\Extensions\Others\Backups\Backups)->installed();
-    $record->update(['enabled' => true]);
-    echo json_encode(['uploaded' => true]) . "\n";
+    if ($existing) {
+        $record = $extensions->sole();
+        check($record->is($existing) && $record->enabled === $existing->enabled
+            && $record->settings()->orderBy('id')->get()->toJson() === $before, 'upgrade changed the installation or settings');
+    } else {
+        // Upload runs the hook before the row exists. Only the native Install action creates it.
+        check(!$extensions->exists(), 'upload installed the extension before confirmation');
+        Filament\Facades\Filament::setCurrentPanel(Filament\Facades\Filament::getPanel('admin'));
+        auth()->login(App\Models\User::whereIn('email', ['fixture@example.invalid', 'ui-admin@example.invalid'])->sole());
+        Illuminate\Support\Facades\Cache::put('paymenter_marketplace_extensions', [], 60);
+        $page = Livewire\Livewire::test(App\Admin\Pages\Extension::class)->set('activeTab', 'installable');
+        $row = $page->instance()->getTableRecords()->firstWhere('name', 'Backups');
+        $page->call('mountAction', 'install', [], ['table' => true, 'recordKey' => $page->instance()->getTableRecordKey($row)])
+            ->call('callMountedAction');
+        $record = $extensions->sole();
+        check(($page->effects['redirect'] ?? null) === App\Admin\Resources\ExtensionResource::getUrl('edit', ['record' => $record]),
+            'install did not open the new extension');
+        check(!$record->enabled, 'install enabled the extension before configuration');
+        $expected = array_keys(Paymenter\Extensions\Others\Backups\Settings::DEFAULTS);
+        sort($expected);
+        check($record->settings()->pluck('key')->sort()->values()->all() === $expected, 'install did not seed exactly the native settings');
+        $settings = $record->settings()->pluck('value', 'key');
+        check($settings['full_schedule'] === 'off' && $settings['database_schedule'] === 'off', 'install started a schedule');
+        $record->update(['enabled' => true]);
+    }
+    echo json_encode(['uploaded' => true, 'upgraded' => (bool) $existing, 'version' => $record->meta->version]) . "\n";
 } elseif ($mode === 'seed') {
     foreach (['cronjob_time' => '23:59', 'timezone' => 'UTC', 'app_url' => $argv[3]] as $key => $value) {
         App\Models\Setting::whereNull('settingable_type')->updateOrCreate(['key' => $key], ['value' => $value, 'type' => 'string', 'encrypted' => false]);
