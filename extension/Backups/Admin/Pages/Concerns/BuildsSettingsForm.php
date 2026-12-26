@@ -20,6 +20,7 @@ use Filament\Schemas\JsContent;
 use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
+use Filament\Support\Enums\IconPosition;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
@@ -144,7 +145,11 @@ trait BuildsSettingsForm
                                 ->helperText('Leave empty for AWS. For other providers, enter their S3 API URL, for example https://s3.example.com.')
                                 ->rules(['nullable', 'regex:/^https:\/\/[^\s\/?#@]+(?:\/[^\s?#]*)?$/D'])->validationMessages(['regex' => 'Enter the provider\'s https:// API URL, without a username or query.']),
                             TextInput::make('s3_region')->label($label('s3_region'))->placeholder('us-east-1'),
-                            TextInput::make('s3_bucket')->label($label('s3_bucket'))->helperText('Must already exist.')
+                            TextInput::make('s3_bucket')->label($label('s3_bucket'))
+                                ->belowContent($this->link('bucketGuide', 'How to set up a backup bucket',
+                                    'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/STORAGE.md')
+                                    ->icon('ri-external-link-line')->iconPosition(IconPosition::After)
+                                    ->openUrlInNewTab()->extraAttributes(['rel' => 'noopener noreferrer']))
                                 ->required(fn (Get $get) => (bool) $get('upload_s3'))->validationMessages(['required' => 'Enter the bucket name.']),
                             TextInput::make('s3_prefix')->label($label('s3_prefix'))->required()
                                 ->helperText(fn () => 'Backups go to FOLDER/' . ($this->overview()['installation_uuid'] ?? 'INSTALLATION-ID') . '/. Changing it doesn\'t move existing backups.')
