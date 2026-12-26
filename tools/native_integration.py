@@ -418,7 +418,11 @@ def main():
             # Record the bytes actually consumed by native installation, even
             # if a developer rebuilds the original release path during the drill.
             release_sha256 = hashlib.sha256(upload.read_bytes()).hexdigest()
-            execute([args.php, checker, app, 'upload', upload])
+            installed = json.loads(execute([args.php, checker, app, 'upload', upload]))
+            sys.path.insert(0, str(ROOT / 'src'))
+            from paymenter_backups import __version__
+            if installed['upgraded'] or installed['version'] != __version__:
+                raise RuntimeError('fresh installation did not match the engine version')
             # Cold and public read-only workflows must leave an absent root absent.
             bridge = app / 'extensions/Others/Backups/bridge.php'
             absent = work / 'never-created'
@@ -466,7 +470,18 @@ def main():
                 raise RuntimeError('billing fingerprint mismatch')
             creds = {'access_key': 'ACCESS-CREDENTIAL-CANARY', 'secret_key': 'SECRET-CREDENTIAL-CANARY', 'session_token': 'TOKEN-CREDENTIAL-CANARY'}
             execute([args.php, bridge, 'credentials-write', '--app', app, '--private-root', private], input=json.dumps(creds).encode())
+            # Exercise the native replacement path after the first Save, with encrypted credentials.
+            def private_hashes():
+                return {p: hashlib.sha256(p.read_bytes()).digest() for p in private.rglob('*') if p.is_file()}
+            before_upgrade = private_hashes()
+            shutil.copy2(args.release, upload)
+            if hashlib.sha256(upload.read_bytes()).hexdigest() != release_sha256:
+                raise RuntimeError('release changed during the drill')
+            upgraded = json.loads(execute([args.php, checker, app, 'upload', upload]))
+            if not upgraded['upgraded'] or private_hashes() != before_upgrade:
+                raise RuntimeError('native upgrade did not preserve private state')
             results = json.loads(execute([args.php, checker, app, 'check'], timeout=420))
+            results['native_install_and_upgrade'] = True
             if results.get('sheet_rows') != 'installed':
                 raise RuntimeError('native check did not test the installed Sheet class')
             # Cached config must be honoured without providers; native URL/TZ

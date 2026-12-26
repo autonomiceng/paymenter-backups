@@ -12,8 +12,9 @@ change root Composer files.
 [CONTRIBUTING.md](../CONTRIBUTING.md) covers the automated Docker run on PHP 8.4.
 For a host run, use the packages in [the test image](../tools/test.Dockerfile),
 including Node for the recovery key Copy check, GnuPG, MariaDB server and client,
-ACL tools and the PHP extensions. The stock archive already includes Composer dependencies. The S3 protocol tests need the pinned SDK; a
-skip leaves validation incomplete. `PAYMENTER_BACKUPS_TEST_PHP` picks the PHP for unit
+ACL tools and the PHP extensions. The archive includes Composer dependencies.
+The S3 protocol tests need the pinned SDK. A skip leaves validation incomplete.
+`PAYMENTER_BACKUPS_TEST_PHP` picks the PHP for unit
 fixtures. `--wheelhouse /path/to/wheels` builds from cached hash-locked wheels with no
 network. Build twice and compare:
 
@@ -33,8 +34,10 @@ python tools/native_integration.py --all-tests --release dist/first.zip --php /p
 
 It verifies the official Paymenter release pinned in `paymenter.version` (downloaded
 once or supplied with `--archive /path/to/paymenter.tar.gz`), runs the unit suite,
-creates its own MariaDB data folder and socket, uses fake credentials, takes an
-encrypted full backup and restores it into a second app and schema. Then it starts a
+creates its own MariaDB data folder and socket, installs through the native action
+and uploads the same ZIP again with saved settings and fake credentials. The
+drill checks same-version replacement. Test migration from an older version separately.
+It takes an encrypted full backup and restores it into a second app and schema. Then it starts a
 separate UI fixture for the admin contract tests, because they change fixture rows, and
 closes its processes. Allow disk for both apps, the backups and private state.
 `--skip-restore` is for development and does not complete release checks. Repeat with
