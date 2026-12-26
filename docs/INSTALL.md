@@ -128,28 +128,18 @@ server accepting a message and the ledger recording it can repeat that message.
 
 ## S3
 
-S3 needs TLS. Encryption is on by default. When **Upload to S3** and **Encrypt backups
-in S3** are on and no recovery key exists, Save creates one, random or from the
-passphrase you enter. Show or download it, save it off this server, then confirm **I
-saved this recovery key outside this server**. Uploads start only after that, and need
-working GnuPG; local backups go on meanwhile, and a failed upload keeps the local copy.
-A replacement key stays pending while uploads use the active key. Keep every recovery
-key you export: older copies still need theirs.
+Follow [Set up a private backup bucket](STORAGE.md) to choose a provider, limit
+the server key, save the recovery key and test storage before scheduling.
+
+S3 needs TLS. Encryption is on by default. The first save with encrypted uploads
+enabled creates a random recovery key or uses the passphrase you supply.
+Local backups continue while the key awaits confirmation. A failed upload keeps
+the local copy. When you rotate keys, uploads continue with the active key until
+you confirm its replacement.
 
 Local backups, recovery kits and staff downloads are plaintext. They contain `.env`,
 APP_KEY, the database and Passport keys, but never S3 credentials. Turning encryption
 off needs a fresh acknowledgement on that save.
-
-Give dedicated credentials only this installation's prefix, `PREFIX/INSTALLATION-UUID/`:
-list, PutObject, GetObject, DeleteObject and multipart create, upload, complete and
-abort. A restored installation with a new UUID needs its own grant. Backups never
-changes bucket policy. Versioning and Object Lock are your choice; under versioning a
-delete only adds a delete marker.
-
-Before scheduling, choose **Test storage** or run `destination-test`. The newest
-finished test for the current settings must pass; a queued test waits while the site is
-in maintenance. Test again after changing the destination, turning on encryption or
-activating a new key.
 
 ## Credentials
 
