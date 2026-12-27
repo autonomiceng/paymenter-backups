@@ -304,6 +304,12 @@ def remove_copy(state, envelope, item, location, reason, request_id=None):
     finish_copy_state(state, item)
 
 
+def active_uploads(state):
+    """A queued upload owns its source before the worker writes delivery_intent."""
+    return {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
+            if job.get("action") == "deliver" and job.get("status") in requests.ACTIVE}
+
+
 def candidates(state, envelope, items, local_only):
     """Select from the latest observations without reading any backup contents."""
     settings = envelope["settings"]
@@ -322,9 +328,7 @@ def candidates(state, envelope, items, local_only):
                         and item.get("local_download_until", 0) <= time.time()
                         and not awaits_upload(item, settings)]
     if local_candidates:
-        # A queued upload owns its source before the worker writes delivery_intent.
-        uploads = {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
-                   if job.get("action") == "deliver" and job.get("status") in requests.ACTIVE}
+        uploads = active_uploads(state)
         local_candidates = [item for item in local_candidates if item["run_id"] not in uploads]
     remote_candidates = [item for item in remote if (item in remote_old or item.get("remote_delete_intent"))
                          and item is not remote[0] and storage.scope_matches(state, envelope, item)] if remote else []
@@ -391,8 +395,7 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
                 skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': code})
                 continue
         healthy.append(item)
-    # Uploads can reserve a local source while cleanup verifies the archives.
-    if damaged or (execute and local_candidates):
+    if damaged:
         # A damaged copy neither counts toward the limit nor loses its other copy.
         items = healthy
         if due:
@@ -465,7 +468,11 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
             # full remote verification; expired pairs can be removed together.
             if settings["destination"] == "s3" and item.get("remote_delivered"):
                 check_remote_once(state, envelope, item, checked)
-            remove_copy(state, envelope, item, "local", "retention")
+            # Uploads can arrive during verification. Keep the queue locked through removal.
+            with state.lock("requests.lock"):
+                if item["run_id"] in active_uploads(state):
+                    continue
+                remove_copy(state, envelope, item, "local", "retention")
             result["removed"]["local"].append(item["run_id"])
             item.pop("retention_error", None)
             state.save(item)
