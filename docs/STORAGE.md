@@ -69,9 +69,9 @@ policy, versioning or lifecycle rules. Each new installation ID needs its own gr
 
 ## Cloudflare R2
 
-1. **R2 Object Storage → Overview → Create bucket**. Name it, leave the location
-   **Automatic** and choose **Create bucket**. Keep public access off, including
-   custom domains and `r2.dev`.
+1. **R2 Object Storage → Overview → Create bucket**. Name it and leave the
+   location selector as is for automatic placement. Choose **Create bucket**.
+   Keep public access off, including custom domains and `r2.dev`.
 2. R2 has no version history. A stolen key can erase every copy. Leave
    [bucket locks](https://developers.cloudflare.com/r2/buckets/bucket-locks/) off
    the backup folder. A lock blocks deletion of the test file, cleanup of old
@@ -99,6 +99,9 @@ policy, versioning or lifecycle rules. Each new installation ID needs its own gr
 
 ## Google Cloud Storage
 
+Check that your organization allows [HMAC keys for service accounts](https://docs.cloud.google.com/storage/docs/authentication/managing-hmackeys).
+If your administrator can’t allow them, choose another provider.
+
 1. **Cloud Storage → Buckets → Create**. Name it and choose a location. Select
    **Prevent public access** and **Uniform** access. Set **Soft delete** to
    **7 days** and choose **Create**.
@@ -109,8 +112,8 @@ policy, versioning or lifecycle rules. Each new installation ID needs its own gr
 3. **IAM & Admin → Service Accounts → Create service account**. Name it, skip project
    roles and choose **Done**. Copy its email. Open the bucket → **Permissions →
    Grant access**. Enter that email, select **Storage Object User** and save.
-   This role can delete every version. [Soft delete](https://docs.cloud.google.com/storage/docs/soft-delete)
-   retains deleted versions for seven more billable days, even after manual deletion.
+   This role can delete every version. Soft delete retains deleted versions for
+   seven more billable days, even after manual deletion.
 4. **Cloud Storage → Settings → Interoperability → Create a key for a service account**.
    Select that account and choose **Create key**.
 5. In **Backups → Settings → S3**, enter the bucket name, HMAC access ID and secret.
