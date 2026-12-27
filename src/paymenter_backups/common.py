@@ -23,18 +23,26 @@ class BackupError(Exception):
 MODES = {"full": "full-quiesced", "database": "database-online"}
 TRANSIENT_ERRORS = frozenset({"busy", "billing-guard-stale", "billing-window-protected", "job-lock-busy", "job-coordination-unverified"})
 PREINSTALL_RUNTIME_FILES = frozenset({"identity.lock", "billing-guard.json"})
-WRITER_CAUSE_CODES = frozenset({
-    "actor-login-failed", "actor-not-authorized", "archive-key-change-busy", "application-unavailable", "billing-settings-unreadable",
-    "busy", "command-not-registered", "config-changed", "config-coordination-required", "config-save-incomplete",
-    "config-write-failed", "config-write-outcome-unknown",
-    "credentials-invalid", "credentials-unreadable", "document-roots-invalid", "extension-uninstalled",
-    "installation-missing", "installation-mismatch", "native-secret-row-refused",
-    "private-file-invalid", "private-pipe-required", "private-root-invalid", "private-root-unavailable",
-    "framework-store-context-invalid", "database-connection-invalid", "database-connection-failed", "database-pdo-driver-unavailable",
-    "database-driver-unsupported", "database-tls-unsupported", "database-prefix-unsupported",
-    "unsupported-database", "writer-failed", "writer-timeout", "writer-process-failed", "writer-output-invalid",
-    "writer-exited-without-output",
+_SHARED_ERROR_CODES = frozenset({
+    "application-unavailable", "archive-key-change-busy", "billing-settings-unreadable",
+    "config-coordination-required", "credentials-invalid", "credentials-unreadable",
+    "database-connection-failed", "database-connection-invalid", "database-driver-unsupported",
+    "database-pdo-driver-unavailable", "database-prefix-unsupported", "database-tls-unsupported",
+    "document-roots-invalid", "extension-uninstalled", "framework-store-context-invalid",
+    "installation-mismatch", "installation-missing", "native-secret-row-refused", "private-file-invalid",
+    "private-pipe-required", "private-root-invalid", "private-root-unavailable", "unsupported-database",
 })
+BRIDGE_ERROR_CODES = _SHARED_ERROR_CODES | {
+    "archive-key-already-exists", "archive-key-audit-failed", "archive-key-invalid", "archive-key-limit",
+    "archive-key-mismatch", "archive-key-pending-exists", "archive-key-required", "bridge-command-invalid",
+    "bridge-unavailable", "credentials-file-ambiguous", "private-write-failed",
+}
+WRITER_CAUSE_CODES = _SHARED_ERROR_CODES | {
+    "actor-login-failed", "actor-not-authorized", "busy", "command-not-registered", "config-changed",
+    "config-save-incomplete", "config-write-failed", "config-write-outcome-unknown",
+    "writer-exited-without-output", "writer-failed", "writer-output-invalid", "writer-process-failed",
+    "writer-timeout",
+}
 WRITER_VALIDATION_RULES = frozenset({
     "boolean", "in", "integer", "json", "max", "min", "nullable", "regex", "required", "scalar", "string", "timezone",
 })
