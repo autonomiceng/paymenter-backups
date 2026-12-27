@@ -5,7 +5,7 @@ import pathlib
 import unittest
 from unittest.mock import patch
 
-from paymenter_backups import disk, engine, remote_artifacts
+from paymenter_backups import artifacts, cli, disk, engine, remote_artifacts
 from paymenter_backups.common import BackupError
 from paymenter_backups.engine import capture
 from paymenter_backups.maintenance import MARKERS
@@ -21,6 +21,18 @@ class OutputLimitTests(Fixture):
         with self.assertRaisesRegex(BackupError, "local-byte-budget-exceeded|child-output-limit"):
             capture(self.state, self.envelope)
         self.assertFalse((self.app / MARKERS[0]).exists())
+
+    def test_database_backup_cleanup_opens_no_full_archive_when_none_is_due(self):
+        self.settings.update(mode="full-quiesced", retention_keep_full=1, retention_keep_database=1)
+        full = capture(self.state, self.envelope)
+        self.settings["mode"] = "database-online"
+        old = capture(self.state, self.envelope)
+        with patch.object(artifacts, "open_archive", wraps=artifacts.open_archive) as opened:
+            latest = capture(self.state, self.envelope)
+            cli.apply_automatic_retention(self.state, self.envelope, latest)
+        self.assertEqual(latest["retention"]["removed"]["local"], [old["run_id"]])
+        self.assertNotIn(full["run_id"], [call.args[1] for call in opened.call_args_list])
+        self.assertTrue(pathlib.Path(full["archive_path"]).exists())
 
     def test_budget_full_capture_prunes_once_before_readmitting(self):
         self.settings.update(mode="database-online", retention_keep_database=1)
