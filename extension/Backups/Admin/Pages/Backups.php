@@ -168,13 +168,13 @@ class Backups extends Page implements HasTable
         $this->encryptionForm->fill(['source' => 'generate']);
     }
 
-    /** Secrets never travel back to the browser, including after validation errors. */
     /** Runs before the view renders, so the note appears in the same response that clears the fields. */
     public function rendering(): void
     {
         $this->noteClearedSecrets();
     }
 
+    /** Secrets never travel back to the browser, including after validation errors. */
     public function dehydrate(): void
     {
         $this->noteClearedSecrets();

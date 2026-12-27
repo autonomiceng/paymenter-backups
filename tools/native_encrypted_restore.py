@@ -32,7 +32,7 @@ def main():
     runtime = app / 'extensions/Others/Backups/runtime'
     sys.path[:0] = [str(runtime / 'src'), str(runtime / 'sdk')]
     from paymenter_backups import storage
-    from paymenter_backups.common import State
+    from paymenter_backups.common import State, json_bytes
     from paymenter_backups.config import load
     cli = [sys.executable, '-I', str(runtime / 'cli.py'), '--app', str(app),
            '--private-root', str(private), '--php', args.php]
@@ -126,12 +126,14 @@ def main():
 
     storage.client = fixture_client
     state = State(app, private, initialize=False)
+    # These old records only exercise history reads. They need no crash recovery.
     for index in range(5000):
         run_id = 'history-' + str(index)
         directory = state.run_path(run_id)
         directory.mkdir(mode=0o700)
-        state.save({'run_id': run_id, 'installation_uuid': state.uuid, 'created_at': index + 1,
-                    'retained_deleted': True, 'service_recovered': True})
+        journal = {'run_id': run_id, 'installation_uuid': state.uuid, 'created_at': index + 1,
+                   'updated_at': index + 1, 'retained_deleted': True, 'service_recovered': True}
+        (directory / 'journal.json').write_bytes(json_bytes(journal))
     # Capture timeout deliberately cannot accommodate the GnuPG key derivation;
     # transfer/proof deadlines must be independent of capture/billing admission.
     envelope['settings']['capture_timeout'] = 0.001

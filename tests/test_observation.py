@@ -16,7 +16,7 @@ class ObservationTests(PrivateFixture):
         self.start = instant('2026-10-23T00:00:00+00:00')
         self.settings.update(database_schedule='hourly', full_schedule='daily', full_time='02:00')
         config.normalize(self.settings)
-        requests.sync_schedule(self.state, self.settings, now=self.start)
+        requests._sync_schedule(self.state, self.settings, now=self.start)
 
     def check(self, at):
         atomic_json(self.state.root / 'scheduler.json', {'last_tick_at': at})

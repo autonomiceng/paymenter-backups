@@ -26,6 +26,7 @@ from fixture_environment import child_environment, private_work_directory
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ADMIN_CONTRACT_STARTUP_TIMEOUT = 180
+CHECKER = ROOT / 'tests/integration/native_checks.php'
 
 
 def fixture_http():
@@ -344,6 +345,405 @@ def stop_owner(owner):
     return owner.returncode
 
 
+@contextlib.contextmanager
+def step(name):
+    """Keep progress on stderr so stdout is still a single JSON result."""
+    print(f'{name} started', file=sys.stderr, flush=True)
+    start = time.monotonic()
+    outcome = 'failed'
+    try:
+        yield
+        outcome = 'completed'
+    finally:
+        print(f'{name} {outcome} in {time.monotonic() - start:.2f}s', file=sys.stderr, flush=True)
+
+
+class NativeDrill:
+    """One disposable installation shared by the checks through the restore."""
+
+    def __init__(self, args, work, app):
+        self.args = args
+        self.php = args.php
+        self.work = work
+        self.app = app
+        self.private = work / 'private'
+        self.private.mkdir(mode=0o700)
+        self.bridge = app / 'extensions/Others/Backups/bridge.php'
+        self.cli = [sys.executable, '-I', '-B', app / 'extensions/Others/Backups/runtime/cli.py',
+                    '--app', app, '--private-root', self.private, '--bridge', self.bridge, '--php', self.php]
+        self.app_url = 'http://127.0.0.1:1'
+        self.http_port = port()
+        self.native_url = 'http://127.0.0.1:' + str(self.http_port)
+        self.app_key = 'base64:' + base64.b64encode(os.urandom(32)).decode()
+        self.creds = {'access_key': 'ACCESS-CREDENTIAL-CANARY', 'secret_key': 'SECRET-CREDENTIAL-CANARY',
+                      'session_token': 'TOKEN-CREDENTIAL-CANARY'}
+
+    def install(self, sock):
+        sock = require_maria_socket_path(sock)
+        execute(['mariadb', '--no-defaults', '--socket=' + sock, '-uroot', '-e', "CREATE DATABASE paymenter_fixture; CREATE DATABASE paymenter_restore; CREATE USER 'paymenter_fixture_user'@'localhost' IDENTIFIED BY 'paymenter-fixture-password'; CREATE USER 'paymenter_fixture_user'@'127.0.0.1' IDENTIFIED BY 'paymenter-fixture-password'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'127.0.0.1'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_restore.* TO 'paymenter_fixture_user'@'localhost';"])
+        sys.path.insert(0, str(ROOT / 'tests/integration'))
+        from database_visibility import check_visibility
+        visibility = check_visibility(self.work, sock)
+        env = {'APP_NAME': 'Fixture', 'APP_ENV': 'local', 'APP_KEY': self.app_key, 'APP_DEBUG': 'false', 'APP_URL': self.app_url, 'APP_TIMEZONE': 'America/New_York', 'APP_MAINTENANCE_DRIVER': 'file', 'DB_CONNECTION': 'mysql', 'DB_SOCKET': sock, 'DB_HOST': 'deliberately-unused.invalid', 'DB_DATABASE': 'deliberately_unused_database', 'DB_URL': 'mysql://paymenter_fixture_user:paymenter-fixture-password@localhost/paymenter_fixture?' + urllib.parse.urlencode({'unix_socket': sock}), 'DB_USERNAME': 'root', 'DB_PASSWORD': '', 'DB_COLLATION': 'utf8mb4_unicode_ci', 'CACHE_STORE': 'file', 'QUEUE_CONNECTION': 'sync', 'SESSION_DRIVER': 'file', 'FILESYSTEM_DISK': 'local', 'MAIL_MAILER': 'log', 'TELEMETRY_ENABLED': 'false'}
+        # Direct removal precedes the first Laravel bootstrap.
+        for cached in (self.app / 'bootstrap/cache').glob('*.php'):
+            if cached.name not in ('packages.php', 'services.php'):
+                cached.unlink()
+        (self.app / '.env').write_text(''.join(key + '=' + value + '\n' for key, value in env.items()))
+        execute([self.php, 'artisan', 'migrate', '--force', '--seed'], cwd=self.app)
+        execute([self.php, 'artisan', 'passport:keys', '--force'], cwd=self.app)
+        execute([self.php, CHECKER, self.app, 'seed', self.native_url])
+        upload = self.work / 'native-upload.zip'
+        shutil.copy2(self.args.release, upload)
+        # Record the bytes actually consumed by native installation, even
+        # if a developer rebuilds the original release path during the drill.
+        release_sha256 = hashlib.sha256(upload.read_bytes()).hexdigest()
+        installed = json.loads(execute([self.php, CHECKER, self.app, 'upload', upload]))
+        sys.path.insert(0, str(ROOT / 'src'))
+        from paymenter_backups import __version__
+        if installed['upgraded'] or installed['version'] != __version__:
+            raise RuntimeError('fresh installation did not match the engine version')
+        # Cold and public read-only workflows must leave an absent root absent.
+        absent = self.work / 'never-created'
+        cold_absent = json.loads(execute([self.php, self.bridge, 'read', '--app', self.app, '--private-root', absent]))
+        if cold_absent['installation_uuid'] is not None or cold_absent['credentials'] or absent.exists():
+            raise RuntimeError('cold read provisions absent private state')
+        read_cli = self.cli.copy()
+        read_cli[read_cli.index('--private-root') + 1] = absent
+        for read_action in [['config', 'show'], ['plan'], ['status']]:
+            execute(read_cli + read_action)
+        if absent.exists():
+            raise RuntimeError('public read workflow provisions absent private state')
+        rejected = self.work / 'forbidden-runtime-output.json'
+        with rejected.open('wb') as handle:
+            regular_output = subprocess.run([self.php, str(self.bridge), 'read', '--app', str(self.app), '--private-root', str(absent)], stdout=handle, stderr=subprocess.PIPE, env=child_environment())
+        if regular_output.returncode == 0 or rejected.stat().st_size or b'private-pipe-required' not in regular_output.stderr:
+            raise RuntimeError('internal secret envelope permits ordinary file output')
+        # Fresh native process discovers command and actual schedule.
+        settings = {'private_root': str(self.private), 'python': sys.executable, 'full_time': '02:00', 'full_weekdays': '[0,2]', 'local_byte_budget': 2 * 1024**3, 'minimum_free_bytes': 1024**2, 'capture_timeout': 120, 'no_concurrent_ddl_acknowledged': True, 'full_host_assumptions_acknowledged': True}
+        execute([self.php, 'artisan', 'backups:config-set'], cwd=self.app, input=json.dumps(settings).encode())
+        php_alias = self.work / 'php-alias'
+        php_alias.symlink_to(pathlib.Path(self.php).resolve())
+        nonexecutable = self.work / 'not-executable-python'
+        nonexecutable.write_text('#!/usr/bin/python3\n')
+        nonexecutable.chmod(0o600)
+        restricted_policy = str(self.work) + ':' + str(CHECKER.parent) + ':/tmp'
+        # Laravel 13 detects Node package managers in the current directory during Artisan boot.
+        open_basedir_results = json.loads(execute([self.php, '-d', 'open_basedir=' + restricted_policy,
+                                                 CHECKER, self.app, 'open-basedir', php_alias, nonexecutable], cwd=self.app))
+        schedule = execute([self.php, 'artisan', 'schedule:list'], cwd=self.app)
+        if b'paymenter-backups-tick' not in schedule:
+            raise RuntimeError('native lazy tick not discovered')
+        guard = json.loads(execute([self.php, 'artisan', 'backups:guard'], cwd=self.app))
+        cold = json.loads(execute([self.php, self.bridge, 'read', '--app', self.app, '--private-root', self.private]))
+        expected_fp = hashlib.sha256(json.dumps(cold['billing'], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        if cold['database']['name'] != 'paymenter_fixture' or cold['database']['host'] != 'localhost' or cold['database']['socket'] != sock:
+            raise RuntimeError('cold DB_URL parser differs from native connection')
+        before_tls = (self.app / '.env').read_text()
+        (self.app / '.env').write_text(before_tls + 'MYSQL_ATTR_SSL_CA=/fixture/required-ca.pem\n')
+        tls_preflight = subprocess.run([self.php, str(self.bridge), 'read', '--app', str(self.app), '--private-root', str(self.private)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
+        (self.app / '.env').write_text(before_tls)
+        if tls_preflight.returncode == 0 or b'database-tls-unsupported' not in tls_preflight.stderr:
+            raise RuntimeError('native TLS requirement silently downgraded')
+        if guard['fingerprint'] != expected_fp:
+            raise RuntimeError('billing fingerprint mismatch')
+        execute([self.php, self.bridge, 'credentials-write', '--app', self.app, '--private-root', self.private], input=json.dumps(self.creds).encode())
+        # Exercise the native replacement path after the first Save, with encrypted credentials.
+        def private_hashes():
+            return {p: hashlib.sha256(p.read_bytes()).digest() for p in self.private.rglob('*') if p.is_file()}
+        before_upgrade = private_hashes()
+        shutil.copy2(self.args.release, upload)
+        if hashlib.sha256(upload.read_bytes()).hexdigest() != release_sha256:
+            raise RuntimeError('release changed during the drill')
+        upgraded = json.loads(execute([self.php, CHECKER, self.app, 'upload', upload]))
+        if not upgraded['upgraded'] or private_hashes() != before_upgrade:
+            raise RuntimeError('native upgrade did not preserve private state')
+        return visibility, open_basedir_results, release_sha256
+
+    def check_settings(self, db_port):
+        results = json.loads(execute([self.php, CHECKER, self.app, 'check'], timeout=420))
+        results['native_install_and_upgrade'] = True
+        if results.get('sheet_rows') != 'installed':
+            raise RuntimeError('native check did not test the installed Sheet class')
+        # Cached config must be honoured without providers; native URL/TZ
+        # overrides intentionally differ from .env in this fixture.
+        execute([self.php, 'artisan', 'config:cache'], cwd=self.app)
+        cached = json.loads(execute([self.php, self.bridge, 'read', '--app', self.app, '--private-root', self.private]))
+        if cached['framework']['app_url'] != self.native_url or cached['framework']['timezone'] != 'UTC':
+            raise RuntimeError('cold cached native overrides differ')
+        (self.app / 'bootstrap/cache/config.php').unlink()
+        # Reproduce PHP-FPM/container-only DB settings: the fixture .env and
+        # Laravel config cache cannot supply or mask any database field.
+        dotenv_path = self.app / '.env'
+        original_dotenv = dotenv_path.read_text()
+        removed_db_lines = []
+        for line in original_dotenv.splitlines(keepends=True):
+            name = line.split('=', 1)[0].strip()
+            if name.startswith('DB_'):
+                removed_db_lines.append(line)
+        if not removed_db_lines:
+            raise RuntimeError('env-only database fixture found no DB settings to remove')
+        env_directory = self.app / 'var'
+        env_directory.mkdir(exist_ok=True)
+        dotenv_target = env_directory / '.env'
+        dotenv_target.write_text('APP_KEY=' + self.app_key + '\n')
+        dotenv_target.chmod(0o644)
+        if os.geteuid() == 0:
+            os.chown(dotenv_target, 0, 0)
+        dotenv_path.unlink()
+        dotenv_path.symlink_to(dotenv_target)
+        if os.geteuid() == 0:
+            os.chown(dotenv_path, 0, 0, follow_symlinks=False)
+        if not dotenv_path.is_symlink() or dotenv_path.stat().st_mode & 0o777 != 0o644 or dotenv_target.stat().st_size != 60:
+            raise RuntimeError('symlinked minimal .env fixture differs')
+        if os.geteuid() == 0 and (dotenv_path.lstat().st_uid != 0 or dotenv_target.stat().st_uid != 0):
+            raise RuntimeError('symlinked minimal .env fixture ownership differs')
+        if any(line.split('=', 1)[0].strip().startswith('DB_') for line in dotenv_path.read_text().splitlines()):
+            raise RuntimeError('symlinked minimal .env fixture still contains DB settings')
+        config_cache = self.app / 'bootstrap/cache/config.php'
+        config_cache.unlink(missing_ok=True)
+        env_database = {
+            'DB_CONNECTION': 'mariadb', 'DB_HOST': '127.0.0.1', 'DB_PORT': str(db_port),
+            'DB_DATABASE': 'paymenter_fixture', 'DB_USERNAME': 'paymenter_fixture_user',
+            'DB_PASSWORD': 'paymenter-fixture-password', 'DB_PREFIX': '',
+        }
+        try:
+            result = json.loads(execute_env_only_database_parent(
+                [self.php, CHECKER, self.app, 'env-db-save'], env_database, cwd=self.app, timeout=420))
+            if result.get('env_only_mariadb_save') is not True:
+                raise RuntimeError('env-only MariaDB save regression did not complete')
+        finally:
+            dotenv_path.unlink(missing_ok=True)
+            dotenv_target.unlink(missing_ok=True)
+            dotenv_path.write_text(original_dotenv)
+            config_cache.unlink(missing_ok=True)
+        results['env_only_mariadb_save'] = True
+        # Exercise public JSON-stdin credentials and concurrent direct bridge
+        # writers on one encrypted file, without touching host TLS/services.
+        public = guarded_write(self.cli, ['config', 'set'], input=json.dumps({'credentials': self.creds}).encode())
+        if b'CREDENTIAL-CANARY' in public:
+            raise RuntimeError('CLI credential mutation leaked input')
+        # A write after a native previous-key read must migrate the entire
+        # vault to the current key/fingerprint. Rotate back in this fixture
+        # before any normal app startup.
+        import hmac
+        original_env = (self.app / '.env').read_text()
+        rotated_key = 'base64:' + base64.b64encode(os.urandom(32)).decode()
+        (self.app / '.env').write_text(original_env.replace('APP_KEY=' + self.app_key + '\n', 'APP_KEY=' + rotated_key + '\n') + 'APP_PREVIOUS_KEYS=' + self.app_key + '\n')
+        try:
+            guarded_write(self.cli, ['config', 'set'], input=json.dumps({'credentials': self.creds}).encode())
+            rotated = json.loads(execute([self.php, self.bridge, 'read', '--app', self.app, '--private-root', self.private]))
+            # The Save leaves exactly one key file, the one its row names.
+            [stored_file] = self.private.glob('credentials*.json')
+            stored = json.loads(stored_file.read_text())
+            expected_key_fp = hmac.new(base64.b64decode(rotated_key[7:]), ('paymenter-backups-key-v1:' + stored['installation_uuid']).encode(), hashlib.sha256).hexdigest()
+            if rotated['credentials'] != self.creds or stored['key_fingerprint'] != expected_key_fp:
+                raise RuntimeError('previous-key write did not migrate the vault')
+        finally:
+            (self.app / '.env').write_text(original_env + 'APP_PREVIOUS_KEYS=' + rotated_key + '\n')
+            execute([self.php, self.bridge, 'credentials-write', '--app', self.app, '--private-root', self.private], input=json.dumps(self.creds).encode())
+            (self.app / '.env').write_text(original_env)
+        results['previous_key_write_migrates_vault'] = True
+        # Both subprocesses are blocked on the same native flock.
+        concurrent_s3 = dict(self.creds, session_token='CONCURRENT-S3-CREDENTIAL-CANARY')
+        import fcntl
+        with (self.private / 'credentials.lock').open('r+b') as credential_lock:
+            fcntl.flock(credential_lock, fcntl.LOCK_EX)
+            children = []
+            for _ in range(2):
+                child = subprocess.Popen([self.php, str(self.bridge), 'credentials-write', '--app', str(self.app), '--private-root', str(self.private)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
+                child.stdin.write(json.dumps(concurrent_s3).encode())
+                child.stdin.close()
+                child.stdin = None
+                children.append(child)
+            time.sleep(0.2)
+            if any(child.poll() is not None for child in children):
+                raise RuntimeError('credential writer bypasses shared lock')
+            fcntl.flock(credential_lock, fcntl.LOCK_UN)
+            for child in children:
+                output, error = child.communicate(timeout=30)
+                if child.returncode or b'CREDENTIAL-CANARY' in output + error:
+                    raise RuntimeError('concurrent credential writer failed')
+        merged = json.loads(execute([self.php, self.bridge, 'read', '--app', self.app, '--private-root', self.private]))
+        if merged['credentials'] != concurrent_s3:
+            raise RuntimeError('concurrent writer lost the S3 keys')
+        public = execute(self.cli + ['config', 'show'])
+        if b'CREDENTIAL-CANARY' in public:
+            raise RuntimeError('CLI credential display leaked input')
+        results['credential_writer_serialized'] = True
+        execute(self.cli + ['config', 'show'])
+        execute(self.cli + ['schedule', 'show'])
+        guarded_write(self.cli, ['config', 'set'], input=json.dumps({'settings': {'retention_keep_full': 5, 'retention_keep_database': 25}}).encode())
+        # This is the installed CLI's real config.lock/tick.lock path. The
+        # audited Artisan write must not recursively run init under tick.lock.
+        persisted_config = json.loads(execute(self.cli + ['config', 'show']))['settings']
+        if persisted_config['retention_keep_full'] != 5 or persisted_config['retention_keep_database'] != 25:
+            raise RuntimeError('installed CLI config-set under tick.lock did not persist')
+        if not (self.private / 'schedule.json').is_file() or not (self.private / 'policy.json').is_file():
+            raise RuntimeError('installed CLI config-set did not publish policy and schedule state')
+        results['installed_cli_config_set_under_tick_lock'] = True
+        # Direct Artisan use keeps its normal init/update behavior.
+        advisory_path = self.private / 'configuration-advisory.json'
+        advisory_before = advisory_path.stat()
+        execute([self.php, 'artisan', 'backups:guard'], cwd=self.app)
+        execute([self.php, 'artisan', 'backups:config-set'], cwd=self.app, input=json.dumps({'retention_keep_full': '5', 'retention_keep_database': '25'}).encode())
+        advisory_after = advisory_path.stat()
+        if (advisory_before.st_ino, advisory_before.st_mtime_ns) == (advisory_after.st_ino, advisory_after.st_mtime_ns):
+            raise RuntimeError('direct Artisan config-set skipped normal update behavior')
+        advisory = json.loads((self.private / 'configuration-advisory.json').read_text())
+        if not advisory.get('valid'):
+            raise RuntimeError('direct Artisan config-set no longer initializes and validates')
+        results['direct_artisan_config_set_initializes'] = True
+        return results
+
+    def check_schedules(self):
+        lock = self.work / 'scheduler.lock'
+        lock.touch(mode=0o600)
+        fakebin = self.work / 'fixture-bin'
+        fakebin.mkdir(mode=0o700)
+        cron = fakebin / 'crontab'
+        cron.write_text('#!/bin/sh\ncat <<\'CRON\'\n* * * * * flock -n ' + str(lock) + ' ' + self.php + ' ' + str(self.app / 'artisan') + ' schedule:run\nCRON\n')
+        cron.chmod(0o700)
+        systemctl = fakebin / 'systemctl'
+        systemctl.write_text('#!/bin/sh\nprintf \'[]\\n\'\n')
+        systemctl.chmod(0o700)
+        execute([self.php, 'artisan', 'backups:guard'], cwd=self.app)
+        execute([self.php, 'artisan', 'backups:config-set'], cwd=self.app, input=json.dumps({'job_lock_paths': json.dumps([str(lock)])}).encode())
+        # Adapter envelope instrumentation is confined to this fixture. The
+        # production bridge has no configurable crontab override.
+        fixture_bridge = self.work / 'fixture-bridge.php'
+        fixture_bridge.write_text(launcher_bridge_source(self.bridge, cron, systemctl))
+        capture_cli = self.cli[:]
+        capture_cli[capture_cli.index('--bridge') + 1] = fixture_bridge
+        execution_env = child_environment({'PATH': str(fakebin) + ':' + child_environment()['PATH']})
+        if self.args.slow_step_delay:
+            print('Fixture slow step: delaying schedule writes for ' + str(self.args.slow_step_delay) + ' seconds', file=sys.stderr, flush=True)
+            time.sleep(self.args.slow_step_delay)
+            earlier_guard = json.loads((self.private / 'billing-guard.json').read_text())
+            print('Fixture slow step: earlier billing guard age is ' + str(round(time.time() - earlier_guard['generated_at'], 1)) +
+                  ' seconds', file=sys.stderr, flush=True)
+        # Commission only the disposable fixture: real tick/observer receipts, fake host inventory.
+        # Tick as Paymenter's scheduled event does; readiness ignores manual ticks.
+        execute(capture_cli + ['tick', '--execute', '--scheduled'])
+        execute([self.php, 'artisan', 'backups:observe'], cwd=self.app)
+        for kind in ('full', 'database'):
+            guarded_write(capture_cli, ['schedule', 'set', '--kind', kind], input=json.dumps({'frequency': 'weekly', 'time': '02:30', 'weekdays': [0, 2], 'timezone': 'UTC'}).encode())
+            guarded_write(capture_cli, ['schedule', 'enable', '--kind', kind])
+            guarded_write(capture_cli, ['schedule', 'disable', '--kind', kind])
+            written = json.loads(execute(self.cli + ['schedule', 'show', '--kind', kind]))['schedules'][kind]
+            if written['schedule'] != 'off' or written['weekdays'] != [0, 2] or written['time'] != '02:30':
+                raise RuntimeError('native CLI schedule write did not persist for ' + kind)
+        execute(self.cli + ['plan'])
+        # Use one UTC minute throughout; retry if slow commands cross it.
+        for _ in range(3):
+            billing_now = time.time()
+            seconds_left = 60 - billing_now % 60
+            if seconds_left < 15:
+                time.sleep(seconds_left)
+                billing_now = time.time()
+            minute_start = int(billing_now) // 60 * 60
+            execute([self.php, CHECKER, self.app, 'billing', time.strftime('%H:%M', time.gmtime(minute_start))])
+            current_guard = json.loads(execute([self.php, 'artisan', 'backups:guard'], cwd=self.app))
+            current_plan = json.loads(execute(self.cli + ['plan']))
+            if time.time() >= minute_start + 60:
+                continue
+            if minute_start not in current_guard['instants']:
+                raise RuntimeError('billing guard omits current minute')
+            if 'billing-window-protected' not in current_plan['admission_errors']:
+                raise RuntimeError('current billing minute admits full hold')
+            break
+        else:
+            raise RuntimeError('billing minute check repeatedly crossed minute boundary')
+        # Keep the disposable app's real native billing time away from
+        # this drill. The current-minute refusal above stays exercised.
+        fixture_billing_time = time.strftime('%H:%M', time.gmtime(time.time() + 12 * 3600))
+        execute([self.php, CHECKER, self.app, 'billing', fixture_billing_time])
+        execute([self.php, 'artisan', 'backups:guard'], cwd=self.app)
+        return capture_cli, execution_env
+
+    def capture(self, capture_cli, execution_env):
+        request = urllib.request.Request(self.native_url + '/paymenter/update', data=b'{}', headers={'Content-Type': 'application/json'})
+        try:
+            fixture_http().open(request, timeout=5)
+            raise RuntimeError('native Livewire request missing CSRF accepted')
+        except urllib.error.HTTPError as error:
+            if error.code != 419:
+                raise RuntimeError('unexpected native CSRF response: ' + str(error.code))
+        # Incompressible fixture data makes the encrypted drill exercise
+        # a real large generation rather than only small SQL documents.
+        large_payload = self.app / 'isolated-restore-payload.bin'
+        with large_payload.open('wb') as output:
+            for _ in range(200):
+                output.write(os.urandom(1024**2))
+        large_payload.chmod(0o600)
+        large_payload_sha256 = hashlib.sha256(large_payload.read_bytes()).hexdigest()
+        guarded_write(capture_cli, ['run', '--execute', '--mode', 'full-quiesced'], env=execution_env, timeout=300)
+        runs = list((self.private / 'runs').glob('*/journal.json'))
+        journals = [json.loads(path.read_text()) for path in runs]
+        successful = [journal for journal in journals if journal.get('local_complete')]
+        if len(successful) != 1:
+            raise RuntimeError('full native checkpoint incomplete: ' + str(journals))
+        return successful[0], large_payload_sha256
+
+    def check_export(self, run):
+        forbidden_export = self.work / 'additional-site-public' / 'forbidden-recovery-kit'
+        denied_export = subprocess.run(self.cli + ['export', run['run_id'], '--output', str(forbidden_export)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
+        if denied_export.returncode == 0 or forbidden_export.exists():
+            raise RuntimeError('offline export ignores native GUI document-root policy')
+        inspected = execute(self.cli + ['verify', run['run_id'], '--show'])
+        fake_auth_hash = hashlib.sha1(hashlib.sha1(b'paymenter-fixture-password').digest()).hexdigest().upper().encode()
+        if fake_auth_hash in inspected or b'paymenter-fixture-password' in inspected:
+            raise RuntimeError('native manifest leaks SHOW GRANTS authentication hash')
+
+    def encrypted_restore(self, run, sock, large_payload_sha256):
+        encrypted_restore = json.loads(execute([sys.executable, '-I', ROOT / 'tools/native_encrypted_restore.py',
+            '--work', self.work, '--php', self.php, '--run', run['run_id'],
+            '--gpg-writer', self.args.gpg_writer, '--gpg-reader', self.args.gpg_reader], timeout=600))
+        archive = pathlib.Path(encrypted_restore['restore_archive'])
+        payload = self.work / 'restored-payload'
+        payload.mkdir()
+        with tarfile.open(archive) as backup:
+            backup.extractall(payload)
+        restored = self.work / 'restored-app'
+        restored.mkdir()
+        with tarfile.open(payload / 'app.tar') as files:
+            files.extractall(restored)
+        if not (restored / 'artisan').exists():
+            # Preserve the artifact's documented root name when present.
+            candidates = list(restored.glob('*/artisan'))
+            if len(candidates) != 1:
+                raise RuntimeError('unexpected full app archive layout')
+            restored = candidates[0].parent
+        # Runtime contents are deliberately excluded from online captures.
+        # The archive must supply empty directories before Laravel can boot.
+        for relative in ('storage/logs', 'storage/framework/cache', 'storage/framework/cache/data',
+                         'storage/framework/sessions', 'storage/framework/views', 'storage/debugbar'):
+            directory = restored / relative
+            if not directory.is_dir() or any(path.is_file() for path in directory.rglob('*')):
+                raise RuntimeError('restored runtime directory is missing or not empty: ' + relative)
+        if hashlib.sha256((restored / 'isolated-restore-payload.bin').read_bytes()).hexdigest() != large_payload_sha256:
+            raise RuntimeError('large encrypted restore payload differs')
+        execute(['mariadb', '--no-defaults', '--socket=' + require_maria_socket_path(sock), '-uroot', 'paymenter_restore'], input=(payload / 'database.sql').read_bytes())
+        restored_env = (restored / '.env').read_text().replace('DB_DATABASE=deliberately_unused_database', 'DB_DATABASE=paymenter_restore').replace('/paymenter_fixture?', '/paymenter_restore?')
+        if 'APP_KEY=' + self.app_key not in restored_env:
+            raise RuntimeError('APP_KEY not preserved in archive')
+        restored_port = port()
+        restored_env = restored_env.replace(self.app_url, 'http://127.0.0.1:' + str(restored_port))
+        (restored / '.env').write_text(restored_env)
+        restored_private = self.work / 'restored-private'
+        restored_private.mkdir(mode=0o700)
+        execute([self.php, CHECKER, restored, 'restore-prepare', 'http://127.0.0.1:' + str(restored_port), restored_private])
+        restored_results = json.loads(execute([self.php, CHECKER, restored, 'restore']))
+        status = execute([self.php, 'artisan', 'migrate:status'], cwd=restored)
+        if b'Pending' in status:
+            raise RuntimeError('restored native migration pending')
+        with http_server(restored, self.php, restored_port, self.work):
+            login = fixture_http().open('http://127.0.0.1:' + str(restored_port) + '/login', timeout=10).read()
+            if b'password' not in login.lower():
+                raise RuntimeError('restored native login missing')
+        return encrypted_restore, restored_results, archive
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--release', required=True)
@@ -388,385 +788,52 @@ def main():
     previous_environment = {key: os.environ.get(key) for key in hostile}
     os.environ.update(hostile)
     try:
-        stock = pathlib.Path(args.archive).resolve() if args.archive else workbase / ARCHIVE
-        app = fetch(work / 'app', stock)
-        original = hashes(app)
-        installed_tests(app, args.php, args.all_tests)
-        private = work / 'private'
-        private.mkdir(mode=0o700)
-        with maria(work) as (sock, db_port):
-            sock = require_maria_socket_path(sock)
-            execute(['mariadb', '--no-defaults', '--socket=' + sock, '-uroot', '-e', "CREATE DATABASE paymenter_fixture; CREATE DATABASE paymenter_restore; CREATE USER 'paymenter_fixture_user'@'localhost' IDENTIFIED BY 'paymenter-fixture-password'; CREATE USER 'paymenter_fixture_user'@'127.0.0.1' IDENTIFIED BY 'paymenter-fixture-password'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'127.0.0.1'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_restore.* TO 'paymenter_fixture_user'@'localhost';"])
-            sys.path.insert(0, str(ROOT / 'tests/integration'))
-            from database_visibility import check_visibility
-            visibility = check_visibility(work, sock)
-            http_port = port()
-            native_url = 'http://127.0.0.1:' + str(http_port)
-            app_key = 'base64:' + base64.b64encode(os.urandom(32)).decode()
-            env = {'APP_NAME': 'Fixture', 'APP_ENV': 'local', 'APP_KEY': app_key, 'APP_DEBUG': 'false', 'APP_URL': 'http://127.0.0.1:1', 'APP_TIMEZONE': 'America/New_York', 'APP_MAINTENANCE_DRIVER': 'file', 'DB_CONNECTION': 'mysql', 'DB_SOCKET': sock, 'DB_HOST': 'deliberately-unused.invalid', 'DB_DATABASE': 'deliberately_unused_database', 'DB_URL': 'mysql://paymenter_fixture_user:paymenter-fixture-password@localhost/paymenter_fixture?' + urllib.parse.urlencode({'unix_socket': sock}), 'DB_USERNAME': 'root', 'DB_PASSWORD': '', 'DB_COLLATION': 'utf8mb4_unicode_ci', 'CACHE_STORE': 'file', 'QUEUE_CONNECTION': 'sync', 'SESSION_DRIVER': 'file', 'FILESYSTEM_DISK': 'local', 'MAIL_MAILER': 'log', 'TELEMETRY_ENABLED': 'false'}
-            # Direct removal precedes the first Laravel bootstrap.
-            for cached in (app / 'bootstrap/cache').glob('*.php'):
-                if cached.name not in ('packages.php', 'services.php'):
-                    cached.unlink()
-            (app / '.env').write_text(''.join(key + '=' + value + '\n' for key, value in env.items()))
-            execute([args.php, 'artisan', 'migrate', '--force', '--seed'], cwd=app)
-            execute([args.php, 'artisan', 'passport:keys', '--force'], cwd=app)
-            checker = ROOT / 'tests/integration/native_checks.php'
-            execute([args.php, checker, app, 'seed', native_url])
-            upload = work / 'native-upload.zip'
-            shutil.copy2(args.release, upload)
-            # Record the bytes actually consumed by native installation, even
-            # if a developer rebuilds the original release path during the drill.
-            release_sha256 = hashlib.sha256(upload.read_bytes()).hexdigest()
-            installed = json.loads(execute([args.php, checker, app, 'upload', upload]))
-            sys.path.insert(0, str(ROOT / 'src'))
-            from paymenter_backups import __version__
-            if installed['upgraded'] or installed['version'] != __version__:
-                raise RuntimeError('fresh installation did not match the engine version')
-            # Cold and public read-only workflows must leave an absent root absent.
-            bridge = app / 'extensions/Others/Backups/bridge.php'
-            absent = work / 'never-created'
-            cold_absent = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', absent]))
-            if cold_absent['installation_uuid'] is not None or cold_absent['credentials'] or absent.exists():
-                raise RuntimeError('cold read provisions absent private state')
-            read_cli = [sys.executable, '-I', '-B', app / 'extensions/Others/Backups/runtime/cli.py', '--app', app, '--private-root', absent, '--bridge', bridge, '--php', args.php]
-            for read_action in [['config', 'show'], ['plan'], ['status']]:
-                execute(read_cli + read_action)
-            if absent.exists():
-                raise RuntimeError('public read workflow provisions absent private state')
-            rejected = work / 'forbidden-runtime-output.json'
-            with rejected.open('wb') as handle:
-                regular_output = subprocess.run([args.php, str(bridge), 'read', '--app', str(app), '--private-root', str(absent)], stdout=handle, stderr=subprocess.PIPE, env=child_environment())
-            if regular_output.returncode == 0 or rejected.stat().st_size or b'private-pipe-required' not in regular_output.stderr:
-                raise RuntimeError('internal secret envelope permits ordinary file output')
-            # Fresh native process discovers command and actual schedule.
-            settings = {'private_root': str(private), 'python': sys.executable, 'full_time': '02:00', 'full_weekdays': '[0,2]', 'local_byte_budget': 2 * 1024**3, 'minimum_free_bytes': 1024**2, 'capture_timeout': 120, 'no_concurrent_ddl_acknowledged': True, 'full_host_assumptions_acknowledged': True}
-            execute([args.php, 'artisan', 'backups:config-set'], cwd=app, input=json.dumps(settings).encode())
-            php_alias = work / 'php-alias'
-            php_alias.symlink_to(pathlib.Path(args.php).resolve())
-            nonexecutable = work / 'not-executable-python'
-            nonexecutable.write_text('#!/usr/bin/python3\n')
-            nonexecutable.chmod(0o600)
-            restricted_policy = str(work) + ':' + str(checker.parent) + ':/tmp'
-            # Laravel 13 detects Node package managers in the current directory during Artisan boot.
-            open_basedir_results = json.loads(execute([args.php, '-d', 'open_basedir=' + restricted_policy,
-                                                     checker, app, 'open-basedir', php_alias, nonexecutable], cwd=app))
-            schedule = execute([args.php, 'artisan', 'schedule:list'], cwd=app)
-            if b'paymenter-backups-tick' not in schedule:
-                raise RuntimeError('native lazy tick not discovered')
-            guard = json.loads(execute([args.php, 'artisan', 'backups:guard'], cwd=app))
-            bridge = app / 'extensions/Others/Backups/bridge.php'
-            cold = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-            expected_fp = hashlib.sha256(json.dumps(cold['billing'], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-            if cold['database']['name'] != 'paymenter_fixture' or cold['database']['host'] != 'localhost' or cold['database']['socket'] != sock:
-                raise RuntimeError('cold DB_URL parser differs from native connection')
-            before_tls = (app / '.env').read_text()
-            (app / '.env').write_text(before_tls + 'MYSQL_ATTR_SSL_CA=/fixture/required-ca.pem\n')
-            tls_preflight = subprocess.run([args.php, str(bridge), 'read', '--app', str(app), '--private-root', str(private)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
-            (app / '.env').write_text(before_tls)
-            if tls_preflight.returncode == 0 or b'database-tls-unsupported' not in tls_preflight.stderr:
-                raise RuntimeError('native TLS requirement silently downgraded')
-            if guard['fingerprint'] != expected_fp:
-                raise RuntimeError('billing fingerprint mismatch')
-            creds = {'access_key': 'ACCESS-CREDENTIAL-CANARY', 'secret_key': 'SECRET-CREDENTIAL-CANARY', 'session_token': 'TOKEN-CREDENTIAL-CANARY'}
-            execute([args.php, bridge, 'credentials-write', '--app', app, '--private-root', private], input=json.dumps(creds).encode())
-            # Exercise the native replacement path after the first Save, with encrypted credentials.
-            def private_hashes():
-                return {p: hashlib.sha256(p.read_bytes()).digest() for p in private.rglob('*') if p.is_file()}
-            before_upgrade = private_hashes()
-            shutil.copy2(args.release, upload)
-            if hashlib.sha256(upload.read_bytes()).hexdigest() != release_sha256:
-                raise RuntimeError('release changed during the drill')
-            upgraded = json.loads(execute([args.php, checker, app, 'upload', upload]))
-            if not upgraded['upgraded'] or private_hashes() != before_upgrade:
-                raise RuntimeError('native upgrade did not preserve private state')
-            results = json.loads(execute([args.php, checker, app, 'check'], timeout=420))
-            results['native_install_and_upgrade'] = True
-            if results.get('sheet_rows') != 'installed':
-                raise RuntimeError('native check did not test the installed Sheet class')
-            # Cached config must be honoured without providers; native URL/TZ
-            # overrides intentionally differ from .env in this fixture.
-            execute([args.php, 'artisan', 'config:cache'], cwd=app)
-            cached = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-            if cached['framework']['app_url'] != native_url or cached['framework']['timezone'] != 'UTC':
-                raise RuntimeError('cold cached native overrides differ')
-            (app / 'bootstrap/cache/config.php').unlink()
-            cli = [sys.executable, '-I', '-B', app / 'extensions/Others/Backups/runtime/cli.py', '--app', app, '--private-root', private, '--bridge', bridge, '--php', args.php]
-            # Reproduce PHP-FPM/container-only DB settings: the fixture .env and
-            # Laravel config cache cannot supply or mask any database field.
-            dotenv_path = app / '.env'
-            original_dotenv = dotenv_path.read_text()
-            removed_db_lines = []
-            for line in original_dotenv.splitlines(keepends=True):
-                name = line.split('=', 1)[0].strip()
-                if name.startswith('DB_'):
-                    removed_db_lines.append(line)
-            if not removed_db_lines:
-                raise RuntimeError('env-only database fixture found no DB settings to remove')
-            env_directory = app / 'var'
-            env_directory.mkdir(exist_ok=True)
-            dotenv_target = env_directory / '.env'
-            dotenv_target.write_text('APP_KEY=' + app_key + '\n')
-            dotenv_target.chmod(0o644)
-            if os.geteuid() == 0:
-                os.chown(dotenv_target, 0, 0)
-            dotenv_path.unlink()
-            dotenv_path.symlink_to(dotenv_target)
-            if os.geteuid() == 0:
-                os.chown(dotenv_path, 0, 0, follow_symlinks=False)
-            if not dotenv_path.is_symlink() or dotenv_path.stat().st_mode & 0o777 != 0o644 or dotenv_target.stat().st_size != 60:
-                raise RuntimeError('symlinked minimal .env fixture differs')
-            if os.geteuid() == 0 and (dotenv_path.lstat().st_uid != 0 or dotenv_target.stat().st_uid != 0):
-                raise RuntimeError('symlinked minimal .env fixture ownership differs')
-            if any(line.split('=', 1)[0].strip().startswith('DB_') for line in dotenv_path.read_text().splitlines()):
-                raise RuntimeError('symlinked minimal .env fixture still contains DB settings')
-            config_cache = app / 'bootstrap/cache/config.php'
-            config_cache.unlink(missing_ok=True)
-            env_database = {
-                'DB_CONNECTION': 'mariadb', 'DB_HOST': '127.0.0.1', 'DB_PORT': str(db_port),
-                'DB_DATABASE': 'paymenter_fixture', 'DB_USERNAME': 'paymenter_fixture_user',
-                'DB_PASSWORD': 'paymenter-fixture-password', 'DB_PREFIX': '',
-            }
-            try:
-                result = json.loads(execute_env_only_database_parent(
-                    [args.php, checker, app, 'env-db-save'], env_database, cwd=app, timeout=420))
-                if result.get('env_only_mariadb_save') is not True:
-                    raise RuntimeError('env-only MariaDB save regression did not complete')
-            finally:
-                dotenv_path.unlink(missing_ok=True)
-                dotenv_target.unlink(missing_ok=True)
-                dotenv_path.write_text(original_dotenv)
-                config_cache.unlink(missing_ok=True)
-            results['env_only_mariadb_save'] = True
-            # Exercise public JSON-stdin credentials and concurrent direct bridge
-            # writers on one encrypted file, without touching host TLS/services.
-            public = guarded_write(cli, ['config', 'set'], input=json.dumps({'credentials': creds}).encode())
-            if b'CREDENTIAL-CANARY' in public:
-                raise RuntimeError('CLI credential mutation leaked input')
-            # A write after a native previous-key read must migrate the entire
-            # vault to the current key/fingerprint. Rotate back in this fixture
-            # before any normal app startup.
-            import hmac
-            original_env = (app / '.env').read_text()
-            rotated_key = 'base64:' + base64.b64encode(os.urandom(32)).decode()
-            (app / '.env').write_text(original_env.replace('APP_KEY=' + app_key + '\n', 'APP_KEY=' + rotated_key + '\n') + 'APP_PREVIOUS_KEYS=' + app_key + '\n')
-            try:
-                guarded_write(cli, ['config', 'set'], input=json.dumps({'credentials': creds}).encode())
-                rotated = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-                # The Save leaves exactly one key file, the one its row names.
-                [stored_file] = private.glob('credentials*.json')
-                stored = json.loads(stored_file.read_text())
-                expected_key_fp = hmac.new(base64.b64decode(rotated_key[7:]), ('paymenter-backups-key-v1:' + stored['installation_uuid']).encode(), hashlib.sha256).hexdigest()
-                if rotated['credentials'] != creds or stored['key_fingerprint'] != expected_key_fp:
-                    raise RuntimeError('previous-key write did not migrate the vault')
-            finally:
-                (app / '.env').write_text(original_env + 'APP_PREVIOUS_KEYS=' + rotated_key + '\n')
-                execute([args.php, bridge, 'credentials-write', '--app', app, '--private-root', private], input=json.dumps(creds).encode())
-                (app / '.env').write_text(original_env)
-            results['previous_key_write_migrates_vault'] = True
-            # Both subprocesses are blocked on the same native flock.
-            concurrent_s3 = dict(creds, session_token='CONCURRENT-S3-CREDENTIAL-CANARY')
-            import fcntl
-            with (private / 'credentials.lock').open('r+b') as credential_lock:
-                fcntl.flock(credential_lock, fcntl.LOCK_EX)
-                children = []
-                for _ in range(2):
-                    child = subprocess.Popen([args.php, str(bridge), 'credentials-write', '--app', str(app), '--private-root', str(private)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
-                    child.stdin.write(json.dumps(concurrent_s3).encode())
-                    child.stdin.close()
-                    child.stdin = None
-                    children.append(child)
-                time.sleep(0.2)
-                if any(child.poll() is not None for child in children):
-                    raise RuntimeError('credential writer bypasses shared lock')
-                fcntl.flock(credential_lock, fcntl.LOCK_UN)
-                for child in children:
-                    output, error = child.communicate(timeout=30)
-                    if child.returncode or b'CREDENTIAL-CANARY' in output + error:
-                        raise RuntimeError('concurrent credential writer failed')
-            merged = json.loads(execute([args.php, bridge, 'read', '--app', app, '--private-root', private]))
-            if merged['credentials'] != concurrent_s3:
-                raise RuntimeError('concurrent writer lost the S3 keys')
-            public = execute(cli + ['config', 'show'])
-            if b'CREDENTIAL-CANARY' in public:
-                raise RuntimeError('CLI credential display leaked input')
-            results['credential_writer_serialized'] = True
-            execute(cli + ['config', 'show'])
-            execute(cli + ['schedule', 'show'])
-            guarded_write(cli, ['config', 'set'], input=json.dumps({'settings': {'retention_keep_full': 5, 'retention_keep_database': 25}}).encode())
-            # This is the installed CLI's real config.lock/tick.lock path. The
-            # audited Artisan write must not recursively run init under tick.lock.
-            persisted_config = json.loads(execute(cli + ['config', 'show']))['settings']
-            if persisted_config['retention_keep_full'] != 5 or persisted_config['retention_keep_database'] != 25:
-                raise RuntimeError('installed CLI config-set under tick.lock did not persist')
-            if not (private / 'schedule.json').is_file() or not (private / 'policy.json').is_file():
-                raise RuntimeError('installed CLI config-set did not publish policy and schedule state')
-            results['installed_cli_config_set_under_tick_lock'] = True
-            # Direct Artisan use keeps its normal init/update behavior.
-            advisory_path = private / 'configuration-advisory.json'
-            advisory_before = advisory_path.stat()
-            execute([args.php, 'artisan', 'backups:guard'], cwd=app)
-            execute([args.php, 'artisan', 'backups:config-set'], cwd=app, input=json.dumps({'retention_keep_full': '5', 'retention_keep_database': '25'}).encode())
-            advisory_after = advisory_path.stat()
-            if (advisory_before.st_ino, advisory_before.st_mtime_ns) == (advisory_after.st_ino, advisory_after.st_mtime_ns):
-                raise RuntimeError('direct Artisan config-set skipped normal update behavior')
-            advisory = json.loads((private / 'configuration-advisory.json').read_text())
-            if not advisory.get('valid'):
-                raise RuntimeError('direct Artisan config-set no longer initializes and validates')
-            results['direct_artisan_config_set_initializes'] = True
-            lock = work / 'scheduler.lock'
-            lock.touch(mode=0o600)
-            fakebin = work / 'fixture-bin'
-            fakebin.mkdir(mode=0o700)
-            cron = fakebin / 'crontab'
-            cron.write_text('#!/bin/sh\ncat <<\'CRON\'\n* * * * * flock -n ' + str(lock) + ' ' + args.php + ' ' + str(app / 'artisan') + ' schedule:run\nCRON\n')
-            cron.chmod(0o700)
-            systemctl = fakebin / 'systemctl'
-            systemctl.write_text('#!/bin/sh\nprintf \'[]\\n\'\n')
-            systemctl.chmod(0o700)
-            execute([args.php, 'artisan', 'backups:guard'], cwd=app)
-            execute([args.php, 'artisan', 'backups:config-set'], cwd=app, input=json.dumps({'job_lock_paths': json.dumps([str(lock)])}).encode())
-            # Adapter envelope instrumentation is confined to this fixture. The
-            # production bridge has no configurable crontab override.
-            fixture_bridge = work / 'fixture-bridge.php'
-            fixture_bridge.write_text(launcher_bridge_source(bridge, cron, systemctl))
-            capture_cli = cli[:]
-            capture_cli[capture_cli.index('--bridge') + 1] = fixture_bridge
-            execution_env = child_environment({'PATH': str(fakebin) + ':' + child_environment()['PATH']})
-            if args.slow_step_delay:
-                print('Fixture slow step: delaying schedule writes for ' + str(args.slow_step_delay) + ' seconds', file=sys.stderr, flush=True)
-                time.sleep(args.slow_step_delay)
-                earlier_guard = json.loads((private / 'billing-guard.json').read_text())
-                print('Fixture slow step: earlier billing guard age is ' + str(round(time.time() - earlier_guard['generated_at'], 1)) +
-                      ' seconds', file=sys.stderr, flush=True)
-            # Commission only the disposable fixture: real tick/observer receipts, fake host inventory.
-            # Tick as Paymenter's scheduled event does; readiness ignores manual ticks.
-            execute(capture_cli + ['tick', '--execute', '--scheduled'])
-            execute([args.php, 'artisan', 'backups:observe'], cwd=app)
-            for kind in ('full', 'database'):
-                guarded_write(capture_cli, ['schedule', 'set', '--kind', kind], input=json.dumps({'frequency': 'weekly', 'time': '02:30', 'weekdays': [0, 2], 'timezone': 'UTC'}).encode())
-                guarded_write(capture_cli, ['schedule', 'enable', '--kind', kind])
-                guarded_write(capture_cli, ['schedule', 'disable', '--kind', kind])
-                written = json.loads(execute(cli + ['schedule', 'show', '--kind', kind]))['schedules'][kind]
-                if written['schedule'] != 'off' or written['weekdays'] != [0, 2] or written['time'] != '02:30':
-                    raise RuntimeError('native CLI schedule write did not persist for ' + kind)
-            execute(cli + ['plan'])
-            # Use one UTC minute throughout; retry if slow commands cross it.
-            for _ in range(3):
-                billing_now = time.time()
-                seconds_left = 60 - billing_now % 60
-                if seconds_left < 15:
-                    time.sleep(seconds_left)
-                    billing_now = time.time()
-                minute_start = int(billing_now) // 60 * 60
-                execute([args.php, checker, app, 'billing', time.strftime('%H:%M', time.gmtime(minute_start))])
-                current_guard = json.loads(execute([args.php, 'artisan', 'backups:guard'], cwd=app))
-                current_plan = json.loads(execute(cli + ['plan']))
-                if time.time() >= minute_start + 60:
-                    continue
-                if minute_start not in current_guard['instants']:
-                    raise RuntimeError('billing guard omits current minute')
-                if 'billing-window-protected' not in current_plan['admission_errors']:
-                    raise RuntimeError('current billing minute admits full hold')
-                break
-            else:
-                raise RuntimeError('billing minute check repeatedly crossed minute boundary')
-            # Keep the disposable app's real native billing time away from
-            # this drill. The current-minute refusal above stays exercised.
-            fixture_billing_time = time.strftime('%H:%M', time.gmtime(time.time() + 12 * 3600))
-            execute([args.php, checker, app, 'billing', fixture_billing_time])
-            execute([args.php, 'artisan', 'backups:guard'], cwd=app)
-            if hashes(app) != original:
-                raise RuntimeError('native application source/Composer changed')
+        with step('Prepare stock app'):
+            stock = pathlib.Path(args.archive).resolve() if args.archive else workbase / ARCHIVE
+            app = fetch(work / 'app', stock)
+            original = hashes(app)
+        with step('Installed tests'):
+            installed_tests(app, args.php, args.all_tests)
+        with contextlib.ExitStack() as stack:
+            with step('Install and upgrade'):
+                sock, db_port = stack.enter_context(maria(work))
+                drill = NativeDrill(args, work, app)
+                visibility, open_basedir_results, release_sha256 = drill.install(sock)
+            with step('Settings checks'):
+                results = drill.check_settings(db_port)
+            with step('Schedule and billing checks'):
+                capture_cli, execution_env = drill.check_schedules()
+                if hashes(app) != original:
+                    raise RuntimeError('native application source/Composer changed')
             if args.skip_restore:
                 print(json.dumps({'database_visibility': visibility, 'adapter_checks': results, 'restore': 'explicitly skipped', 'fixture': str(work)}))
                 return
-            with http_server(app, args.php, http_port, work):
-                request = urllib.request.Request(native_url + '/paymenter/update', data=b'{}', headers={'Content-Type': 'application/json'})
-                try:
-                    fixture_http().open(request, timeout=5)
-                    raise RuntimeError('native Livewire request missing CSRF accepted')
-                except urllib.error.HTTPError as error:
-                    if error.code != 419:
-                        raise RuntimeError('unexpected native CSRF response: ' + str(error.code))
-                # Incompressible fixture data makes the encrypted drill exercise
-                # a real large generation rather than only small SQL documents.
-                large_payload = app / 'isolated-restore-payload.bin'
-                with large_payload.open('wb') as output:
-                    for _ in range(200):
-                        output.write(os.urandom(1024**2))
-                large_payload.chmod(0o600)
-                large_payload_sha256 = hashlib.sha256(large_payload.read_bytes()).hexdigest()
-                guarded_write(capture_cli, ['run', '--execute', '--mode', 'full-quiesced'], env=execution_env, timeout=300)
-                runs = list((private / 'runs').glob('*/journal.json'))
-                journals = [json.loads(path.read_text()) for path in runs]
-                successful = [journal for journal in journals if journal.get('local_complete')]
-                if len(successful) != 1:
-                    raise RuntimeError('full native checkpoint incomplete: ' + str(journals))
-                run = successful[0]
-                # Database captures now need the same real fixture launcher proof as full capture.
-                results['admin_history'] = admin_history(args, app, checker, capture_cli, private, run, native_url, work)
-            forbidden_export = work / 'additional-site-public' / 'forbidden-recovery-kit'
-            denied_export = subprocess.run(cli + ['export', run['run_id'], '--output', str(forbidden_export)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
-            if denied_export.returncode == 0 or forbidden_export.exists():
-                raise RuntimeError('offline export ignores native GUI document-root policy')
-            inspected = execute(cli + ['verify', run['run_id'], '--show'])
-            fake_auth_hash = hashlib.sha1(hashlib.sha1(b'paymenter-fixture-password').digest()).hexdigest().upper().encode()
-            if fake_auth_hash in inspected or b'paymenter-fixture-password' in inspected:
-                raise RuntimeError('native manifest leaks SHOW GRANTS authentication hash')
-            archive = pathlib.Path(run['archive_path'])
-            encrypted_restore = json.loads(execute([sys.executable, '-I', ROOT / 'tools/native_encrypted_restore.py',
-                '--work', work, '--php', args.php, '--run', run['run_id'],
-                '--gpg-writer', args.gpg_writer, '--gpg-reader', args.gpg_reader], timeout=600))
-            archive = pathlib.Path(encrypted_restore['restore_archive'])
-            payload = work / 'restored-payload'
-            payload.mkdir()
-            with tarfile.open(archive) as backup:
-                backup.extractall(payload)
-            restored = work / 'restored-app'
-            restored.mkdir()
-            with tarfile.open(payload / 'app.tar') as files:
-                files.extractall(restored)
-            if not (restored / 'artisan').exists():
-                # Preserve the artifact's documented root name when present.
-                candidates = list(restored.glob('*/artisan'))
-                if len(candidates) != 1:
-                    raise RuntimeError('unexpected full app archive layout')
-                restored = candidates[0].parent
-            # Runtime contents are deliberately excluded from online captures.
-            # The archive must supply empty directories before Laravel can boot.
-            for relative in ('storage/logs', 'storage/framework/cache', 'storage/framework/cache/data',
-                             'storage/framework/sessions', 'storage/framework/views', 'storage/debugbar'):
-                directory = restored / relative
-                if not directory.is_dir() or any(path.is_file() for path in directory.rglob('*')):
-                    raise RuntimeError('restored runtime directory is missing or not empty: ' + relative)
-            if hashlib.sha256((restored / 'isolated-restore-payload.bin').read_bytes()).hexdigest() != large_payload_sha256:
-                raise RuntimeError('large encrypted restore payload differs')
-            execute(['mariadb', '--no-defaults', '--socket=' + require_maria_socket_path(sock), '-uroot', 'paymenter_restore'], input=(payload / 'database.sql').read_bytes())
-            restored_env = (restored / '.env').read_text().replace('DB_DATABASE=deliberately_unused_database', 'DB_DATABASE=paymenter_restore').replace('/paymenter_fixture?', '/paymenter_restore?')
-            if 'APP_KEY=' + app_key not in restored_env:
-                raise RuntimeError('APP_KEY not preserved in archive')
-            restored_port = port()
-            restored_env = restored_env.replace(env['APP_URL'], 'http://127.0.0.1:' + str(restored_port))
-            (restored / '.env').write_text(restored_env)
-            restored_private = work / 'restored-private'
-            restored_private.mkdir(mode=0o700)
-            execute([args.php, checker, restored, 'restore-prepare', 'http://127.0.0.1:' + str(restored_port), restored_private])
-            restored_results = json.loads(execute([args.php, checker, restored, 'restore']))
-            status = execute([args.php, 'artisan', 'migrate:status'], cwd=restored)
-            if b'Pending' in status:
-                raise RuntimeError('restored native migration pending')
-            with http_server(restored, args.php, restored_port, work):
-                login = fixture_http().open('http://127.0.0.1:' + str(restored_port) + '/login', timeout=10).read()
-                if b'password' not in login.lower():
-                    raise RuntimeError('restored native login missing')
-            if hashes(app) != original:
-                raise RuntimeError('native source changed during capture')
-            if (work / 'forbidden-config-cache.php').exists() or (work / 'forbidden-routes-cache.php').exists():
-                raise RuntimeError('inherited APP cache path was used')
+            with contextlib.ExitStack() as server:
+                with step('Full capture'):
+                    server.enter_context(http_server(app, args.php, drill.http_port, work))
+                    run, payload_digest = drill.capture(capture_cli, execution_env)
+                with step('Admin history'):
+                    # Database captures need the same launcher proof as the full capture.
+                    results['admin_history'] = admin_history(args, app, CHECKER, capture_cli, drill.private,
+                                                             run, drill.native_url, work)
+            with step('Export and manifest checks'):
+                drill.check_export(run)
+            with step('Encrypted restore'):
+                encrypted_restore, restored_results, archive = drill.encrypted_restore(run, sock, payload_digest)
+                if hashes(app) != original:
+                    raise RuntimeError('native source changed during capture')
+                if (work / 'forbidden-config-cache.php').exists() or (work / 'forbidden-routes-cache.php').exists():
+                    raise RuntimeError('inherited APP cache path was used')
             # Last, because the contracts change fixture rows.
-            contracts = admin_contracts(args.release, args.php, workbase, stock)
-            result = {'hostile_parent_environment_ignored': True, 'database_visibility': visibility, 'adapter_checks': results, 'open_basedir': open_basedir_results, 'restore': restored_results, 'encrypted_restore': encrypted_restore, 'full_artifact_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(), 'release_sha256': release_sha256, 'native_login': True, 'native_migrations': 'no pending', 'native_source_unchanged': True, 'admin_contracts': contracts}
+            with step('Page contracts'):
+                contracts = admin_contracts(args.release, args.php, workbase, stock)
+            result = {
+                'hostile_parent_environment_ignored': True, 'database_visibility': visibility,
+                'adapter_checks': results, 'open_basedir': open_basedir_results, 'restore': restored_results,
+                'encrypted_restore': encrypted_restore, 'full_artifact_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+                'release_sha256': release_sha256, 'native_login': True, 'native_migrations': 'no pending',
+                'native_source_unchanged': True, 'admin_contracts': contracts,
+            }
             (work / 'native-integration-last.json').write_text(json.dumps(result, indent=2) + '\n')
             print(json.dumps(result))
     finally:

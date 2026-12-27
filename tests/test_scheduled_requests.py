@@ -12,7 +12,7 @@ class SchedulerTests(PrivateFixture):
     def enable(self):
         self.settings.update(full_schedule='daily', full_time='03:00', database_schedule='daily', database_time='03:00')
         config.normalize(self.settings)
-        requests.sync_schedule(self.state, self.settings, now=instant('2026-10-01T00:00:00+00:00'))
+        requests._sync_schedule(self.state, self.settings, now=instant('2026-10-01T00:00:00+00:00'))
 
     def test_deferred_full_and_database_alternate_without_starvation(self):
         self.enable()
@@ -42,13 +42,13 @@ class SchedulerTests(PrivateFixture):
         self.enable()
         target, now = self.state.root / 'schedule.json', instant('2026-10-02T00:00:00+00:00')
         atomic_json(target, {'schema_version': 1, 'fingerprint': 'old', 'since': 1})
-        requests.sync_schedule(self.state, self.settings, now=now)
+        requests._sync_schedule(self.state, self.settings, now=now)
         self.assertEqual({kind: item['since'] for kind, item in read_json(target)['kinds'].items()},
                          {'full': now, 'database': now})
         for unreadable in ({'schema_version': 1}, {'schema_version': 3, 'kinds': {}}):
             atomic_json(target, unreadable)
             with self.assertRaises(BackupError):
-                requests.sync_schedule(self.state, self.settings, now=now)
+                requests._sync_schedule(self.state, self.settings, now=now)
             self.assertEqual(read_json(target), unreadable)
 
     def scheduled_database(self, slot_at):
@@ -65,7 +65,7 @@ class SchedulerTests(PrivateFixture):
         slot = instant('2026-10-02T03:00:00+00:00')
         self.settings.update(database_schedule='daily', database_time='03:00')
         config.normalize(self.settings)
-        requests.sync_schedule(self.state, self.settings, now=slot - 3600)
+        requests._sync_schedule(self.state, self.settings, now=slot - 3600)
         self.backup('current-full', 'full-quiesced')
         self.coverage('current-full', slot + 60)
         with patch.object(engine, 'verify', side_effect=AssertionError('tick cannot hash archives')), patch.object(storage, 'checked_remote', side_effect=AssertionError('tick cannot contact storage')):
@@ -122,7 +122,7 @@ class SchedulerTests(PrivateFixture):
         atomic_json(requests.path(self.state, request_id), item)
         self.settings.update(full_schedule='off', database_schedule='off', request_max_age=1)
         later = at + 86400
-        requests.sync_schedule(self.state, self.settings, now=later)
+        requests._sync_schedule(self.state, self.settings, now=later)
         self.assertEqual(self.tick(later)['launched'], [request_id])
         resumed = read_json(requests.path(self.state, request_id))
         self.assertEqual((resumed['action'], resumed['arguments']), ('deliver', {'run_id': 'captured'}))

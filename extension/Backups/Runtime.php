@@ -6,6 +6,7 @@ use Symfony\Component\Process\Process;
 
 require_once __DIR__ . '/DatabaseConnectionContext.php';
 require_once __DIR__ . '/FrameworkStores.php';
+require_once __DIR__ . '/SafeErrors.php';
 
 final class EngineCommandException extends RuntimeException
 {
@@ -17,19 +18,6 @@ final class EngineCommandException extends RuntimeException
 
 final class Runtime
 {
-    private const SAFE_WRITER_CAUSES = [
-        'actor-login-failed', 'actor-not-authorized', 'archive-key-change-busy', 'application-unavailable',
-        'billing-settings-unreadable', 'busy', 'command-not-registered', 'config-changed',
-        'config-coordination-required', 'config-save-incomplete',
-        'config-write-failed', 'config-write-outcome-unknown', 'credentials-invalid', 'credentials-unreadable',
-        'framework-store-context-invalid', 'database-connection-invalid', 'database-connection-failed', 'database-pdo-driver-unavailable',
-        'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported',
-        'document-roots-invalid', 'extension-uninstalled', 'installation-missing', 'installation-mismatch',
-        'native-secret-row-refused', 'private-file-invalid', 'private-pipe-required', 'private-root-invalid',
-        'private-root-unavailable', 'unsupported-database', 'writer-failed', 'writer-timeout',
-        'writer-process-failed', 'writer-output-invalid', 'writer-exited-without-output',
-    ];
-
     /** Child startup excludes loader, resolver, TLS and application overrides. */
     private static function safeEnvironment(): array
     {
@@ -157,7 +145,7 @@ PYTHON;
         if ($cause === null) { return null; }
         if ($cause === 'unrecognized') { return $cause; }
         if (!is_string($cause) || strlen($cause) > 160) { return 'unrecognized'; }
-        if (in_array($cause, self::SAFE_WRITER_CAUSES, true)) { return $cause; }
+        if (in_array($cause, SafeErrors::WRITER, true)) { return $cause; }
         if (preg_match('/^validation:([a-z][a-z0-9_]{0,63}):([a-z][a-z0-9_-]{0,31})$/D', $cause, $match)
             && array_key_exists($match[1], Settings::LABELS)
             && in_array($match[2], ['boolean', 'in', 'integer', 'json', 'max', 'min', 'nullable', 'regex', 'required', 'scalar', 'string', 'timezone'], true)) {

@@ -7,8 +7,10 @@ use Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables;
 use Paymenter\Extensions\Others\Backups\DatabaseConnectionContext;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
 use Paymenter\Extensions\Others\Backups\FrameworkStores;
+use Paymenter\Extensions\Others\Backups\SafeErrors;
 
 umask(0077);
+require_once __DIR__ . '/SafeErrors.php';
 require_once __DIR__ . '/PrivateStore.php';
 require_once __DIR__ . '/Settings.php';
 require_once __DIR__ . '/ArchiveEncryption.php';
@@ -245,7 +247,6 @@ try {
     if ($verb !== 'read') { throw new RuntimeException('bridge-command-invalid'); }
     echo json_encode($readEnvelope($credentials), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
 } catch (Throwable $error) {
-    $safe = ['private-pipe-required', 'application-unavailable', 'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed', 'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported', 'unsupported-database', 'extension-uninstalled', 'native-secret-row-refused', 'private-root-invalid', 'document-roots-invalid', 'private-root-unavailable', 'billing-settings-unreadable', 'installation-mismatch', 'installation-missing', 'credentials-unreadable', 'credentials-file-ambiguous', 'credentials-invalid', 'bridge-command-invalid', 'private-file-invalid', 'private-write-failed', 'archive-key-invalid', 'archive-key-mismatch', 'archive-key-required', 'archive-key-change-busy', 'archive-key-pending-exists', 'archive-key-already-exists', 'archive-key-limit', 'archive-key-audit-failed'];
-    $code = in_array($error->getMessage(), $safe, true) ? $error->getMessage() : 'bridge-unavailable';
+    $code = in_array($error->getMessage(), SafeErrors::BRIDGE, true) ? $error->getMessage() : 'bridge-unavailable';
     fwrite(STDERR, json_encode(['error' => $code]) . "\n"); exit(1);
 }

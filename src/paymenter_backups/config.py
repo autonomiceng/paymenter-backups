@@ -7,7 +7,7 @@ import subprocess
 import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .common import BackupError
+from .common import BRIDGE_ERROR_CODES, BackupError
 
 DEFAULTS = {
     "full_schedule": "off", "full_time": "03:00", "full_weekdays": [6],
@@ -29,23 +29,6 @@ DEFAULTS = {
     "s3_timeout": 30, "s3_retries": 3, "no_concurrent_ddl_acknowledged": False,
     "local_path": "", "extra_docroots": [], "automatic_retention": True,
 }
-
-BRIDGE_ERROR_CODES = frozenset({
-    "private-pipe-required", "application-unavailable", "framework-store-context-invalid", "database-connection-invalid",
-    "database-pdo-driver-unavailable", "database-connection-failed", "database-driver-unsupported",
-    "database-tls-unsupported", "database-prefix-unsupported", "unsupported-database",
-    "extension-uninstalled", "native-secret-row-refused", "private-root-invalid",
-    "document-roots-invalid", "private-root-unavailable", "billing-settings-unreadable",
-    "installation-mismatch", "installation-missing", "credentials-unreadable", "credentials-file-ambiguous",
-    "credentials-invalid",
-    "bridge-command-invalid", "private-file-invalid", "private-write-failed",
-    "archive-key-invalid", "archive-key-mismatch",
-    "archive-key-required", "archive-key-change-busy", "archive-key-pending-exists",
-    "archive-key-already-exists", "archive-key-limit", "archive-key-audit-failed",
-    "bridge-unavailable", "config-invalid", "archive-key-save-required", "archive-key-unavailable",
-    "archive-encryption-tool-missing", "archive-encryption-tool-unusable", "archive-encryption-failed",
-    "archive-decryption-failed", "archive-integrity-failed", "private-root-inside-docroot",
-})
 
 
 def billing_fingerprint(billing):
@@ -207,7 +190,11 @@ def bridge(args, verb="read", payload=None, lock_fd=None):
                 continue
             if isinstance(value, dict) and "error" in value:
                 error = value["error"]
-                raise BackupError(error if isinstance(error, str) and error in BRIDGE_ERROR_CODES else "bridge-failed")
+                if not isinstance(error, str) or error not in BRIDGE_ERROR_CODES:
+                    raise BackupError("bridge-failed")
+                if error == "config-coordination-required":
+                    raise BackupError("config-write-failed", detail={"writer_cause": error})
+                raise BackupError(error)
         if result.returncode:
             raise BackupError("bridge-failed")
         value = json.loads(result.stdout)

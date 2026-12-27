@@ -115,11 +115,24 @@ class CLITests(unittest.TestCase):
         envelope_path = fixture.base / "envelope.json"
         envelope_path.write_text(json.dumps(fixture.envelope))
         bridge = fixture.base / "bridge.py"
-        bridge.write_text("import json,pathlib,sys\nenv=json.load(open(" + repr(str(envelope_path)) + "))\nenv['settings'].update(json.load(open(" + repr(str(native_settings)) + ")))\nprint(json.dumps(env))\n")
+        bridge.write_text(f"""import json, pathlib, sys
+if sys.argv[1] == 'credentials-stage':
+    print(json.dumps(dict(error='config-coordination-required')), file=sys.stderr)
+    sys.exit(1)
+env = json.loads(pathlib.Path({str(envelope_path)!r}).read_text())
+env['settings'].update(json.loads(pathlib.Path({str(native_settings)!r}).read_text()))
+print(json.dumps(env))
+""")
         (fixture.app / "artisan").write_text("import json,pathlib,sys\np=pathlib.Path(" + repr(str(native_settings)) + ")\nd=json.loads(p.read_text());d.update(json.load(sys.stdin));p.write_text(json.dumps(d))\nprint(json.dumps({'ok':True}))\n")
         command = self.command[:-4] + ["--php", sys.executable, "--bridge", str(bridge)]
         self.assertTrue(self.cli("config", "set", input={"settings": {"capture_timeout": 20}}, command=command)["updated"])
         self.assertEqual(json.loads(native_settings.read_text())["capture_timeout"], 20)
+        refused = subprocess.run(command + ["config", "set"], input=b'{"credentials":{"clear":true}}',
+                                 capture_output=True, timeout=10)
+        self.assertNotEqual(refused.returncode, 0)
+        failure = json.loads(refused.stderr)
+        self.assertEqual(failure["error"], "config-write-failed")
+        self.assertEqual(failure["detail"]["writer_cause"], "config-coordination-required")
         # The fixture guard includes a billing instant one hour from now. Keep
         # this CLI roundtrip outside it at every UTC time the suite is run.
         schedule_time = time.strftime("%H:%M", time.gmtime(time.time() + 12 * 3600))

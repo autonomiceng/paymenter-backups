@@ -3,8 +3,7 @@ namespace Paymenter\Extensions\Others\Backups;
 
 use Illuminate\Console\Command;
 
-require_once __DIR__ . '/DatabaseConnectionContext.php';
-require_once __DIR__ . '/FrameworkStores.php';
+require_once __DIR__ . '/Runtime.php';
 
 final class ConfigSetCommand extends Command
 {
@@ -115,16 +114,8 @@ final class ConfigSetCommand extends Command
                 $this->error(Messages\Codes::error($error->getMessage()));
                 return self::FAILURE;
             }
-            $code = in_array($error->getMessage(), ['busy', 'config-coordination-required', 'config-save-incomplete', 'config-changed',
-                'credentials-unreadable', 'credentials-invalid',
-                'installation-missing', 'installation-mismatch',
-                'private-file-invalid', 'private-root-invalid', 'billing-settings-unreadable', 'extension-uninstalled',
-                'framework-store-context-invalid', 'database-connection-invalid', 'database-pdo-driver-unavailable', 'database-connection-failed',
-                'database-driver-unsupported', 'database-tls-unsupported', 'database-prefix-unsupported',
-                'unsupported-database', 'native-secret-row-refused', 'document-roots-invalid',
-                'private-pipe-required', 'application-unavailable', 'private-root-unavailable',
-                'archive-key-change-busy'], true) ? $error->getMessage() : 'config-invalid';
-            $writerCause ??= $code !== 'config-invalid' ? $code : 'unrecognized';
+            $code = in_array($error->getMessage(), SafeErrors::WRITER, true) ? $error->getMessage() : 'config-invalid';
+            $writerCause = Runtime::safeWriterCause($writerCause ?? $code);
             // Only the checks before the transaction are definite: from there on the rows may have committed.
             if ($committing) { $code = 'config-write-outcome-unknown'; }
             if ($this->option('defer-init')) {

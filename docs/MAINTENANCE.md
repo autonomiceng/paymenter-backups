@@ -2,9 +2,9 @@
 
 The source and the ZIP are MIT. Build from the committed source and the hash-pinned SDK
 lock. A dependency change must pass Python 3.10, PHP 8.3 and 8.4 lint, native
-discovery, secret non-disclosure and the restore drill. Python 3.10 reaches end of life
-in October 2026: a pinned bundle keeps working, but an SDK update must be tested on the
-Python it declares as its floor. Never update production dependencies with pip or
+discovery, secret non-disclosure and the restore drill. Python 3.10 remains the oldest version
+Backups supports on Linux. [Upstream support ended on October 1, 2026](https://peps.python.org/pep-0619/).
+Test SDK updates on Python 3.10. Never update production dependencies with pip or
 change root Composer files.
 
 ## Test and build

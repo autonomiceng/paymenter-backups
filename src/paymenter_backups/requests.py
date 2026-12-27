@@ -187,14 +187,6 @@ def cancel(state, request_id):
     return {"request_id": request_id, "status": "cancelled"}
 
 
-def sync_schedule(state, settings, now=None, settings_loader=None):
-    """Record schedule edits at save time without starting work or backfilling."""
-    with state.lock("config.lock", timeout=10), state.lock("tick.lock", timeout=10):
-        if settings_loader is not None:
-            settings = settings_loader()
-        return _sync_schedule(state, settings, time.time() if now is None else now)
-
-
 def tick(state, envelope, command_prefix, envelope_loader=None, database_context=None, framework_context=None):
     from .maintenance import recover
     # Independently usable recovery is called by the CLI before bridge reads too.

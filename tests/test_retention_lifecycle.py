@@ -213,7 +213,7 @@ class RetentionLifecycle(unittest.TestCase):
         current = copy.deepcopy(self.envelope)
         stale["settings"].update(database_time="03:00")
         current["settings"].update(database_schedule="daily", database_time="02:00")
-        epoch = requests.sync_schedule(self.state, current["settings"], saved_at)
+        epoch = requests._sync_schedule(self.state, current["settings"], saved_at)
         with patch.object(requests.time, "time", return_value=saved_at + 5 * 60), \
                 patch.object(requests, "detach", return_value=99999999):
             requests.tick(self.state, stale, ["fixture-worker"], envelope_loader=lambda: current)
