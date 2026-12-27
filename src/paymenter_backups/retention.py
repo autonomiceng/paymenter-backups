@@ -5,7 +5,6 @@ survivor of the same backup kind. S3 clients, scope and remote proofs come
 from storage.
 """
 import contextlib
-import hashlib
 import json
 import time
 
@@ -82,42 +81,6 @@ def latest_remote_run(state, envelope, complete, mode=None):
     return next((item["run_id"] for item in complete if item.get("remote_delivered") and mode in (None, item.get("mode"))
                  and storage.scope_matches(state, envelope, item)
                  and (item.get("remote_observation") or {}).get("status") not in ("missing", "damaged")), None)
-
-
-def remove_remote(state, s3, bucket, base, item, manifest, intent_key, failure, preverified=False):
-    """Verify owned remote objects match the manifest or are gone, then delete them."""
-    remote = item.get("remote") or item["delivery_intent"]
-    if remote_artifacts.format_of(remote) == encryption.FORMAT:
-        return remote_artifacts.remove(state, s3, bucket, base, item, intent_key, failure, preverified)
-    expected = {"bucket": bucket, "archive_key": base + item["run_id"] + ".tar.gz", "manifest_key": base + item["run_id"] + ".manifest.json"}
-    if any(remote.get(key) != value for key, value in expected.items()):
-        raise BackupError(failure + "-ownership-mismatch")
-    intent = item[intent_key]
-    try:
-        if preverified:
-            intent["remote_verified"] = True
-            state.save(item)
-            s3.delete_object(Bucket=bucket, Key=remote["manifest_key"])
-            s3.delete_object(Bucket=bucket, Key=remote["archive_key"])
-            return
-        archive_hash = storage.hash_or_missing(s3, bucket, remote["archive_key"], manifest["archive"]["size"])
-        if archive_hash is not None and archive_hash != (manifest["archive"]["sha256"], manifest["archive"]["size"]):
-            raise BackupError(failure + "-remote-verification-failed")
-        encoded = json_bytes(manifest)
-        manifest_hash = storage.hash_or_missing(s3, bucket, remote["manifest_key"], len(encoded))
-        if manifest_hash is not None and manifest_hash != (hashlib.sha256(encoded).hexdigest(), len(encoded)):
-            raise BackupError(failure + "-remote-verification-failed")
-        if not intent.get("remote_verified") and (archive_hash is None or manifest_hash is None) and not item.get("delivery_intent"):
-            raise BackupError(failure + "-remote-verification-failed")
-        intent["remote_verified"] = True
-        state.save(item)
-        # Remove manifest first so incomplete removal never advertises recovery.
-        s3.delete_object(Bucket=bucket, Key=remote["manifest_key"])
-        s3.delete_object(Bucket=bucket, Key=remote["archive_key"])
-    except BackupError:
-        raise
-    except Exception:
-        raise BackupError(failure + "-remote-delete-failed") from None
 
 
 def check_local(state, item, manifest, intent, failure, check_content=True):
@@ -250,10 +213,7 @@ def awaits_upload(item, settings):
         and (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))
 
 
-def remove_copy(state, envelope, item, location, reason, request_id=None, remote_checked=False):
-    """Journal one location's removal before I/O; never removes the other copy."""
-    manifest = storage.owned_manifest(state, item)
-    key = location + "_delete_intent" if location == "local" else "remote_delete_intent"
+def removal_intent(state, item, key, manifest, reason, request_id):
     intent = item.get(key)
     if not intent:
         intent = {"at": time.time(), "manifest": manifest, "reason": reason, "request_id": request_id}
@@ -262,24 +222,79 @@ def remove_copy(state, envelope, item, location, reason, request_id=None, remote
         if reason == "retention":
             item["retention_delete_intent"] = intent
         state.save(item)
+    return intent
+
+
+def remove_remote(state, envelope, item, manifest, reason, request_id):
+    """Only a full S3 read here can replace hashing the objects before removal."""
+    if not storage.scope_matches(state, envelope, item):
+        raise BackupError(reason + "-remote-scope-changed")
+    remote = item.get("remote") or item["delivery_intent"]
+    remote_format = remote_artifacts.format_of(remote)
+    encrypted = remote_format == encryption.FORMAT
+    bucket = envelope["settings"]["s3_bucket"]
+    names = remote_artifacts.inventory(storage.prefix(state, envelope), item["run_id"], remote_format)
+    if remote.get("bucket") != bucket or any(remote.get(k) != v for k, v in names.items()):
+        raise BackupError(reason + "-ownership-mismatch")
+
+    proved_now = False
+    if reason == "retention" and not item.get("remote_delete_intent"):
+        # A failed cleanup check leaves the copy available, with no deletion in progress.
+        storage.checked_remote(state, envelope, item, record=True)
+        proved_now = True
+    intent = removal_intent(state, item, "remote_delete_intent", manifest, reason, request_id)
+    if encrypted:
+        if not proved_now and not intent.get("remote_verified"):
+            if item.get("delivery_intent") and not item.get("remote_delivered"):
+                remote_artifacts.check_pending_source(state, envelope, item, manifest)
+            else:
+                storage.checked_remote(state, envelope, item, record=True)
+                proved_now = True
+        remote_artifacts.validate_descriptor(remote["descriptor"], state.uuid, item["run_id"], remote)
+        objects = [(remote["manifest_key"], remote["descriptor_digest"]),
+                   (remote["recovery_key"], remote["recovery_ciphertext"]),
+                   (remote["archive_key"], remote["archive_ciphertext"])]
+    else:
+        objects = [(remote["manifest_key"], remote_artifacts.digest(json_bytes(manifest))),
+                   (remote["archive_key"], manifest["archive"])]
+
+    s3 = storage.client(envelope)
+    try:
+        if not proved_now:
+            # A saved proof allows missing objects on retry. It never covers replacement bytes.
+            for key, expected in objects:
+                observed = storage.hash_or_missing(s3, bucket, key, expected["size"])
+                if observed is None and (intent.get("remote_verified") or item.get("delivery_intent")):
+                    continue
+                if observed != (expected["sha256"], expected["size"]):
+                    raise BackupError(reason + "-remote-verification-failed")
+        intent["remote_verified"] = True
+        if encrypted:
+            intent.update(verification_level="restore", objects=names)
+        state.save(item)
+        # Manifest first so an interrupted removal never advertises a restore point.
+        for key, _ in objects:
+            s3.delete_object(Bucket=bucket, Key=key)
+        if encrypted:
+            remote_artifacts.cleanup_spools(state, item, remote)
+    except BackupError:
+        raise
+    except Exception:
+        raise BackupError(reason + "-remote-delete-failed") from None
+
+
+def remove_copy(state, envelope, item, location, reason, request_id=None):
+    """Journal one location's removal before deleting anything at that location."""
+    manifest = storage.owned_manifest(state, item)
+    key = "local_delete_intent" if location == "local" else "remote_delete_intent"
     if location == "s3":
-        if not storage.scope_matches(state, envelope, item):
-            raise BackupError(reason + "-remote-scope-changed")
-        if remote_artifacts.format_of(item.get("remote") or item.get("delivery_intent") or {}) == encryption.FORMAT and not intent.get("remote_verified"):
-            if not remote_checked:
-                if item.get("delivery_intent") and not item.get("remote_delivered"):
-                    remote_artifacts.check_pending_source(state, envelope, item, manifest)
-                else:
-                    storage.checked_remote(state, envelope, item, record=True)
-            intent["remote_verified"] = True
-            intent["verification_level"] = "restore"
-            state.save(item)
-        remove_remote(state, storage.client(envelope), envelope["settings"]["s3_bucket"], storage.prefix(state, envelope), item, manifest, key, reason, preverified=remote_checked)
+        remove_remote(state, envelope, item, manifest, reason, request_id)
         item.update({"remote_delivered": False, "remote_pruned": {"at": time.time(), "reason": reason}})
         item["remote_observation"] = {"status": "none", "checked_at": time.time()}
         item.pop("remote_verification", None)
         item.pop("delivery_intent", None)
     else:
+        intent = removal_intent(state, item, key, manifest, reason, request_id)
         remove_local(state, item, manifest, intent, reason, check_content=reason == "retention")
         item.update({"local_complete": False, "local_pruned": {"at": time.time(), "reason": reason}})
         item.pop("verification", None)
@@ -408,9 +423,9 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
                 result["protected"].append({"run_id": item["run_id"], "location": "s3", "code": "retention-last-good-s3-copy"})
                 continue
             remote_survivor(state, envelope, current(state, available), {item["run_id"]}, checked, mode)
-            if not item.get("remote_delete_intent"):
-                check_remote_once(state, envelope, item, checked)
-            remove_copy(state, envelope, item, "s3", "retention", remote_checked=item["run_id"] in checked and checked[item["run_id"]] is None)
+            if checked.get(item["run_id"]):
+                raise BackupError(checked[item["run_id"]])
+            remove_copy(state, envelope, item, "s3", "retention")
             result["removed"]["s3"].append(item["run_id"])
             item.pop("retention_error", None)
             state.save(item)
