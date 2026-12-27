@@ -24,6 +24,13 @@ def fixed_reply(path, output):
     return str(path)
 
 
+def no_disk_waits(test):
+    """No unit test cuts the power, so none waits for the disk."""
+    patched = patch.object(os, "fsync")
+    patched.start()
+    test.addCleanup(patched.stop)
+
+
 def engine_settings(**changes):
     """Settings as the engine reads them, with a value for one backup type or for one run set as given."""
     value = dict(DEFAULTS)
@@ -40,10 +47,7 @@ class Fixture(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        # No test here cuts the power, so none waits for the disk.
-        patched = patch.object(os, "fsync")
-        patched.start()
-        self.addCleanup(patched.stop)
+        no_disk_waits(self)
         self.base = pathlib.Path(self.temporary.name)
         self.app = self.base / "app"
         (self.app / "storage/framework").mkdir(parents=True)
