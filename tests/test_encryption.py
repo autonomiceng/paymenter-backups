@@ -540,6 +540,13 @@ class Encryption(unittest.TestCase):
                 self.assertEqual(current['remote_delete_intent']['verification_level'], 'restore')
                 self.assertTrue(pathlib.Path(current['archive_path']).exists())
                 self.s3.fail = None
+                if suffix == '.tar.gz.gpg':
+                    archive = self.s3.objects[remote['archive_key']]
+                    self.s3.objects[remote['archive_key']] = bytes(len(archive))
+                    with self.assertRaisesRegex(BackupError, 'delete-remote-verification-failed'):
+                        retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
+                    self.assertEqual(self.s3.objects[remote['archive_key']], bytes(len(archive)))
+                    self.s3.objects[remote['archive_key']] = archive
                 retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
                 for field in ('manifest_key', 'recovery_key', 'archive_key'):
                     self.assertNotIn(remote[field], self.s3.objects)

@@ -129,6 +129,64 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertFalse(older.exists())
         self.assertTrue(self.item("newer")["local_complete"])
 
+    def local_copy_after_s3_expiry(self):
+        self.envelope["settings"].update(both(retention_keep=2, s3_retention_policy="count", s3_retention_keep=1))
+        older, _ = self.backup("older", 10)
+        self.backup("newer", 20)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertNotIn(self.object("older"), self.store.objects)
+        return older
+
+    def test_upload_queued_during_s3_check_keeps_its_source(self):
+        older = self.local_copy_after_s3_expiry()
+        expected = older.read_bytes()
+        self.backup("third", 30)
+        get_object = self.store.get_object
+
+        def queue_during_read(Bucket, Key):
+            if (Bucket, Key) == self.object("newer"):
+                requests.create(self.state, "deliver", {"run_id": "older"})
+            return get_object(Bucket, Key)
+
+        with patch.object(self.store, "get_object", queue_during_read):
+            result = retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(older.read_bytes(), expected)
+        self.assertEqual(result["removed"]["s3"], ["newer"])
+        self.assertEqual(result["skipped"], [])
+
+    def test_retrieval_can_queue_while_cleanup_hashes_another_archive(self):
+        remote, _ = self.backup("remote", 10)
+        self.backup("older", 20)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertFalse(remote.exists())
+        self.backup("newer", 30)
+        digest = artifacts.digest_owned
+
+        def queue_during_hash(location, name, seen):
+            requests.create(self.state, "retrieve", {"run_id": "remote"})
+            return digest(location, name, seen)
+
+        with patch.object(artifacts, "digest_owned", queue_during_hash):
+            result = retention.retention(self.state, self.envelope, execute=True)
+        queued = requests.list_requests(self.state)
+        self.assertEqual([(job["action"], job["arguments"]["run_id"]) for job in queued], [("retrieve", "remote")])
+        self.assertEqual(result["removed"]["local"], ["older"])
+
+    def test_upload_queued_during_cleanup_verification_keeps_its_source(self):
+        older = self.local_copy_after_s3_expiry()
+        expected = older.read_bytes()
+        self.envelope["settings"].update(both(retention_keep=1))
+        verify = retention.verify
+
+        def queue_during_check(state, run_id, record):
+            if run_id == "older":
+                requests.create(state, "deliver", {"run_id": run_id})
+            return verify(state, run_id, record=record)
+
+        with patch.object(retention, "verify", queue_during_check):
+            retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(older.read_bytes(), expected)
+
     def test_s3_age_expiry_keeps_the_newest_copy_when_every_copy_is_past_the_limit(self):
         self.envelope["settings"].update(both(retention_keep=3, s3_retention_policy="age", s3_retention_days=30))
         self.backup("older", time.time() - 90 * 86400)

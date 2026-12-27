@@ -424,37 +424,6 @@ def open_encrypted(state, envelope, item, s3, remote, manifest):
                 yield plain
 
 
-def remove(state, s3, bucket, base, item, intent_key, failure, preverified):
-    from . import storage
-    remote = item.get('remote') or item['delivery_intent']
-    expected = inventory(base, item['run_id'], FORMAT)
-    if remote.get('bucket') != bucket or any(remote.get(k) != v for k, v in expected.items()):
-        raise BackupError(failure + '-ownership-mismatch')
-    validate_descriptor(remote['descriptor'], state.uuid, item['run_id'], remote)
-    intent = item[intent_key]
-    if not preverified and not intent.get('remote_verified'):
-        raise BackupError(failure + '-remote-verification-failed')
-    try:
-        for key, receipt in ((remote['manifest_key'], remote['descriptor_digest']),
-                             (remote['recovery_key'], remote['recovery_ciphertext']),
-                             (remote['archive_key'], remote['archive_ciphertext'])):
-            observed = storage.hash_or_missing(s3, bucket, key, receipt['size'])
-            if observed is not None and observed != (receipt['sha256'], receipt['size']):
-                raise BackupError(failure + '-remote-verification-failed')
-            if observed is None and not intent.get('remote_verified') and not item.get('delivery_intent'):
-                raise BackupError(failure + '-remote-verification-failed')
-        intent['remote_verified'] = True
-        intent['objects'] = {key: remote[key] for key in expected}
-        state.save(item)
-        for field in ('manifest_key', 'recovery_key', 'archive_key'):
-            s3.delete_object(Bucket=bucket, Key=remote[field])
-        cleanup_spools(state, item, remote)
-    except BackupError:
-        raise
-    except Exception:
-        raise BackupError(failure + '-remote-delete-failed') from None
-
-
 def destination_test(state, envelope):
     from . import encryption, storage
     import io

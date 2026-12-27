@@ -53,6 +53,31 @@ class StorageTests(PrivateFixture):
             retention.delete_run(self.state, self.envelope, 'database', location='local')
         self.assertTrue(database.exists())
 
+    def test_delete_and_cleanup_download_each_s3_archive_once(self):
+        test_encryption.reuse_key_hashes(self)
+        key = test_encryption.key_record()
+        fingerprint = key['fingerprint']['value']
+        self.envelope['tools']['gpg'] = '/usr/bin/gpg'
+        self.envelope['archive_encryption_credentials'] = {
+            'version': 1, 'active_fingerprint': fingerprint, 'pending_fingerprint': None, 'keys': {fingerprint: key}}
+        sizes = {}
+        for kind in ('plain', 'encrypted'):
+            self.remote(s3_encryption=kind == 'encrypted', s3_retention_policy_database='count', s3_retention_keep_database=1)
+            for action in ('delete', 'cleanup'):
+                run = action + '-' + kind
+                self.backup(run, deliver=True)
+                name = self.item(run)['remote']['archive_key']
+                sizes[run] = (name, len(self.store.objects['fixture', name]))
+        self.backup('survivor', created_at=2, deliver=True)
+        self.store.bytes_read.clear()
+        for kind in ('plain', 'encrypted'):
+            retention.delete_run(self.state, self.envelope, 'delete-' + kind, location='s3')
+        retention.retention(self.state, self.envelope, execute=True)
+        for run, (name, size) in sizes.items():
+            with self.subTest(run=run):
+                self.assertNotIn(('fixture', name), self.store.objects)
+                self.assertEqual(self.store.bytes_read[name], size)
+
     def test_s3_only_removes_last_local_staging_after_content_proof_and_retry(self):
         self.remote(keep_local=False)
         archive, manifest = self.backup('only')

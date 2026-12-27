@@ -37,9 +37,9 @@ once or supplied with `--archive /path/to/paymenter.tar.gz`), runs the unit suit
 creates its own MariaDB data folder and socket, installs through the native action
 and uploads the same ZIP again with saved settings and fake credentials. The
 drill checks same-version replacement. Test migration from an older version separately.
-It takes an encrypted full backup and restores it into a second app and schema. Then it starts a
-separate UI fixture for the admin contract tests, because they change fixture rows, and
-closes its processes. Allow disk for both apps, the backups and private state.
+The settings checks and admin contract tests run together in separate apps and databases.
+Once both pass, the drill takes an encrypted full backup and restores it into a fresh app
+and schema. Allow disk for the apps, the backups and private state.
 `--skip-restore` is for development and does not complete release checks. Repeat with
 `--slow-step-delay 181` to prove each write refreshes the billing guard (its maximum
 age is 180 seconds).

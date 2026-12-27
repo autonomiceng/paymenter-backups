@@ -20,6 +20,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 from fetch_fixture import ARCHIVE, fetch
 from fixture_environment import child_environment, private_work_directory
@@ -299,11 +300,22 @@ def admin_fixture_ready(owner, log_path):
                 raise failed('readiness line exceeds 65536 bytes')
 
 
-def admin_contracts(release, php, workbase, archive):
-    """Run tests/integration/admin_contracts.php against its own disposable UI fixture.
+@contextlib.contextmanager
+def step(name):
+    """Keep progress on stderr so stdout is still a single JSON result."""
+    print(f'{name} started', file=sys.stderr, flush=True)
+    start = time.monotonic()
+    outcome = 'failed'
+    try:
+        yield
+        outcome = 'completed'
+    finally:
+        print(f'{name} {outcome} in {time.monotonic() - start:.2f}s', file=sys.stderr, flush=True)
 
-    The contracts change fixture rows, so callers run them after the read-only checks.
-    """
+
+@step('Page contracts')
+def admin_contracts(release, php, workbase, archive):
+    """The contracts change rows in their own disposable app and database."""
     environment = child_environment()
     # The contracts accept only a ui- fixture whose private base sits directly in TMPDIR.
     environment['TMPDIR'] = str(workbase)
@@ -343,19 +355,6 @@ def stop_owner(owner):
         except subprocess.TimeoutExpired:
             owner.kill(); owner.wait()
     return owner.returncode
-
-
-@contextlib.contextmanager
-def step(name):
-    """Keep progress on stderr so stdout is still a single JSON result."""
-    print(f'{name} started', file=sys.stderr, flush=True)
-    start = time.monotonic()
-    outcome = 'failed'
-    try:
-        yield
-        outcome = 'completed'
-    finally:
-        print(f'{name} {outcome} in {time.monotonic() - start:.2f}s', file=sys.stderr, flush=True)
 
 
 class NativeDrill:
@@ -799,8 +798,14 @@ def main():
                 sock, db_port = stack.enter_context(maria(work))
                 drill = NativeDrill(args, work, app)
                 visibility, open_basedir_results, release_sha256 = drill.install(sock)
-            with step('Settings checks'):
-                results = drill.check_settings(db_port)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pages = None if args.skip_restore else pool.submit(admin_contracts, args.release, args.php, workbase, stock)
+                try:
+                    with step('Settings checks'):
+                        results = drill.check_settings(db_port)
+                finally:
+                    if pages is not None:
+                        contracts = pages.result()
             with step('Schedule and billing checks'):
                 capture_cli, execution_env = drill.check_schedules()
                 if hashes(app) != original:
@@ -824,9 +829,6 @@ def main():
                     raise RuntimeError('native source changed during capture')
                 if (work / 'forbidden-config-cache.php').exists() or (work / 'forbidden-routes-cache.php').exists():
                     raise RuntimeError('inherited APP cache path was used')
-            # Last, because the contracts change fixture rows.
-            with step('Page contracts'):
-                contracts = admin_contracts(args.release, args.php, workbase, stock)
             result = {
                 'hostile_parent_environment_ignored': True, 'database_visibility': visibility,
                 'adapter_checks': results, 'open_basedir': open_basedir_results, 'restore': restored_results,

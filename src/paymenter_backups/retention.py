@@ -5,7 +5,6 @@ survivor of the same backup kind. S3 clients, scope and remote proofs come
 from storage.
 """
 import contextlib
-import hashlib
 import json
 import time
 
@@ -52,7 +51,7 @@ def staging_removal(state, envelope, item, remote_proven=False):
     intent = item.get('staging_removal_intent')
     # Verify present files before creating an intent; an absent file only counts
     # as a resumed unlink when a previous durable intent established ownership.
-    check_local(state, item, manifest, intent, 'staging-removal')
+    checked = check_local(state, item, manifest, intent, 'staging-removal')
     if not intent:
         intent = {'at': time.time(), 'manifest': manifest, 'scope': storage.remote_scope(state, envelope)}
         item['staging_removal_intent'] = intent
@@ -60,7 +59,7 @@ def staging_removal(state, envelope, item, remote_proven=False):
     elif intent.get('scope') != storage.remote_scope(state, envelope) or intent.get('manifest') != manifest:
         raise BackupError('staging-removal-remote-proof-required')
     try:
-        remove_local(state, item, manifest, intent, 'staging-removal')
+        remove_local(state, item, checked, 'staging-removal')
         item.update(local_complete=False, staging_removed_at=time.time(),
                     local_pruned={'at': time.time(), 'reason': 'staging-removal'})
         item.pop('verification', None)
@@ -82,42 +81,6 @@ def latest_remote_run(state, envelope, complete, mode=None):
     return next((item["run_id"] for item in complete if item.get("remote_delivered") and mode in (None, item.get("mode"))
                  and storage.scope_matches(state, envelope, item)
                  and (item.get("remote_observation") or {}).get("status") not in ("missing", "damaged")), None)
-
-
-def remove_remote(state, s3, bucket, base, item, manifest, intent_key, failure, preverified=False):
-    """Verify owned remote objects match the manifest or are gone, then delete them."""
-    remote = item.get("remote") or item["delivery_intent"]
-    if remote_artifacts.format_of(remote) == encryption.FORMAT:
-        return remote_artifacts.remove(state, s3, bucket, base, item, intent_key, failure, preverified)
-    expected = {"bucket": bucket, "archive_key": base + item["run_id"] + ".tar.gz", "manifest_key": base + item["run_id"] + ".manifest.json"}
-    if any(remote.get(key) != value for key, value in expected.items()):
-        raise BackupError(failure + "-ownership-mismatch")
-    intent = item[intent_key]
-    try:
-        if preverified:
-            intent["remote_verified"] = True
-            state.save(item)
-            s3.delete_object(Bucket=bucket, Key=remote["manifest_key"])
-            s3.delete_object(Bucket=bucket, Key=remote["archive_key"])
-            return
-        archive_hash = storage.hash_or_missing(s3, bucket, remote["archive_key"], manifest["archive"]["size"])
-        if archive_hash is not None and archive_hash != (manifest["archive"]["sha256"], manifest["archive"]["size"]):
-            raise BackupError(failure + "-remote-verification-failed")
-        encoded = json_bytes(manifest)
-        manifest_hash = storage.hash_or_missing(s3, bucket, remote["manifest_key"], len(encoded))
-        if manifest_hash is not None and manifest_hash != (hashlib.sha256(encoded).hexdigest(), len(encoded)):
-            raise BackupError(failure + "-remote-verification-failed")
-        if not intent.get("remote_verified") and (archive_hash is None or manifest_hash is None) and not item.get("delivery_intent"):
-            raise BackupError(failure + "-remote-verification-failed")
-        intent["remote_verified"] = True
-        state.save(item)
-        # Remove manifest first so incomplete removal never advertises recovery.
-        s3.delete_object(Bucket=bucket, Key=remote["manifest_key"])
-        s3.delete_object(Bucket=bucket, Key=remote["archive_key"])
-    except BackupError:
-        raise
-    except Exception:
-        raise BackupError(failure + "-remote-delete-failed") from None
 
 
 def check_local(state, item, manifest, intent, failure, check_content=True):
@@ -157,8 +120,8 @@ def check_local(state, item, manifest, intent, failure, check_content=True):
     return location, seen
 
 
-def remove_local(state, item, manifest, intent, failure, check_content=True):
-    location, seen = check_local(state, item, manifest, intent, failure, check_content)
+def remove_local(state, item, checked, failure):
+    location, seen = checked
     try:
         # An unfinished upload goes first, while the saved intent still lets a removal that stops here run again.
         remote_artifacts.abandon(state, item)
@@ -250,10 +213,7 @@ def awaits_upload(item, settings):
         and (settings["destination"] != "s3" or (item.get("remote_pruned") or {}).get("reason") == "retention")))
 
 
-def remove_copy(state, envelope, item, location, reason, request_id=None, remote_checked=False):
-    """Journal one location's removal before I/O; never removes the other copy."""
-    manifest = storage.owned_manifest(state, item)
-    key = location + "_delete_intent" if location == "local" else "remote_delete_intent"
+def removal_intent(state, item, key, manifest, reason, request_id):
     intent = item.get(key)
     if not intent:
         intent = {"at": time.time(), "manifest": manifest, "reason": reason, "request_id": request_id}
@@ -262,31 +222,132 @@ def remove_copy(state, envelope, item, location, reason, request_id=None, remote
         if reason == "retention":
             item["retention_delete_intent"] = intent
         state.save(item)
+    return intent
+
+
+def remove_remote(state, envelope, item, manifest, reason, request_id):
+    """Only a full S3 read here can replace hashing the objects before removal."""
+    if not storage.scope_matches(state, envelope, item):
+        raise BackupError(reason + "-remote-scope-changed")
+    remote = item.get("remote") or item["delivery_intent"]
+    remote_format = remote_artifacts.format_of(remote)
+    encrypted = remote_format == encryption.FORMAT
+    bucket = envelope["settings"]["s3_bucket"]
+    names = remote_artifacts.inventory(storage.prefix(state, envelope), item["run_id"], remote_format)
+    if remote.get("bucket") != bucket or any(remote.get(k) != v for k, v in names.items()):
+        raise BackupError(reason + "-ownership-mismatch")
+
+    proved_now = False
+    if reason == "retention" and not item.get("remote_delete_intent"):
+        # A failed cleanup check leaves the copy available, with no deletion in progress.
+        storage.checked_remote(state, envelope, item, record=True)
+        proved_now = True
+    intent = removal_intent(state, item, "remote_delete_intent", manifest, reason, request_id)
+    if encrypted:
+        if not proved_now and not intent.get("remote_verified"):
+            if item.get("delivery_intent") and not item.get("remote_delivered"):
+                remote_artifacts.check_pending_source(state, envelope, item, manifest)
+            else:
+                storage.checked_remote(state, envelope, item, record=True)
+                proved_now = True
+        remote_artifacts.validate_descriptor(remote["descriptor"], state.uuid, item["run_id"], remote)
+        objects = [(remote["manifest_key"], remote["descriptor_digest"]),
+                   (remote["recovery_key"], remote["recovery_ciphertext"]),
+                   (remote["archive_key"], remote["archive_ciphertext"])]
+    else:
+        objects = [(remote["manifest_key"], remote_artifacts.digest(json_bytes(manifest))),
+                   (remote["archive_key"], manifest["archive"])]
+
+    s3 = storage.client(envelope)
+    try:
+        if not proved_now:
+            # A saved proof allows missing objects on retry. It never covers replacement bytes.
+            for key, expected in objects:
+                observed = storage.hash_or_missing(s3, bucket, key, expected["size"])
+                if observed is None and (intent.get("remote_verified") or item.get("delivery_intent")):
+                    continue
+                if observed != (expected["sha256"], expected["size"]):
+                    raise BackupError(reason + "-remote-verification-failed")
+        intent["remote_verified"] = True
+        if encrypted:
+            intent.update(verification_level="restore", objects=names)
+        state.save(item)
+        # Manifest first so an interrupted removal never advertises a restore point.
+        for key, _ in objects:
+            s3.delete_object(Bucket=bucket, Key=key)
+        if encrypted:
+            remote_artifacts.cleanup_spools(state, item, remote)
+    except BackupError:
+        raise
+    except Exception:
+        raise BackupError(reason + "-remote-delete-failed") from None
+
+
+def remove_copy(state, envelope, item, location, reason, request_id=None):
+    """Journal before removal. Return False if an upload needs the local copy."""
+    manifest = storage.owned_manifest(state, item)
+    key = "local_delete_intent" if location == "local" else "remote_delete_intent"
     if location == "s3":
-        if not storage.scope_matches(state, envelope, item):
-            raise BackupError(reason + "-remote-scope-changed")
-        if remote_artifacts.format_of(item.get("remote") or item.get("delivery_intent") or {}) == encryption.FORMAT and not intent.get("remote_verified"):
-            if not remote_checked:
-                if item.get("delivery_intent") and not item.get("remote_delivered"):
-                    remote_artifacts.check_pending_source(state, envelope, item, manifest)
-                else:
-                    storage.checked_remote(state, envelope, item, record=True)
-            intent["remote_verified"] = True
-            intent["verification_level"] = "restore"
-            state.save(item)
-        remove_remote(state, storage.client(envelope), envelope["settings"]["s3_bucket"], storage.prefix(state, envelope), item, manifest, key, reason, preverified=remote_checked)
+        remove_remote(state, envelope, item, manifest, reason, request_id)
         item.update({"remote_delivered": False, "remote_pruned": {"at": time.time(), "reason": reason}})
         item["remote_observation"] = {"status": "none", "checked_at": time.time()}
         item.pop("remote_verification", None)
         item.pop("delivery_intent", None)
     else:
-        remove_local(state, item, manifest, intent, reason, check_content=reason == "retention")
+        if reason == "retention":
+            # Hash before locking the queue. Unlink checks both file identities again.
+            checked = check_local(state, item, manifest, item.get(key), reason)
+            with state.lock("requests.lock"):
+                if item["run_id"] in active_uploads(state):
+                    return False
+                removal_intent(state, item, key, manifest, reason, request_id)
+                remove_local(state, item, checked, reason)
+        else:
+            intent = removal_intent(state, item, key, manifest, reason, request_id)
+            checked = check_local(state, item, manifest, intent, reason, check_content=False)
+            remove_local(state, item, checked, reason)
         item.update({"local_complete": False, "local_pruned": {"at": time.time(), "reason": reason}})
         item.pop("verification", None)
     item.pop(key, None)
     item.pop("retention_delete_intent", None)
     item["deletion"] = {"reason": "manual" if reason == "delete" else reason, "at": time.time(), "location": location, "request_id": request_id}
     finish_copy_state(state, item)
+    return True
+
+
+def active_uploads(state):
+    """A queued upload owns its source before the worker writes delivery_intent."""
+    return {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
+            if job.get("action") == "deliver" and job.get("status") in requests.ACTIVE}
+
+
+def candidates(state, envelope, items, local_only):
+    """Select from the latest observations without reading any backup contents."""
+    settings = envelope["settings"]
+    keep = settings["retention_keep"]
+    local = [item for item in items if item.get("local_complete") or item.get("local_delete_intent")]
+    remote = [item for item in items if (item.get("remote_delivered") or item.get("remote_delete_intent"))
+              and storage.scope_matches(state, envelope, item)
+              and ((item.get("remote_observation") or {}).get("status") not in ("missing", "damaged") or item.get("remote_delete_intent"))]
+    policy = settings["s3_retention_policy"]
+    remote_keep = keep if policy == "local-count" else settings["s3_retention_keep"]
+    remote_old = remote[remote_keep:] if policy in ("local-count", "count") else ([item for item in remote if item["created_at"] < time.time() - settings["s3_retention_days"] * 86400] if policy == "age" else [])
+    # Previews rely on durable observations and perform no provider reads.
+    # S3 can expire before the local count does. Only completed automatic
+    # pruning proves that a missing remote copy was deliberately retired.
+    local_candidates = [item for item in local if (item in local[keep:] or item.get("local_delete_intent"))
+                        and item.get("local_download_until", 0) <= time.time()
+                        and not awaits_upload(item, settings)]
+    if local_candidates:
+        uploads = active_uploads(state)
+        local_candidates = [item for item in local_candidates if item["run_id"] not in uploads]
+    remote_candidates = [item for item in remote if (item in remote_old or item.get("remote_delete_intent"))
+                         and item is not remote[0] and storage.scope_matches(state, envelope, item)] if remote else []
+    if local_only:
+        remote_candidates = []
+    if not settings["keep_local"]:
+        local_candidates = []
+    return local, remote, local_candidates, remote_candidates
 
 
 def _retention(state, envelope, execute, local_only, mode=None, journals=None):
@@ -307,25 +368,6 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
     damaged = []
     checked = {}
     checked_local = {}
-    healthy = []
-    for item in items:
-        if item.get('local_complete') and not item.get('local_delete_intent'):
-            try:
-                # A render may reuse a full check bound to the current file
-                # identity and manifest digest. Applying retention always
-                # rechecks the bytes under the run lock before deleting.
-                if execute or artifacts.download_state(state, item) != 'ready':
-                    verify(state, item['run_id'], record=execute)
-                    item = artifacts.journal(state, item['run_id'])
-                checked_local[item['run_id']] = None
-            except (BackupError, OSError) as error:
-                code = error.code if isinstance(error, BackupError) else 'retention-local-verification-failed'
-                checked_local[item['run_id']] = code
-                damaged.append({'run_id': item['run_id'], 'code': code})
-                skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': code})
-                continue
-        healthy.append(item)
-    items = healthy
     if execute and not local_only:
         for item in items:
             if not item.get("remote_delivered"):
@@ -341,35 +383,41 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
                 skipped.append({"run_id": item["run_id"], "location": "s3", "code": error.code})
                 item["retention_error"] = {"code": error.code, "location": "s3", "at": time.time()}
                 state.save(item)
-    local = [item for item in items if item.get("local_complete") or item.get("local_delete_intent")]
-    remote = [item for item in items if (item.get("remote_delivered") or item.get("remote_delete_intent"))
-              and storage.scope_matches(state, envelope, item)
-              and ((item.get("remote_observation") or {}).get("status") not in ("missing", "damaged") or item.get("remote_delete_intent"))]
-    policy = settings["s3_retention_policy"]
-    remote_keep = keep if policy == "local-count" else settings["s3_retention_keep"]
-    remote_old = remote[remote_keep:] if policy in ("local-count", "count") else ([item for item in remote if item["created_at"] < time.time() - settings["s3_retention_days"] * 86400] if policy == "age" else [])
-    # Previews rely on durable observations and perform no provider reads.
-    # S3 can expire before the local count does. Only completed automatic
-    # pruning proves that a missing remote copy was deliberately retired.
-    local_candidates = [item for item in local if (item in local[keep:] or item.get("local_delete_intent"))
-                        and item.get("local_download_until", 0) <= time.time()
-                        and not awaits_upload(item, settings)]
-    if local_candidates:
-        # A queued upload owns its source before the worker writes delivery_intent.
-        uploads = {job["arguments"]["run_id"] for job in requests.list_requests(state, history=False)
-                   if job.get("action") == "deliver" and job.get("status") in requests.ACTIVE}
-        local_candidates = [item for item in local_candidates if item["run_id"] not in uploads]
-    remote_candidates = [item for item in remote if (item in remote_old or item.get("remote_delete_intent"))
-                         and item is not remote[0] and storage.scope_matches(state, envelope, item)] if remote else []
-    if local_only:
-        remote_candidates = []
-    if not settings["keep_local"]:
-        local_candidates = []
+
+    # S3 presence can change which copies are due, even when local counts have not changed.
+    local, remote, local_candidates, remote_candidates = candidates(state, envelope, items, local_only)
+    due = bool(local_candidates or remote_candidates)
+    healthy = []
+    for item in items:
+        if item.get('local_complete') and not item.get('local_delete_intent'):
+            code = None
+            if execute and not due:
+                code = (item.get('verification_error') or {}).get('code')
+            else:
+                try:
+                    # Only a preview can reuse a check bound to this file and manifest.
+                    if execute or artifacts.download_state(state, item) != 'ready':
+                        verify(state, item['run_id'], record=execute)
+                except (BackupError, OSError) as error:
+                    code = error.code if isinstance(error, BackupError) else 'retention-local-verification-failed'
+                checked_local[item['run_id']] = code
+            if code:
+                damaged.append({'run_id': item['run_id'], 'code': code})
+                skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': code})
+                continue
+        healthy.append(item)
+    if damaged:
+        # A damaged copy neither counts toward the limit nor loses its other copy.
+        items = healthy
+        if due:
+            local, remote, local_candidates, remote_candidates = candidates(state, envelope, items, local_only)
+        else:
+            local = [item for item in items if item.get("local_complete") or item.get("local_delete_intent")]
     result = {"keep": [item["run_id"] for item in local[:keep]],
               "local_delete": [item["run_id"] for item in local_candidates],
               "remote_delete": [item["run_id"] for item in remote_candidates],
               "delete": list(dict.fromkeys(item["run_id"] for item in remote_candidates + local_candidates)),
-              "s3_policy": policy, "skipped": skipped, "damaged": damaged, "protected": [],
+              "s3_policy": settings["s3_retention_policy"], "skipped": skipped, "damaged": damaged, "protected": [],
               "removed": {"local": [], "s3": []}, "execute_required": not execute}
     if not execute:
         return result
@@ -408,9 +456,9 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
                 result["protected"].append({"run_id": item["run_id"], "location": "s3", "code": "retention-last-good-s3-copy"})
                 continue
             remote_survivor(state, envelope, current(state, available), {item["run_id"]}, checked, mode)
-            if not item.get("remote_delete_intent"):
-                check_remote_once(state, envelope, item, checked)
-            remove_copy(state, envelope, item, "s3", "retention", remote_checked=item["run_id"] in checked and checked[item["run_id"]] is None)
+            if checked.get(item["run_id"]):
+                raise BackupError(checked[item["run_id"]])
+            remove_copy(state, envelope, item, "s3", "retention")
             result["removed"]["s3"].append(item["run_id"])
             item.pop("retention_error", None)
             state.save(item)
@@ -431,7 +479,8 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
             # full remote verification; expired pairs can be removed together.
             if settings["destination"] == "s3" and item.get("remote_delivered"):
                 check_remote_once(state, envelope, item, checked)
-            remove_copy(state, envelope, item, "local", "retention")
+            if not remove_copy(state, envelope, item, "local", "retention"):
+                continue
             result["removed"]["local"].append(item["run_id"])
             item.pop("retention_error", None)
             state.save(item)

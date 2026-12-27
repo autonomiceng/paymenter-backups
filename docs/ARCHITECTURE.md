@@ -52,8 +52,10 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
   run. Verify, export, upload, download, cleanup and delete all go through it.
 - Capture and a recorded `verify` save the archive's identity (device, inode, size,
   change times) and SHA-256 after a full check. Download and cleanup previews reuse
-  that check only while the identity and manifest digest still match. Applying cleanup
-  checks the bytes again under the run lock.
+  that check only while the identity and manifest digest still match. When a backup
+  type has a local or S3 copy due for removal, cleanup checks its local archives in
+  full under the run lock. Otherwise it keeps their last check, so silent damage
+  may go unnoticed until the next verification.
 - Free space is not a hosting quota. Capture, upload spools and retrievals stop at the
   byte budget and free-space reserve. Reserve checks run at most once a second or per
   64 MiB, and all private history is counted again before anything is published.
@@ -126,6 +128,9 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 - Cleanup runs after a successful capture or upload while automatic cleanup is on, or
   on request. It never changes bucket rules or policy and does not delete at an exact
   time. Bucket lifecycle rules can remove copies on their own.
+- Cleanup hashes each excess local archive under the run lock, leaving the queue
+  open. It then takes the request lock, keeps the source of any active upload
+  and checks file identities again before removing the other copies.
 - A copy that fails its check is listed as damaged and kept for an operator; other
   cleanup goes on.
 - When only the local budget blocks a capture, automatic local cleanup runs once before
