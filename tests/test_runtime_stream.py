@@ -17,6 +17,7 @@ class RuntimeStreamBounds(unittest.TestCase):
         checks = json.loads(result.stdout)
         self.assertEqual(checks["startup"], "artifact-stream-timeout")
         self.assertEqual(checks["sigterm_ignored"], "artifact-stream-timeout")
+        self.assertEqual(checks["malformed_header"], "engine-unavailable")
         self.assertEqual(checks["refusal"], "verification-required")
         self.assertEqual(checks["idle"], "artifact-stream-timeout")
         self.assertFalse(checks["idle_child_running"])
