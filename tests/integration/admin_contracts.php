@@ -204,8 +204,11 @@ try {
         chmod($freshRoot, 0750);
         try {
             $repairOnlyPage = Livewire\Livewire::test($class);
-            testCheck(!str_contains(html_entity_decode($repairOnlyPage->html(), ENT_QUOTES), 'First-time setup'),
+            $repairOnlyHtml = html_entity_decode($repairOnlyPage->html(), ENT_QUOTES);
+            testCheck(!str_contains($repairOnlyHtml, 'First-time setup'),
                 'An existing Data directory with invalid permissions re-entered first-time setup');
+            testCheck(str_contains($repairOnlyHtml, $freshRoot . ' to mode 0700') && !str_contains($repairOnlyHtml, '#first-time-setup'),
+                'A damaged Data directory after setup links to the hidden first-time setup');
             // A forged path must never move data, whatever the save reports.
             submitSettings($class, ['private_root' => $freshRoot . '-moved']);
             testCheck($record->settings()->where('key', 'private_root')->value('value') === $freshRoot
