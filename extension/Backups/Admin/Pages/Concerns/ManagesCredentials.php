@@ -19,7 +19,7 @@ trait ManagesCredentials
     public function s3KeysForm(Schema $schema): Schema
     {
         $saved = fn () => $this->savedS3Keys();
-        $secret = fn (string $key, string $label) => TextInput::make($key)->label($label)->password()->revealable(false)->maxLength(8192)->autocomplete('new-password')
+        $secret = fn (string $key, string $label) => TextInput::make($key)->label($label)->password()->revealable()->autocomplete('one-time-code')->maxLength(8192)
             ->placeholder(fn () => $saved() ? 'Saved. Leave empty to keep.' : null)
             ->required(fn () => $this->s3KeysRequired())
             ->validationMessages(['required' => $key === 'access_key' ? 'Enter your access key ID.' : 'Enter your secret access key.']);
@@ -27,7 +27,7 @@ trait ManagesCredentials
             Grid::make(['default' => 1, 'md' => 2])->schema([
                 $secret('access_key', 'Access key ID'),
                 $secret('secret_key', 'Secret access key'),
-                TextInput::make('session_token')->label('Session token (optional)')->password()->revealable(false)->maxLength(8192)->autocomplete('new-password')
+                TextInput::make('session_token')->label('Session token (optional)')->password()->revealable()->autocomplete('one-time-code')->maxLength(8192)
                     ->helperText('Only for temporary credentials. Saving new keys clears a saved token unless you enter it again.'),
                 Group::make([
                     Text::make('Keys saved.')->visible($saved),
@@ -49,7 +49,7 @@ trait ManagesCredentials
                     'generate' => 'A random 64-character key, created when you save.',
                     'passphrase' => 'At least 20 characters. A few random words are easy to keep and hard to guess.',
                 ]),
-            TextInput::make('passphrase')->label('Passphrase')->password()->revealable(false)->autocomplete('new-password')
+            TextInput::make('passphrase')->label('Passphrase')->password()->revealable()->autocomplete('one-time-code')
                 ->helperText('Keep a copy outside this server. Without it, backups in S3 can\'t be restored if this server is lost.')
                 ->required(fn (Get $get) => $get('source') === 'passphrase' && $this->keySetupApplies())
                 ->rules(['nullable', 'string', 'min:20', 'max:1024', 'not_regex:/[\x00-\x1f\x7f]/'])

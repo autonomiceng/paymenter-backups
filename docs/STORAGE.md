@@ -122,9 +122,9 @@ If your administrator can’t allow them, choose another provider.
 
 ## Test storage
 
-1. Keep **Encrypt backups in S3** on and save. Choose **Download recovery key**.
-   Store it outside the server and bucket. Keep older keys for older backups.
-   Choose **I saved it**, check the box and confirm.
+1. Keep **Encrypt backups in S3** on and save. Choose **Show recovery key**, then
+   download or copy it. Store it outside the server and bucket. Keep older keys for
+   older backups. Then choose **I saved it**.
 2. On the **Backups** tab, choose **Storage → Test storage**. Wait for the latest
    test to pass.
 3. Before scheduling, make an encrypted full backup. Copy its ID from **More actions

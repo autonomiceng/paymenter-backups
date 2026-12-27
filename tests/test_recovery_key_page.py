@@ -2,8 +2,10 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
+import time
 
 from private_fixture import PrivateFixture
 
@@ -20,6 +22,7 @@ namespace Filament\Pages {
         public function __get($name) { return $this->forms[$name]; }
         public function getId() { return 'isolated'; }
         public function dispatch(...$args) {}
+        public function replaceMountedAction(...$args) {}
     }
 }
 namespace Filament\Tables\Contracts { interface HasTable {} }
@@ -36,9 +39,7 @@ namespace Filament\Actions {
         public function halt() { throw new \RuntimeException('halted'); }
     }
 }
-namespace Filament\Forms\Components { class Checkbox extends \Filament\Actions\Action {} }
 namespace Filament\Notifications { class Notification extends \Filament\Actions\Action {} }
-namespace Filament\Schemas { class Schema { public function fill($state) {} } }
 namespace Filament\Support\Enums {
     enum Size { case Small; }
     enum Width { case SixExtraLarge; }
@@ -106,7 +107,7 @@ foreach ($input['forms'] ?? [] as $name => $state) {
 }
 if ($input['method'] === 'reveal-flow') {
     \Paymenter\Extensions\Others\Backups\Runtime::$fingerprint = $input['confirmed_fingerprint'];
-    $class->getMethod('grantReveal')->invoke($page);
+    $class->getMethod('openRecoveryKey')->invoke($page);
     $class->getMethod('revealAllowed')->invoke($page);
     if (array_key_exists('current_fingerprint', $input)) {
         \Paymenter\Extensions\Others\Backups\Runtime::$fingerprint = $input['current_fingerprint'];
@@ -115,21 +116,6 @@ if ($input['method'] === 'reveal-flow') {
     $allowed = $class->getMethod('revealAllowed')->invoke($page);
     $key = $class->getMethod('revealKey')->invoke($page);
     $result = ['allowed' => $allowed, 'grant' => $page->revealGrantKey, 'key' => $key,
-               'calls' => \Paymenter\Extensions\Others\Backups\Runtime::$calls];
-} elseif ($input['method'] === 'acknowledge-flow') {
-    $action = $page->acknowledgeRecoveryKeyAction();
-    $halted = false;
-    try {
-        $action->callbacks['mountUsing']($action, new \Filament\Schemas\Schema);
-        if (isset($input['changed_configuration'])) {
-            $class->getProperty('overviewCache')->setValue($page, ['initialized' => true, 'configuration' => $input['changed_configuration']]);
-        }
-        $action->callbacks['action']($action);
-    } catch (\RuntimeException $error) {
-        if ($error->getMessage() !== 'halted') { throw $error; }
-        $halted = true;
-    }
-    $result = ['halted' => $halted, 'frozen' => $page->acknowledgementFingerprint,
                'calls' => \Paymenter\Extensions\Others\Backups\Runtime::$calls];
 } else {
     $arguments = match ($input['method']) {
@@ -185,6 +171,41 @@ class PageEngineContracts(PrivateFixture):
         self.assertEqual(result['key']['fingerprint'], original)
         self.assertEqual(result['key']['secret'], 'synthetic-confirmed-secret')
 
+    def test_open_page_follows_tasks_and_scheduled_starts_until_they_end(self):
+        now = int(time.time())
+        def follows(following=None, requests=(), runs=(), next_at=None, error=None, failing=None):
+            schedules = {'full': {'frequency': 'off', 'next_at': None},
+                         'database': {'frequency': 'hourly' if next_at else 'off', 'next_at': next_at}}
+            configuration = {'available': True, 'valid': True, 'schedules': schedules}
+            return self.page(configuration, 'nextToFollow', properties={
+                'following': following, 'overviewError': error, 'failingSince': failing}, overview={
+                'initialized': True, 'configuration': configuration, 'requests': list(requests), 'runs': list(runs)})
+        running = {'status': 'running', 'created_at': now}
+        self.assertIsNone(follows('task'))
+        self.assertEqual(follows(requests=[{'status': 'pending'}]), 'task')
+        self.assertEqual(follows(runs=[running]), 'task')
+        # Failed reads never end the watch by themselves. Ten minutes of them do.
+        due = str(now - 400)
+        for watched in ('task', due):
+            self.assertEqual(follows(watched, error='engine-unavailable'), watched)
+            self.assertEqual(follows(watched, error='engine-unavailable', failing=now - 300), watched)
+            self.assertEqual(follows(watched, error='engine-unavailable', failing=now - 700), 'stopped')
+        self.assertEqual(follows('stopped', error='engine-unavailable'), 'stopped')
+        self.assertEqual(follows('stopped', requests=[{'status': 'running'}]), 'task')
+        self.assertEqual(follows(str(now + 900), error='engine-unavailable', failing=now - 700), str(now + 900))
+        self.assertIsNone(follows(error='engine-unavailable'))
+        self.assertEqual(follows(next_at=now + 900.0), str(now + 900))
+        self.assertEqual(follows(str(now - 20), next_at=now + 3580.0), str(now - 20))
+        self.assertEqual(follows(str(now - 20), runs=[{**running, 'status': 'ready'}], next_at=now + 3580.0), str(now + 3580))
+        self.assertEqual(follows(str(now - 200), next_at=now + 3400.0), str(now + 3400))
+
+    def test_every_secret_field_can_be_shown_while_typed_and_is_no_login(self):
+        # A browser offers to save a new-password field as a login. It leaves a one-time-code field alone.
+        fields = [(path.name, chain) for path in (ROOT / 'extension/Backups').rglob('*.php')
+                  for chain in re.findall(r'->password\(\)(.{0,60})', path.read_text(), re.S)]
+        self.assertTrue(fields)
+        self.assertEqual([field for field in fields if not field[1].startswith("->revealable()->autocomplete('one-time-code')")], [])
+
     def submitted_secrets(self, passphrase=' correct horse battery staple ', s3=None):
         settings = {'upload_s3': True, 's3_encryption': True}
         s3 = {} if s3 is None else s3
@@ -200,18 +221,3 @@ class PageEngineContracts(PrivateFixture):
         result = self.page(configuration, 'validatedInput', **self.submitted_secrets(passphrase, s3))
         self.assertEqual(result[1], s3)
         self.assertEqual(result[2]['passphrase'], passphrase)
-
-    def test_acknowledgement_submits_only_the_mounted_key_identity(self):
-        original, replacement = 'a' * 64, 'b' * 64
-        for shown in (None, original):
-            with self.subTest(shown=shown):
-                result = self.page(self.pending_configuration(original), 'acknowledge-flow',
-                                   properties={'recoveryFingerprint': shown},
-                                   changed_configuration=self.pending_configuration(replacement))
-                self.assertTrue(result['halted'])
-                self.assertEqual(result['frozen'], original)
-                self.assertEqual(result['calls'], [])
-        result = self.page(self.pending_configuration(original), 'acknowledge-flow',
-                           properties={'recoveryFingerprint': original})
-        self.assertFalse(result['halted'])
-        self.assertEqual(result['calls'], [['acknowledge', {'fingerprint': original}]])

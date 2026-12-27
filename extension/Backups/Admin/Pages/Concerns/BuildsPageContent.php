@@ -39,7 +39,7 @@ trait BuildsPageContent
             $actions = match ($action['kind']) {
                 'settings' => [$this->link($name, $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))],
                 'help' => [$this->link($name, $action['label'], static::getUrl(['tab' => 'help']) . '#' . ($action['target'] ?? 'help'))],
-                'recovery-key' => $this->recoveryKeyActions(),
+                'recovery-key' => [$this->showRecoveryKeyAction()],
                 default => [],
             };
         }

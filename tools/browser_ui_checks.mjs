@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFile, writeFile, mkdir, readdir, stat, lstat, realpath } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, readdir, stat, lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
@@ -161,10 +161,29 @@ async function newRequest(before, action) {
 }
 async function menu(page, row, name) {
   await row.getByRole('button', {name: 'More actions', exact: true}).click();
-  await livewire(page, () => page.getByRole('button', {name, exact: true}).filter({visible: true}).click());
+  await livewire(page, () => page.getByRole('menuitem', {name, exact: true}).filter({visible: true}).click());
   const modal = page.locator('.fi-modal.fi-modal-open');
   if (['Details', 'Delete'].includes(name)) await modal.locator('.fi-modal-heading').waitFor();
   if (name === 'Delete') { const local = modal.getByRole('radio', {name:'This server',exact:true}); if (await local.count() && !await local.isChecked()) await livewire(page, () => local.check()); }
+}
+// Runs the queued task and waits for the open page to show how it ended. Staff leave this page open and watch,
+// so it never reloads here, and one failed read on the way must not end the updates.
+async function follow(page, requestId, shown, message) {
+  await page.evaluate(() => { window.watched = true; });
+  const engine = path.join(metadata.app, 'extensions/Others/Backups/runtime/cli.py');
+  await rename(engine, engine + '.off');
+  try { await page.waitForResponse(reply => reply.request().method() === 'POST'); } finally { await rename(engine + '.off', engine); }
+  await control('worker', ['--request-id', requestId]);
+  // A failed read shows no tasks either, so the page must also have read the end of this one.
+  await browserState(async () => await page.locator('[wire\\:key="follow-task"]').count() === 0 && await shown(), message);
+  assert.equal(await page.evaluate(() => window.watched), true, 'The page reloaded while it was watched');
+  await quiet(page, 'The page keeps asking after its last task finished');
+}
+async function quiet(page, message) {
+  // Notifications ask too, when one shows and when it closes.
+  let asked = 0; const count = request => { if (/Pages\W+Backups/.test(request.postData() || '')) asked++; };
+  page.on('request', count); await page.waitForTimeout(7000); page.off('request', count);
+  assert.equal(asked, 0, message);
 }
 async function closeDialog(page) {
   const modal = page.locator('.fi-modal.fi-modal-open'); const id = await modal.getAttribute('id');
@@ -484,12 +503,15 @@ try {
     });
   }
   if (phase === 'secrets' || phase === 'recovery' || phase === 'all') {
-    await check('encrypted one Save offers a recovery key; download and checkbox confirmation activate it', async () => {
+    await check('encrypted one Save offers a recovery key; download and one press activate it', async () => {
       await load(page, 'Settings'); await uploadToS3(page);
       await field(page, 's3_bucket').fill('fake-browser-bucket'); await field(page, 's3_endpoint').fill('https://browser-s3.invalid');
       await field(page, 's3_region').fill('us-east-1'); await field(page, 's3_prefix').fill('browser-fixture');
       await page.locator('[id="s3KeysForm.access_key"]').fill('fake-browser-access');
-      await page.locator('[id="s3KeysForm.secret_key"]').fill('fake-browser-secret');
+      const secretKey = page.locator('[id="s3KeysForm.secret_key"]'); await secretKey.fill('fake-browser-secret');
+      const typed = page.locator('.fi-fo-field').filter({has: secretKey}); await typed.getByRole('button', {name:'Show password',exact:true}).click();
+      assert.equal(await secretKey.getAttribute('type'), 'text'); assert.equal(await secretKey.inputValue(), 'fake-browser-secret');
+      await typed.getByRole('button', {name:'Hide password',exact:true}).click(); assert.equal(await secretKey.getAttribute('type'), 'password');
       await setToggle(page, field(page, 's3_encryption'), true);
       const existingKey = await page.getByRole('button', {name:'Show recovery key',exact:true}).count();
       await save(page);
@@ -504,6 +526,7 @@ try {
       }
       let dialog = page.locator('.fi-modal.fi-modal-open');
       await dialog.getByRole('heading', {name: 'Show the recovery key?', exact:true}).waitFor();
+      if (!existingKey) assert.equal(await page.getByRole('button', {name:'I saved it',exact:true}).count(), 0, 'A key nobody has seen can be confirmed');
       await livewire(page, () => dialog.getByRole('button', {name:'Show key', exact:true}).click());
       dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name:'Recovery key',exact:true}).waitFor();
       const secret = await dialog.locator('[data-backups-command] span').first().textContent(); assert.match(secret, /^[a-f0-9]{64}$/);
@@ -512,36 +535,18 @@ try {
       const download = await downloading; assert.equal(await download.failure(), null);
       const file = path.join(output, 'recovery-key.json'); await download.saveAs(file);
       assert((await readFile(file, 'utf8')).includes(secret), 'Recovery download omitted the displayed key');
+      const pendingKey = (await nativeOverview()).configuration.encryption.key;
+      assert(pendingKey.pending_fingerprint && !pendingKey.acknowledged, 'The new key must wait for confirmation');
       await livewire(page, () => dialog.getByRole('button', {name:'I saved it',exact:true}).click());
-      dialog = page.locator('.fi-modal.fi-modal-open');
-      await dialog.getByRole('heading', {name:'Confirm the recovery key is saved',exact:true}).waitFor();
-      const before = await snapshot();
-      const pendingFingerprint = (await nativeOverview()).configuration.encryption.key.pending_fingerprint;
-      assert.match(pendingFingerprint, /^[a-f0-9]{64}$/, 'A specific pending key is required before confirmation');
-      await livewire(page, () => dialog.getByRole('button', {name:'Confirm',exact:true}).click()); await unchanged(before);
-      assert.equal((await nativeOverview()).configuration.encryption.key.pending_fingerprint, pendingFingerprint, 'Unchecked confirmation activated or replaced the pending key');
-      await page.getByText('Save the key first, then check this.', {exact:true}).waitFor();
-      // The modal root can have no visible geometry while its fixed-position
-      // window is displayed. Assert the actual window and validation feedback.
-      const confirmationHeading = page.getByRole('heading', {name:'Confirm the recovery key is saved',exact:true});
-      report.recoveryRefusal = await page.locator('.fi-modal').filter({has:confirmationHeading}).evaluate(modal => ({
-        openClass: modal.classList.contains('fi-modal-open'), display: getComputedStyle(modal).display,
-        rootWidth: modal.getBoundingClientRect().width, rootHeight: modal.getBoundingClientRect().height,
-        windowWidth: modal.querySelector('.fi-modal-window').getBoundingClientRect().width,
-        visibleValidation: true, pendingFingerprintUnchanged: true,
-      }));
-      dialog = page.locator('.fi-modal-window').filter({has:confirmationHeading}).filter({visible:true});
-      assert.equal(await dialog.isVisible(), true);
-      await checked(page, dialog.getByRole('checkbox', {name:'I saved this recovery key outside this server.',exact:true}));
-      await livewire(page, () => dialog.getByRole('button', {name:'Confirm',exact:true}).click());
+      await browserState(() => page.locator('.fi-modal.fi-modal-open').count().then(open => open === 0), 'Confirming the key left a dialog open');
       await load(page, 'Settings');
       const confirmedKey = (await nativeOverview()).configuration.encryption.key;
-      assert.equal(confirmedKey.acknowledged, true, 'Checked confirmation did not activate the key');
+      assert.equal(confirmedKey.acknowledged, true, 'Confirmation did not activate the key');
       assert(!confirmedKey.pending_fingerprint, 'The confirmed pending key remains pending');
       assert.equal(await page.getByRole('button', {name:'I saved it',exact:true}).count(), 0, 'Recovery key still awaits acknowledgement');
       assert.equal(await page.getByRole('button', {name:'Show recovery key',exact:true}).count(), 1);
       await checked(page, field(page, 'upload_s3'), false); await save(page);
-      return {recoveryDownload: true, uncheckedConfirmationRefused: true, acknowledged: true};
+      return {recoveryDownload: true, acknowledged: true};
     });
   }
   if (phase === 'lifecycle' || phase === 'all') {
@@ -557,9 +562,10 @@ try {
       assert.equal((await requests()).find(r => r.request_id === pending.request_id).status, 'cancelled');
       before = await requests(); await livewire(page, () => page.getByRole('button', {name: 'Create backup', exact: true}).first().click());
       await submitDatabaseBackup(page);
-      const capture = await newRequest(before, 'run'); assert.equal(capture.arguments.mode, 'database-online'); await control('worker', ['--request-id', capture.request_id]); await load(page);
-      const completed = (await requests()).find(r => r.request_id === capture.request_id); assert.equal(completed.status, 'complete');
-      assert(completed.result?.run_id, 'Worker result must identify its capture');
+      const capture = await newRequest(before, 'run'); assert.equal(capture.arguments.mode, 'database-online');
+      const finished = async () => (await requests()).find(r => r.request_id === capture.request_id);
+      await follow(page, capture.request_id, async () => { const run = (await finished()).result?.run_id; return run && page.locator(`a[href$="/${run}"]`).isVisible(); }, 'The open page never showed the finished backup');
+      const completed = await finished(); assert.equal(completed.status, 'complete');
       const link = page.locator(`a[href$="/${completed.result.run_id}"]`); const href = await link.getAttribute('href');
       const runId = href.split('/').pop(); const archive = await readFile(await archivePath(runId));
       const reply = await page.context().request.get(href); assert.equal(reply.status(), 200);
@@ -617,7 +623,7 @@ try {
           const more = row.getByRole('button', {name: 'More actions', exact: true});
           const rect = await more.evaluate(button => button.getBoundingClientRect().toJSON());
           assert(rect.left >= -1 && rect.right <= viewport.width + 1, `Mobile More actions outside viewport: ${JSON.stringify(rect)}`);
-          await more.click(); await client.getByRole('button', {name: 'Details', exact: true}).filter({visible: true}).waitFor();
+          await more.click(); await client.getByRole('menuitem', {name: 'Details', exact: true}).filter({visible: true}).waitFor();
           await shot(client, 'mobile-more-menu'); await client.keyboard.press('Escape');
         }
         const downloading = client.waitForEvent('download'); void downloading.catch(() => {});
@@ -735,14 +741,22 @@ try {
       const beforeStorage = await requests();
       await livewire(page, () => page.getByRole('button', {name:'Test storage',exact:true}).first().click());
       const storageTest = await newRequest(beforeStorage, 'destination-test');
-      await control('worker', ['--request-id', storageTest.request_id]); await load(page);
+      // The task keeps this tab polling, except while a typed key would be lost.
+      const replacement = page.locator('[id="s3KeysForm.secret_key"]'); const tab = name => page.getByRole('tab', {name, exact:true}).click();
+      await tab('Settings'); await replacement.fill('typed-not-saved'); await tab('Backups');
+      await quiet(page, 'The page asks while a typed key is not saved');
+      await tab('Settings'); assert.equal(await replacement.inputValue(), 'typed-not-saved', 'An update cleared a typed key');
+      await replacement.fill(''); await tab('Backups');
+      const testing = page.getByRole('button', {name:'Test storage',exact:true}).first();
+      await follow(page, storageTest.request_id, () => testing.isEnabled(), 'The open page never showed the finished storage test');
       const storageCompleted = (await requests()).find(item => item.request_id === storageTest.request_id);
       assert.equal(storageCompleted.status, 'complete'); assert.equal(storageCompleted.result.verified, true);
       assert.equal(storageCompleted.result.destination, 's3');
       const first = page.getByRole('link', {name:'Download',exact:true}).first(); const uploadId = (await first.getAttribute('href')).split('/').pop();
       let before = await requests(); await menu(page, await findRow(page, uploadId), 'Upload to S3');
       const delivery = await newRequest(before, 'deliver'); assert.equal(delivery.arguments.run_id, uploadId);
-      await control('worker', ['--request-id', delivery.request_id]);
+      const uploaded = (await findRow(page, uploadId)).getByText('This server, S3', {exact:true});
+      await follow(page, delivery.request_id, () => uploaded.isVisible(), 'The open page never showed the finished upload');
       assert.equal((await requests()).find(item => item.request_id === delivery.request_id).status, 'complete');
       await load(page, 'Settings'); await checked(page, field(page, 'keep_local'), false); await save(page); await load(page);
       before = await requests(); await livewire(page, () => page.getByRole('button', {name:'Create backup',exact:true}).first().click());

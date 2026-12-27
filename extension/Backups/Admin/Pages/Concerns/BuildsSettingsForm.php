@@ -15,6 +15,7 @@ use Filament\Schemas\Components\Flex;
 use Filament\Schemas\Components\Form;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Html;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\JsContent;
@@ -22,6 +23,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\IconPosition;
+use Illuminate\Support\HtmlString;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
@@ -90,13 +92,15 @@ trait BuildsSettingsForm
                     ])),
 
                 Sheet::section('Schedule')->id('schedule')->schema(Sheet::contentRows([
+                    // Both columns hold the same rows in the same order: frequency, time, days, then one sentence. Text under
+                    // a field would push only its own column down.
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Full backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Select::make('full_schedule')->label($label('full_schedule'))->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false)
-                                ->helperText('The database and files, not logs or caches.'),
+                            Select::make('full_schedule')->label($label('full_schedule'))->options(Settings::SELECTS['full_schedule'])->required()->selectablePlaceholder(false),
+                            $time('full_time')->visibleJs("\$get('full_schedule') !== 'off'"),
                             $days('full_weekdays', 'full_schedule'),
-                            $time('full_time')->helperText(fn () => $this->billingSentence())->visibleJs("\$get('full_schedule') !== 'off'"),
+                            Text::make(fn () => $this->billingSentence())->visible(fn () => $this->billingSentence() !== null)->visibleJs("\$get('full_schedule') !== 'off'"),
                             Flex::make([
                                 Text::make('Full backups aren\'t ready yet.')->color('warning'),
                                 Actions::make([$this->link('scheduleFullSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')]),
@@ -105,15 +109,15 @@ trait BuildsSettingsForm
                         Group::make()->columns(1)->extraAttributes(['style' => 'align-content: start; align-self: start; min-width: 0'])->schema([
                             Text::make('Database backups')->weight(FontWeight::SemiBold)->columnSpanFull(),
                             Select::make('database_schedule')->label($label('database_schedule'))->options(Settings::SELECTS['database_schedule'])->required()->selectablePlaceholder(false),
-                            Grid::make(2)->schema([
+                            Grid::make(['default' => 2])->schema([
                                 Select::make('database_every_hours')->label($label('database_every_hours'))->options(Settings::SELECTS['database_every_hours'])->required()->selectablePlaceholder(false)
                                     ->rules(['in:' . implode(',', Settings::EVERY_HOURS)]),
                                 TextInput::make('database_minute')->label($label('database_minute'))->integer()->required()->minValue(0)->maxValue(59),
                             ])->visibleJs("\$get('database_schedule') === 'hourly'"),
                             // Computed in the browser, so changing these fields needs no round trip.
                             Text::make(self::HOURLY_SENTENCE_JS)->js()->visibleJs("\$get('database_schedule') === 'hourly'"),
-                            $days('database_weekdays', 'database_schedule'),
                             $time('database_time')->visibleJs("['daily', 'weekly'].includes(\$get('database_schedule'))"),
+                            $days('database_weekdays', 'database_schedule'),
                         ]),
                     ]),
                     Select::make('schedule_timezone')->label($label('schedule_timezone'))->options($zones)->searchable()->required()->rule('timezone')
@@ -172,7 +176,7 @@ trait BuildsSettingsForm
                                 ->visible(fn () => $this->keyState() === 'none')->visibleJs("\$get('s3_encryption')"),
                             Group::make([
                                 Text::make(fn () => $this->recoveryKeySentence()),
-                                Actions::make(fn () => [...$this->recoveryKeyActions(), $this->rotateRecoveryKeyAction(), $this->discardRecoveryKeyAction()]),
+                                Actions::make(fn () => [$this->showRecoveryKeyAction(), $this->rotateRecoveryKeyAction(), $this->discardRecoveryKeyAction()]),
                             ])->dense()->visible(fn () => $this->keyState() !== 'none')->visibleJs("\$get('s3_encryption')"),
                             Checkbox::make('plaintext_offsite_acknowledged')->label($label('plaintext_offsite_acknowledged'))
                                 ->helperText('They contain customer data, .env and APP_KEY. Give these keys access to this bucket only.')
@@ -228,7 +232,15 @@ trait BuildsSettingsForm
                 Sheet::section('Full backup diagnostics')->id('full-backup-checks')->schema(fn () => $this->detectedChecks()),
             ], end: [
                 // Save ends the sheet, so on a phone it comes before the diagnostics.
-                Actions::make([Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s'])]),
+                // While something waits for it, it says so and stays in view on this long form.
+                Actions::make([
+                    Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s']),
+                    Html::make(new HtmlString('<span class="fi-sc-text" role="status" x-cloak x-show="' . e(self::UNSAVED_JS) . '">Unsaved changes</span>')),
+                ])->sticky()->extraAttributes([
+                    // Filament pins it whenever it scrolls out of view.
+                    'x-init' => 'enableSticky = () => (isSticky = (' . self::UNSAVED_JS . ') && $el.getBoundingClientRect().top > 0)',
+                    'x-effect' => 'isSticky = (' . self::UNSAVED_JS . ') && $el.getBoundingClientRect().top > window.innerHeight',
+                ]),
             ])])->livewireSubmitHandler('saveSettings'),
         ])->statePath('settings');
     }

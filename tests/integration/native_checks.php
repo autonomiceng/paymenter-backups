@@ -435,20 +435,23 @@ if ($mode === 'upload') {
     $notices();
     // The dialog opens from the browser after the saved page renders.
     check(str_contains(json_encode($encrypted->effects['xjs'] ?? []), 'showRecoveryKey'), 'new recovery key was not offered right after saving');
+    $keyStatus = fn () => Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['encryption']['key'] ?? [];
     $encrypted->call('mountAction', 'showRecoveryKey')->call('callMountedAction');
     $shown = $partials($encrypted);
     check((bool) preg_match('/\b[0-9a-f]{64}\b/', $shown), 'recovery key dialog did not show the key');
     preg_match('/\b[0-9a-f]{64}\b/', $shown, $match);
     $snapshot = json_encode($encrypted->snapshot);
-    check(!str_contains($snapshot, $match[0]) || str_contains($snapshot, '"recoveryFingerprint":"' . $match[0] . '"'), 'recovery key reached Livewire state');
-    $key = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['encryption']['key'] ?? [];
+    check(!str_contains($snapshot, $match[0]), 'recovery key reached Livewire state');
+    $key = $keyStatus();
     check(($key['state'] ?? null) === 'pending' || filled($key['pending_short'] ?? null), 'generated key is not pending confirmation');
-    $confirm = Livewire\Livewire::test($page);
-    $confirm->call('mountAction', 'acknowledgeRecoveryKey', [], $schemaAction($confirm, 'acknowledgeRecoveryKey'));
-    $confirm->call('callMountedAction');
-    check($confirm->instance()->getErrorBag()->has('mountedActions.0.data.saved'), 'recovery key confirmed without the checkbox');
-    $confirm->set('mountedActions.0.data.saved', true)->call('callMountedAction');
-    $key = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['encryption']['key'] ?? [];
+    // Another tab makes a newer key while this dialog is open: its "I saved it" confirms nothing.
+    foreach (['discard-pending', 'generate'] as $change) { Paymenter\Extensions\Others\Backups\Runtime::encryptionKey($change); }
+    $notices();
+    $encrypted->call('callMountedAction');
+    check(!($keyStatus()['acknowledged'] ?? false) && ($encrypted->get('mountedActions') ?? []) === []
+        && in_array('danger', array_column($notices(), 'status'), true), 'an old dialog confirmed a newer recovery key');
+    $encrypted->call('mountAction', 'showRecoveryKey')->call('callMountedAction')->call('callMountedAction');
+    $key = $keyStatus();
     check(($key['state'] ?? null) === 'active' && ($key['acknowledged'] ?? false) === true, 'recovery key confirmation did not activate the key');
     $credentialDigest = $digest();
     $notices();

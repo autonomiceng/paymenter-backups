@@ -224,6 +224,8 @@ def run_worker(work, metadata, request_id, *, allow_full=False, loopback_s3=Fals
             raise RuntimeError('fixture worker refuses non-database capture without --allow-full')
         item.update(status='launching', attempts=item['attempts'] + 1)
         write_json(target, item)
+    # The cron job refreshes this every minute. This fixture has none, and a long run would outlive the last one.
+    execute([metadata['php'], 'artisan', 'backups:guard'], cwd=metadata['app'])
     command = command_prefix(metadata)
     if loopback_s3:
         command[3] = ROOT / 'tools/native_ui_s3_worker.py'
