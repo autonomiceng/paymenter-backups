@@ -20,6 +20,7 @@ from paymenter_backups.config import DEFAULTS, normalize
 from paymenter_backups.engine import verify
 from paymenter_backups.retention import delete_plan, delete_run
 from paymenter_backups.storage import prefix
+from capture_fixture import no_disk_waits
 
 
 def write_backup(state, directory, run_id, payload=None, created_at=1):
@@ -54,10 +55,7 @@ class AdminArtifactContracts(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="backup-admin-test-")
         self.addCleanup(temporary.cleanup)
-        # No test here cuts the power, so none waits for the disk.
-        patched = patch.object(os, "fsync")
-        patched.start()
-        self.addCleanup(patched.stop)
+        no_disk_waits(self)
         self.base = pathlib.Path(temporary.name)
         self.app = self.base / "app"
         (self.app / "public").mkdir(parents=True)

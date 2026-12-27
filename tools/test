@@ -8,8 +8,10 @@ case "$*" in
     '') ;;
     *) echo 'Usage: tools/test [prepare]' >&2; exit 2 ;;
 esac
-exec docker run --rm --init --network none -i -v "$PWD:/repo:ro" "$image" sh -eu <<'CHECKS'
+exec docker run --rm --init --network none -i -v "$PWD:/repo:ro" \
+    -v "$PWD/tools/test-php.ini:/etc/php/8.4/cli/conf.d/99-test.ini:ro" "$image" sh -eu <<'CHECKS'
 export PATH=/opt/test/bin:$PATH PYTHONDONTWRITEBYTECODE=1
+mkdir /tmp/opcache
 PYTHONPYCACHEPREFIX=/tmp/compiled python3 -m compileall -q src tools
 find extension tests/integration -name '*.php' -exec php -l {} +
 for name in first second; do

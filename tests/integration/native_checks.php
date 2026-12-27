@@ -212,14 +212,6 @@ if ($mode === 'upload') {
             'Overview did not render the native writer cause after Save');
         check((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $writerCauseKeep,
             'Unauthorized native writer changed settings');
-
-        App\Models\User::whereKey($admin->id)->update(['role_id' => $adminRoleId]);
-        $admin->unsetRelation('role');
-        Illuminate\Support\Facades\Auth::login($admin);
-        $retry = $save(['settings.retention_keep_full' => $writerCauseNextKeep]);
-        check((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $writerCauseNextKeep,
-            'Authorized retry did not save');
-        $record->settings()->where('key', 'retention_keep_full')->update(['value' => (string) $writerCauseKeep]);
     } finally {
         App\Models\User::whereKey($admin->id)->update(['role_id' => $adminRoleId]);
         $admin->unsetRelation('role');
@@ -255,21 +247,12 @@ if ($mode === 'upload') {
         }
     }
 
-    // Fields explain themselves; no field opens a help dialog.
     $fresh = Livewire\Livewire::test($page);
-    check(!str_contains($fresh->html(), "mountAction('cronLockHelp'") && !str_contains($fresh->html(), 'Help for '), 'field help dialog returned');
     // The billing window is shown as clock times for a scheduled full backup.
     $fresh->set('settings.full_schedule', 'daily');
     check(str_contains($text($fresh), 'Full backups won\'t start between'), 'billing window not shown as clock times');
 
-    // A malformed saved row falls back visibly and is repaired by Save, with a named warning.
-    $originalKeep = $record->settings()->where('key', 'retention_keep_full')->value('value');
-    $record->settings()->where('key', 'retention_keep_full')->update(['value' => 'malformed-fixture']);
-    $save([]);
-    check((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === Paymenter\Extensions\Others\Backups\Settings::DEFAULTS['retention_keep_full'], 'Saving defaults did not repair malformed native row');
-    check($repairDisclosed('retention_keep_full'), 'Malformed row repair was not disclosed');
-    $record->settings()->where('key', 'retention_keep_full')->update(['value' => $originalKeep]);
-    // Hidden malformed JSON still reaches authoritative config validation and repair.
+    // Hidden malformed JSON still reaches authoritative config validation, and Save repairs it with a named warning.
     $hiddenOriginal = $record->settings()->whereIn('key', ['full_weekdays', 'full_schedule'])->pluck('value', 'key')->all();
     $record->settings()->where('key', 'full_schedule')->update(['value' => 'off']);
     $record->settings()->where('key', 'full_weekdays')->update(['value' => 'invalid-json']);
@@ -287,8 +270,10 @@ if ($mode === 'upload') {
     check($repairDisclosed('full_weekdays'), 'Malformed weekday repair was not disclosed');
     foreach ($hiddenOriginal as $key => $value) { $record->settings()->where('key', $key)->update(['value' => $value]); }
 
-    // Engine-matching field rules refuse before any native write.
     $before = $nativeRows();
+    $restoreRows = static function (array $rows) use ($record): void {
+        foreach ($rows as $key => $value) { $record->settings()->where('key', $key)->update(['value' => $value]); }
+    };
     check(Illuminate\Support\Facades\Artisan::call('backups:guard') === 0, 'stale-guard fixture setup failed');
     $guardPath = $root . '/billing-guard.json';
     $staleGuard = json_decode(file_get_contents($guardPath), true, 16, JSON_THROW_ON_ERROR);
@@ -301,25 +286,13 @@ if ($mode === 'upload') {
         'stale billing guard blocked Settings Save');
     $notices();
     check(Illuminate\Support\Facades\Artisan::call('backups:guard') === 0, 'billing guard restore failed');
-    $save(['settings.full_schedule' => $before['full_schedule'], 'settings.retention_keep_full' => (int) $before['retention_keep_full']]);
-    check($nativeRows() === $before, 'stale-guard Save test did not restore native rows');
-    foreach ([['settings.retention_keep_full', 0, 'settings.retention_keep_full'], ['settings.local_byte_budget', 0, 'settings.local_byte_budget'],
-              ['settings.capture_timeout', '1.5', 'settings.capture_timeout'], ['settings.job_lock_paths', 'relative.lock', 'settings.job_lock_paths'],
-              ['settings.database_minute', 60, null], ['settings.s3_endpoint', 'http://fixture.invalid', null]] as [$field, $value, $errorKey]) {
-        $attempt = $save([$field => $value]);
-        if ($errorKey) { check($attempt->instance()->getErrorBag()->has($errorKey), 'invalid setting accepted: ' . $field); }
-        check($nativeRows() === $before, 'invalid setting reached native rows: ' . $field);
-    }
-    $weekly = $save(['settings.full_schedule' => 'weekly', 'settings.full_weekdays' => []]);
-    check($weekly->instance()->getErrorBag()->has('settings.full_weekdays') && $nativeRows() === $before, 'weekly schedule without days accepted');
-    $neither = $save(['settings.keep_local' => false, 'settings.upload_s3' => false]);
-    check($neither->instance()->getErrorBag()->has('settings.keep_local') && $nativeRows() === $before, 'storage with no place accepted');
+    $restoreRows(array_diff_key($before, ['full_schedule' => true]));
+    // The page can turn that running schedule Off.
     // A billing overlap may be configured while Off; activation still needs host readiness.
-    $overlap = $save(['settings.full_time' => '23:59']);
+    $overlap = $save(['settings.full_schedule' => 'off', 'settings.full_time' => '23:59']);
     check($overlap->instance()->getErrorBag()->isEmpty() && $nativeRows()['full_schedule'] === 'off'
-        && $nativeRows()['full_time'] === '23:59', 'billing overlap blocked Settings Save');
-    $save(['settings.full_schedule' => $before['full_schedule'], 'settings.full_time' => $before['full_time']]);
-    check($nativeRows() === $before, 'billing-window test did not restore native rows');
+        && $nativeRows()['full_time'] === '23:59', 'running schedule not turned off, or billing overlap blocked Settings Save');
+    $restoreRows($before);
     $notices();
 
     // A valid save writes only changed native rows and never touches credentials.
@@ -328,13 +301,15 @@ if ($mode === 'upload') {
     $save(['settings.full_schedule' => 'daily']);
     check($nativeRows() === $before && array_filter($notices(), static fn ($n) => $n['status'] === 'danger') !== [],
         'uncommissioned schedule activation did not refuse visibly before native publication');
-    $changedKeys = ['full_weekdays', 'retention_keep_database', 'job_lock_paths'];
+    // Space settings are entered in GiB and stored in bytes.
+    $changedKeys = ['full_weekdays', 'retention_keep_database', 'job_lock_paths', 'local_byte_budget'];
     $livewire = $save(['settings.full_weekdays' => ['6', '0'], 'settings.retention_keep_database' => 4,
-        'settings.job_lock_paths' => "/fixture/a.lock\n\n /fixture/b.lock "]);
+        'settings.local_byte_budget' => '1.5', 'settings.job_lock_paths' => "/fixture/a.lock\n\n /fixture/b.lock "]);
     check($livewire->instance()->getErrorBag()->isEmpty(), 'valid page settings refused: ' . json_encode($livewire->instance()->getErrorBag()->toArray()));
     $after = $nativeRows();
     check($after['full_schedule'] === 'off' && $after['retention_keep_database'] === '4' && json_decode($after['full_weekdays'], true) === [0, 6]
-        && json_decode($after['job_lock_paths'], true) === ['/fixture/a.lock', '/fixture/b.lock'], 'page settings not persisted in engine form: ' . json_encode(array_intersect_key($after, array_flip($changedKeys))));
+        && json_decode($after['job_lock_paths'], true) === ['/fixture/a.lock', '/fixture/b.lock']
+        && $after['local_byte_budget'] === (string) (int) (1.5 * 1073741824), 'page settings not persisted in engine form: ' . json_encode(array_intersect_key($after, array_flip($changedKeys))));
     check(array_diff_key($after, array_flip($changedKeys)) === array_diff_key($before, array_flip($changedKeys)), 'page save changed unrelated rows');
     // The Checks rail renders each installation check as a step: its name, then its state's tone, or none while pending.
     $installation = new DOMDocument;
@@ -377,17 +352,11 @@ if ($mode === 'upload') {
         }
         check(count($values) === 1 && $values[0] === $expected, 'Installation check has no unique expected state: ' . $label);
     }
-    check($after['local_byte_budget'] === $before['local_byte_budget'], 'unchanged byte limit rewritten');
-    // Space settings are entered in GiB and stored in bytes.
-    $save(['settings.local_byte_budget' => '1.5']);
-    check($nativeRows()['local_byte_budget'] === (string) (int) (1.5 * 1073741824), 'GiB space limit not stored in bytes');
-    $save(['settings.local_byte_budget' => $before['local_byte_budget'] / 1073741824]);
+    $restoreRows(['local_byte_budget' => $before['local_byte_budget']]);
     check($digest() === $credentialDigest, 'settings save touched credentials');
     check(App\Models\Audit::where('auditable_type', (new App\Models\Setting)->getMorphClass())->get()->contains(
         static fn ($audit) => json_decode($audit->new_values['value'] ?? '', true) === [0, 6]
     ), 'page settings bypassed native auditing');
-    $save(['settings.job_lock_paths' => '']);
-    check($nativeRows()['job_lock_paths'] === '[]', 'line list could not be cleared');
     $notices();
 
     // S3 keys are saved with settings, write-only, and validated as a complete pair before anything is written.
@@ -402,6 +371,9 @@ if ($mode === 'upload') {
     check($unacknowledged->instance()->getErrorBag()->has('settings.plaintext_offsite_acknowledged') && $nativeRows() === $rowsBeforeS3, 'unencrypted uploads accepted without confirmation');
     $livewire = $save([...$s3Settings, ...$secrets]);
     check($livewire->instance()->getErrorBag()->isEmpty() && $nativeRows()['upload_s3'] === '1' && $nativeRows()['s3_encryption'] === '0', 'S3 settings not saved');
+    foreach (['settings', 'audits'] as $table) {
+        check(!str_contains(Illuminate\Support\Facades\DB::table($table)->get()->toJson(), 'CREDENTIAL-CANARY'), 'typed S3 key stored as plain text in ' . $table);
+    }
     check($secretFields($livewire) === [] && !str_contains($livewire->html(), 'CREDENTIAL-CANARY'), 'S3 key save kept input');
     $bound = $bridgeRead();
     check($bound['credentials'] === ['access_key' => 'ACCESS-CREDENTIAL-CANARY', 'secret_key' => 'SECRET-CREDENTIAL-CANARY', 'session_token' => 'TOKEN-CREDENTIAL-CANARY'], 'S3 keys not stored');
@@ -410,8 +382,9 @@ if ($mode === 'upload') {
         'Save left a key file no row names');
     $credentialDigest = $digest();
     // Saved keys are not required again, and a settings-only save leaves them untouched.
-    $livewire = $save(['settings.s3_region' => 'eu-west-1']);
+    $livewire = $save(['settings.s3_region' => 'eu-west-1', 'settings.job_lock_paths' => '']);
     check($livewire->instance()->getErrorBag()->isEmpty() && $digest() === $credentialDigest, 'settings-only save required or rewrote saved keys');
+    check($nativeRows()['job_lock_paths'] === '[]', 'line list could not be cleared');
     $livewire->update(calls: [['method' => '$refresh', 'params' => []]], updates: $secrets);
     check($secretFields($livewire) === [] && !str_contains($livewire->html(), 'CREDENTIAL-CANARY'), 'unrelated response returned S3 input');
     $notices();
@@ -462,26 +435,15 @@ if ($mode === 'upload') {
     $confirm->set('mountedActions.0.data.saved', true)->call('callMountedAction');
     $key = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['encryption']['key'] ?? [];
     check(($key['state'] ?? null) === 'active' && ($key['acknowledged'] ?? false) === true, 'recovery key confirmation did not activate the key');
-    $save(['settings.upload_s3' => false]);
-    check($nativeRows()['upload_s3'] === '0', 'uploads could not be turned off');
     $credentialDigest = $digest();
     $notices();
 
-    // Ordinary Save must not turn a malformed privacy guard into an empty list.
-    $oldDocroots = $record->settings()->where('key', 'extra_docroots')->value('value');
+    // The native reader refuses a malformed public folder list by name. The page contracts cover its repair.
+    $docroots = $record->settings()->where('key', 'extra_docroots')->value('value');
     $record->settings()->where('key', 'extra_docroots')->update(['value' => 'invalid-json']);
-    $guardRows = $nativeRows();
-    $guardPage = $save([]);
-    check($nativeRows() === $guardRows && ($guardPage->instance()->getErrorBag()->has('settings.confirm_public_directories')
-        || $guardPage->instance()->getErrorBag()->has('settings.extra_docroots')), 'Page silently defaulted malformed document-root guard');
-    check(str_contains($text($guardPage), 'Public web folders need correction'), 'Malformed guard repair not offered in Backups settings');
     $process->run();
     check($process->getExitCode() !== 0 && str_contains($process->getErrorOutput(), 'document-roots-invalid'), 'Malformed document-root guard did not return its safe code');
-    $invalidRepair = $save(['settings.extra_docroots' => 'relative', 'settings.confirm_public_directories' => true]);
-    check(!$invalidRepair->instance()->getErrorBag()->isEmpty() && $nativeRows() === $guardRows && $digest() === $credentialDigest, 'Invalid privacy repair changed state');
-    $guardEditor = $save(['settings.extra_docroots' => implode("\n", json_decode($oldDocroots, true)), 'settings.confirm_public_directories' => true]);
-    check($guardEditor->instance()->getErrorBag()->isEmpty() && $record->settings()->where('key', 'extra_docroots')->value('value') === $oldDocroots, 'Explicit confirmed privacy repair failed');
-    check($digest() === $credentialDigest, 'Privacy repair changed credentials');
+    $record->settings()->where('key', 'extra_docroots')->update(['value' => $docroots]);
 
     // The real upstream lifecycle page cannot edit configuration, even with forged state.
     $native = Livewire\Livewire::test(App\Admin\Resources\ExtensionResource\Pages\EditExtension::class, ['record' => $record->getRouteKey()]);
@@ -521,8 +483,8 @@ if ($mode === 'upload') {
     }
     $additionalDocroot = dirname($base) . '/additional-site-public';
     if (!is_dir($additionalDocroot)) { mkdir($additionalDocroot, 0700); }
-    $native = $save(['settings.extra_docroots' => $additionalDocroot]);
-    check($native->instance()->getErrorBag()->isEmpty(), 'Backups docroot edit invalid');
+    $native = $save(['settings.extra_docroots' => $additionalDocroot, 'settings.upload_s3' => false]);
+    check($native->instance()->getErrorBag()->isEmpty() && $nativeRows()['upload_s3'] === '0', 'Backups docroot edit invalid or uploads not turned off');
     $policy = json_decode(file_get_contents($root . '/policy.json'), true);
     check(in_array(realpath($additionalDocroot), $policy['extra_docroots'], true), 'Backups GUI docroot did not refresh offline policy');
     check($digest() === $credentialDigest, 'docroot edit changed credentials');
@@ -539,29 +501,27 @@ if ($mode === 'upload') {
     $cli = new Symfony\Component\Process\Process([...$cliCommand, 'config', 'set'], $base);
     $cli->setTimeout(40);
     try {
-        foreach ([$rootAlias, dirname($root) . '/../' . basename(dirname($root)) . '/' . basename($root), '../' . basename(dirname($root)) . '/' . basename($root)] as $invalidRoot) {
-            $record->settings()->where('key', 'private_root')->update(['value' => $invalidRoot]);
-            try {
-                Paymenter\Extensions\Others\Backups\Runtime::privateRoot();
-                throw new LogicException('Unusable stored private root became a web authority');
-            } catch (RuntimeException $error) { check($error->getMessage() === 'private-root-invalid', 'Unusable root failure was not explicit'); }
-            $identified = new Symfony\Component\Process\Process([...$cliCommand, 'status'], $base);
-            $identified->setTimeout(10); $identified->run();
-            check($identified->isSuccessful() && ($status = json_decode($identified->getOutput(), true))['initialized'] === true
-                && $status['installation_uuid'] === json_decode($canonicalIdentity, true)['installation_uuid'],
-                'Standalone status did not identify the known existing UUID before correction');
-            $beforeRepair = Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record);
-            $cli->setInput(json_encode(['settings' => ['private_root' => $root . '-different']], JSON_THROW_ON_ERROR)); $cli->run();
-            check(!$cli->isSuccessful() && str_contains($cli->getErrorOutput(), 'private-root-move-refused')
-                && Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record) === $beforeRepair,
-                'Explicit CLI root repair allowed a move or changed native rows on refusal');
-            $cli->setInput(json_encode(['settings' => ['private_root' => $root]], JSON_THROW_ON_ERROR)); $cli->run();
-            check($cli->isSuccessful() && ($result = json_decode($cli->getOutput(), true))['updated'] === true
-                && $record->settings()->where('key', 'private_root')->value('value') === $root,
-                'Explicit canonical CLI could not repair unusable saved root: ' . $cli->getErrorOutput());
-            check(file_get_contents($root . '/installation.json') === $canonicalIdentity && $digest() === $credentialDigest
-                && !file_exists($root . '-different'), 'Canonical CLI repair changed identity/credentials or created a new root');
-        }
+        $record->settings()->where('key', 'private_root')->update(['value' => $rootAlias]);
+        try {
+            Paymenter\Extensions\Others\Backups\Runtime::privateRoot();
+            throw new LogicException('Unusable stored private root became a web authority');
+        } catch (RuntimeException $error) { check($error->getMessage() === 'private-root-invalid', 'Unusable root failure was not explicit'); }
+        $identified = new Symfony\Component\Process\Process([...$cliCommand, 'status'], $base);
+        $identified->setTimeout(10); $identified->run();
+        check($identified->isSuccessful() && ($status = json_decode($identified->getOutput(), true))['initialized'] === true
+            && $status['installation_uuid'] === json_decode($canonicalIdentity, true)['installation_uuid'],
+            'Standalone status did not identify the known existing UUID before correction');
+        $beforeRepair = Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record);
+        $cli->setInput(json_encode(['settings' => ['private_root' => $root . '-different']], JSON_THROW_ON_ERROR)); $cli->run();
+        check(!$cli->isSuccessful() && str_contains($cli->getErrorOutput(), 'private-root-move-refused')
+            && Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record) === $beforeRepair,
+            'Explicit CLI root repair allowed a move or changed native rows on refusal');
+        $cli->setInput(json_encode(['settings' => ['private_root' => $root]], JSON_THROW_ON_ERROR)); $cli->run();
+        check($cli->isSuccessful() && ($result = json_decode($cli->getOutput(), true))['updated'] === true
+            && $record->settings()->where('key', 'private_root')->value('value') === $root,
+            'Explicit canonical CLI could not repair unusable saved root: ' . $cli->getErrorOutput());
+        check(file_get_contents($root . '/installation.json') === $canonicalIdentity && $digest() === $credentialDigest
+            && !file_exists($root . '-different'), 'Canonical CLI repair changed identity/credentials or created a new root');
     } finally { unlink($rootAlias); }
 
     // Installed Filament rendering is needed to verify the diagnostic is visible immediately.

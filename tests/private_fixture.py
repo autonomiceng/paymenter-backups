@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from paymenter_backups import artifacts, config, discovery, engine, requests, storage
 from paymenter_backups.common import State, atomic_json
-from capture_fixture import fixed_reply
+from capture_fixture import fixed_reply, no_disk_waits
 from test_retention_lifecycle import ObjectStore
 
 
@@ -41,6 +41,7 @@ class PrivateFixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='backups-engine-test-')
         self.addCleanup(temporary.cleanup)
+        no_disk_waits(self)
         self.base = pathlib.Path(temporary.name)
         self.app = self.base / 'app'
         (self.app / 'public').mkdir(parents=True)

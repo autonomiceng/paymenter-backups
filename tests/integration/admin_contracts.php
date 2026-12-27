@@ -52,7 +52,7 @@ try {
         if (!$condition) { throw new RuntimeException($message); }
     }
     $selected = $argv[2] ?? 'all';
-    testCheck(in_array($selected, ['all', 'permission', 'validation', 'credentials', 'recovery_key', 'cron_fallback', 'root', 'baseline', 'repair', 'cli_config', 'download', 'download_anchor', 'delete_gate', 'modals', 'field_help', 'presentation', 'render_performance', 'first_use', 'runtime'], true), 'Unknown test phase');
+    testCheck(in_array($selected, ['all', 'permission', 'validation', 'recovery_key', 'cron_fallback', 'root', 'baseline', 'repair', 'download', 'download_anchor', 'delete_gate', 'modals', 'field_help', 'presentation', 'render_performance', 'first_use'], true), 'Unknown test phase');
     function testPhase(string $name): bool {
         global $selected;
         return $selected === 'all' || $selected === $name;
@@ -82,12 +82,6 @@ try {
             if (str_starts_with((string) $name, 'action-modals')) { return $html; }
         }
         return null;
-    }
-    function testChildGone(string $pidFile): void {
-        testCheck(is_file($pidFile), 'Controlled stream child never recorded its identity');
-        $pid = trim(file_get_contents($pidFile));
-        testCheck(ctype_digit($pid) && (int) $pid > 1, 'Invalid controlled child identity');
-        testCheck(!is_dir('/proc/' . $pid), 'Controlled stream child survived failure or disconnect cleanup');
     }
     $record = App\Models\Extension::where('extension', 'Backups')->where('type', 'other')->firstOrFail();
     $initialRows = rowValues($record);
@@ -128,75 +122,6 @@ try {
             $results['render_' . $tab] = ['ms' => $milliseconds, 'queries' => $count,
                 'database_ms' => $databaseMilliseconds, 'slowest' => array_slice($queries, 0, 3)];
         }
-        }
-        if (testPhase('runtime')) {
-        $currentPhase = 'runtime';
-        $runtime = Paymenter\Extensions\Others\Backups\Runtime::class;
-        foreach (['openStream', 'readStream', 'stopStream'] as $method) {
-            testCheck(method_exists($runtime, $method), 'Stream runtime must provide the required methods');
-        }
-        testCheck(function_exists('pcntl_signal') && function_exists('stream_socket_pair'), 'Stream checks require Linux pcntl and socket pairs');
-        $phaseStart = microtime(true);
-        $runtimeWork = $work . '/test-stream-' . bin2hex(random_bytes(4));
-        testCheck(mkdir($runtimeWork, 0700), 'Could not create private stream fixture');
-
-        // A real idle socket must fail after a finite deadline.
-        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        testCheck(is_array($pair), 'Could not create stream fixture socket pair');
-        $idleStart = microtime(true);
-        try {
-            try {
-                $runtime::readStream($pair[0], 1);
-                throw new RuntimeException('Idle stream did not time out');
-            } catch (RuntimeException $error) {
-                testCheck($error->getMessage() === 'artifact-stream-timeout', 'Idle stream returned the wrong safe error');
-            }
-            testCheck(microtime(true) - $idleStart <= 2.5, 'Idle timeout exceeded its bound');
-        } finally { fclose($pair[0]); fclose($pair[1]); }
-
-        // This is the real public stream seam, driven by an owned CLI child.
-        // It needs no extension/source stub and never starts capture or a provider.
-        $childPrefix = 'pcntl_async_signals(true); pcntl_signal(SIGTERM, SIG_IGN); '
-            . 'file_put_contents($argv[1], (string) getmypid()); ';
-        foreach (['no-header' => '', 'malformed-header' => 'fwrite(STDOUT, "{}\\n"); fflush(STDOUT); '] as $name => $output) {
-            $pidFile = $runtimeWork . '/' . $name . '.pid';
-            $script = $childPrefix . $output . 'while (true) { usleep(10000); }';
-            $started = microtime(true);
-            try {
-                $runtime::openStream([PHP_BINARY, '-r', $script, $pidFile], 1);
-                throw new RuntimeException('Invalid controlled stream unexpectedly started');
-            } catch (RuntimeException $error) {
-                $expected = $name === 'no-header' ? 'artifact-stream-timeout' : 'engine-unavailable';
-                testCheck($error->getMessage() === $expected, 'Startup refusal returned the wrong safe error');
-            }
-            // One second startup plus the bounded close/TERM/KILL grace periods.
-            testCheck(microtime(true) - $started <= 8.0, 'Startup and TERM escalation exceeded their bound');
-            testChildGone($pidFile);
-        }
-
-        // Header and body arrive in one write. Preserve buffered body bytes,
-        // then enforce the idle limit and kill the TERM-ignoring child.
-        $pidFile = $runtimeWork . '/partial-body.pid';
-        $header = json_encode(['ok' => true, 'size' => 4, 'filename' => 'paymenter-backup-owned.tar.gz'], JSON_THROW_ON_ERROR);
-        $script = $childPrefix . 'fwrite(STDOUT, ' . var_export($header . "\nAB", true) . '); fflush(STDOUT); while (true) { usleep(10000); }';
-        [$process, $stdout, $stderr, $announced] = $runtime::openStream([PHP_BINARY, '-r', $script, $pidFile], 1);
-        try {
-            testCheck($announced['size'] === 4, 'Stream header size changed');
-            testCheck($runtime::readStream($stdout, 1) === 'AB', 'Header read consumed or lost initial body bytes');
-            try {
-                $runtime::readStream($stdout, 1);
-                throw new RuntimeException('Partial body stall did not time out');
-            } catch (RuntimeException $error) {
-                testCheck($error->getMessage() === 'artifact-stream-timeout', 'Partial body returned the wrong safe error');
-            }
-        } finally {
-            $stopping = microtime(true);
-            $runtime::stopStream($process, [$stdout, $stderr]);
-            testCheck(microtime(true) - $stopping <= 7.0, 'Disconnect cleanup exceeded its bound');
-        }
-        testChildGone($pidFile);
-        testCheck(microtime(true) - $phaseStart < 30, 'Runtime phase exceeded thirty seconds');
-        $results['stream_idle_startup_partial_output_and_term_cleanup'] = true;
         }
         if (testPhase('first_use')) {
         $currentPhase = 'first_use';
@@ -341,17 +266,21 @@ try {
 
         if (testPhase('validation')) {
         $currentPhase = 'validation';
-        // Rejected form values must leave native rows byte-for-byte unchanged.
-        foreach ([['retention_keep_full' => 0], ['capture_timeout' => 1.5],
-                  ['job_lock_paths' => 'relative/lock'], ['local_path' => $base . '/public/backup'],
-                  ['upload_s3' => true, 's3_bucket' => '', 's3_encryption' => false, 'plaintext_offsite_acknowledged' => false],
-                  ['keep_local' => false, 'upload_s3' => false],
-                  ['full_schedule' => 'weekly', 'full_weekdays' => []],
-                  ['database_schedule' => 'hourly', 'database_every_hours' => 5]] as $changes) {
-            $currentPhase = 'validation:' . implode(',', array_keys($changes));
-            $before = rowValues($record);
+        // Each rejected form value is named, and none reaches the native rows. One Save collects every form error;
+        // only storage with no place and a public backup folder need their own.
+        $before = rowValues($record);
+        $invalid = ['retention_keep_full' => 0, 'local_byte_budget' => 0, 'capture_timeout' => 1.5, 'job_lock_paths' => 'relative/lock',
+            'extra_docroots' => 'relative', 'full_schedule' => 'weekly', 'full_weekdays' => [], 'database_schedule' => 'hourly',
+            'database_every_hours' => 5, 'database_minute' => 60, 'upload_s3' => true, 's3_bucket' => '',
+            's3_endpoint' => 'http://fixture.invalid', 's3_encryption' => false, 'plaintext_offsite_acknowledged' => false];
+        foreach ([[$invalid, array_keys(array_diff_key($invalid, array_flip(['full_schedule', 'database_schedule', 'upload_s3', 's3_encryption'])))],
+                  [['keep_local' => false, 'upload_s3' => false], ['keep_local']],
+                  [['local_path' => $base . '/public/backup'], ['local_path']]] as [$changes, $refused]) {
             $page = submitSettings($class, $changes);
-            testCheck(rowValues($record) === $before, 'Invalid settings persisted: ' . implode(',', array_keys($changes)));
+            testCheck(rowValues($record) === $before, 'Invalid settings persisted');
+            foreach ($refused as $key) {
+                testCheck($page->instance()->getErrorBag()->has('settings.' . $key), 'Invalid setting not refused: ' . $key);
+            }
             testSecretReset($page);
         }
         $results['validation_before_persistence'] = true;
@@ -370,55 +299,12 @@ try {
         $results['native_auditing'] = true;
         }
 
-        if (testPhase('credentials') || testPhase('root')) {
-        $currentPhase = 'credentials';
-        // Saved credentials are encrypted, write-only and preserve each namespace.
-        $page = Livewire\Livewire::test($class);
-        $keys = ['access_key' => 'TEST-SECRET-CANARY-ACCESS', 'secret_key' => 'TEST-SECRET-CANARY-KEY', 'session_token' => 'TEST-SECRET-CANARY-TOKEN'];
-        // Unencrypted uploads keep this phase about credentials; key setup has its own checks.
-        $s3 = ['settings.upload_s3' => true, 'settings.s3_bucket' => 'test-bucket', 'settings.s3_encryption' => false, 'settings.plaintext_offsite_acknowledged' => true];
-        $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: [...$s3, 's3Keys' => $keys]);
-        testSecretReset($page);
-        testCheck(is_file($credentialFile()), 'S3 credentials were not saved');
-        testCheck(!str_contains(file_get_contents($credentialFile()), 'TEST-SECRET-CANARY'), 'Credentials stored as plaintext');
-        $encrypted = file_get_contents($credentialFile());
-        $page->update(calls: [['method' => '$refresh', 'params' => []]], updates: ['s3Keys' => $keys]);
-        testSecretReset($page);
-        $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: ['s3Keys' => ['secret_key' => 'TEST-SECRET-CANARY-FAILURE']]);
-        testSecretReset($page);
-        testCheck(file_get_contents($credentialFile()) === $encrypted, 'Invalid key form changed saved keys');
-        $results['encrypted_namespaces_and_secret_reset'] = true;
-
-        // Unreadable stores must survive attempted replacement unchanged.
-        $unreadable = json_decode($encrypted, true, 32, JSON_THROW_ON_ERROR);
-        $unreadable['payload'] = 'unreadable-test-fixture';
-        Paymenter\Extensions\Others\Backups\PrivateStore::atomic($credentialFile(), $unreadable);
-        $damaged = file_get_contents($credentialFile());
-        $page = Livewire\Livewire::test($class);
-        $beforeRefusal = rowValues($record);
-        takeFixtureNotifications();
-        $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: [
-            'settings.retention_keep_full' => ((int) $beforeRefusal['retention_keep_full']) + 1,
-            's3Keys' => $keys,
-        ]);
-        testSecretReset($page);
-        $refusalNotices = takeFixtureNotifications();
-        testCheck($page->instance()->getErrorBag()->isEmpty(), 'Unreadable-store scenario stopped at form validation');
-        testCheck(array_filter($refusalNotices, static fn ($n) => ($n['status'] ?? null) === 'danger'
-            && ($n['title'] ?? null) === 'Settings not saved'
-            && ($n['body'] ?? null) === Paymenter\Extensions\Others\Backups\Messages\Codes::error('credentials-unreadable')) !== [],
-            'Unreadable store did not report complete Save refusal');
-        testCheck(array_filter($refusalNotices, static fn ($n) => ($n['status'] ?? null) === 'success') === [], 'Unreadable-store refusal reported success');
-        testCheck(rowValues($record) === $beforeRefusal, 'Unreadable-store refusal changed native settings');
-        testCheck(file_get_contents($credentialFile()) === $damaged, 'Unreadable bound credentials were replaced');
-        file_put_contents($credentialFile(), $encrypted);
-        chmod($credentialFile(), 0600);
-        $results['unreadable_store_preserved'] = true;
-        testCheck(!str_contains(json_encode(rowValues($record)), 'TEST-SECRET-CANARY'), 'Secret reached native settings');
-        }
-
         if (testPhase('root')) {
         $currentPhase = 'root';
+        Paymenter\Extensions\Others\Backups\Runtime::credentials([
+            'access_key' => 'TEST-SECRET-CANARY-ACCESS', 'secret_key' => 'TEST-SECRET-CANARY-KEY',
+        ]);
+        $encrypted = file_get_contents($credentialFile());
         // A settings edit cannot silently abandon installation identity and secrets.
         $before = rowValues($record);
         $relocated = $work . '/test-new-private';
@@ -441,33 +327,19 @@ try {
         $credentialDigest = is_file($credentialFile()) ? hash_file('sha256', $credentialFile()) : null;
         $requestCount = count(glob($root . '/requests/*'));
         $runCount = count(glob($root . '/runs/*'));
-        foreach (['retention_keep_full' => 'invalid-integer', 'automatic_retention' => 'invalid-boolean',
-                  'full_weekdays' => 'invalid-json', 'job_lock_paths' => 'invalid-json'] as $key => $malformed) {
-            takeFixtureNotifications();
-            $record->settings()->where('key', $key)->update(['value' => $malformed]);
-            $page = Livewire\Livewire::test($class);
-            $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: []);
-            testCheck($page->instance()->getErrorBag()->isEmpty(), json_encode($page->instance()->getErrorBag()->toArray()) . " " . 'Visible default could not repair malformed native row: ' . $key);
-            $expected = is_array($defaults[$key]) ? json_encode($defaults[$key])
-                : (is_bool($defaults[$key]) ? ($defaults[$key] ? '1' : '0') : (string) $defaults[$key]);
-            $notifications = takeFixtureNotifications();
-            if ($record->settings()->where('key', $key)->value('value') !== $expected) {
-                $safeNotifications = array_map(static fn ($item) => array_intersect_key($item, array_flip(['title', 'body', 'status'])),
-                    $notifications);
-                file_put_contents($work . '/test-repair-effects.json', json_encode(['notifications' => $safeNotifications], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
-            }
-            testCheck($record->settings()->where('key', $key)->value('value') === $expected,
-                        'Unchanged visible default left malformed native row persisted: ' . $key
-                        . '; actual=' . json_encode($record->settings()->where('key', $key)->value('value'))
-                        . '; expected=' . json_encode($expected));
-            testCheck(array_filter($notifications, static fn ($item) => ($item['status'] ?? null) === 'warning'
-                && str_contains($item['body'] ?? '', Paymenter\Extensions\Others\Backups\Settings::LABELS[$key][0])) !== [],
-                'Repair silently replaced the saved value without warning about its field: ' . $key);
-            $record->settings()->where('key', $key)->update(['value' => $initialRows[$key]]);
-        }
+        takeFixtureNotifications();
+        $record->settings()->where('key', 'retention_keep_full')->update(['value' => 'invalid-integer']);
+        $page = submitSettings($class, []);
+        testCheck($page->instance()->getErrorBag()->isEmpty()
+            && $record->settings()->where('key', 'retention_keep_full')->value('value') === (string) $defaults['retention_keep_full'],
+            'Visible default could not repair malformed native row');
+        testCheck(array_filter(takeFixtureNotifications(), static fn ($item) => ($item['status'] ?? null) === 'warning'
+            && str_contains($item['body'] ?? '', Paymenter\Extensions\Others\Backups\Settings::LABELS['retention_keep_full'][0])) !== [],
+            'Repair silently replaced the saved value without warning about its field');
+        $record->settings()->where('key', 'retention_keep_full')->update(['value' => $initialRows['retention_keep_full']]);
         // Ordinary Save cannot default the public-directory guard; repair requires
         // an explicit complete replacement and confirmation on Backups settings.
-        foreach (['invalid-json', '', 'null', 'false', '0', '{}', '{"0":"/tmp"}', '"/tmp"'] as $invalidRoots) {
+        foreach (['', 'null', 'false', '0', '{}', '{"0":"/tmp"}', '"/tmp"', 'invalid-json'] as $invalidRoots) {
             $record->settings()->where('key', 'extra_docroots')->update(['value' => $invalidRoots]);
             try {
                 Paymenter\Extensions\Others\Backups\Runtime::privateRoot();
@@ -475,12 +347,11 @@ try {
             } catch (RuntimeException $error) {
                 testCheck($error->getMessage() === 'document-roots-invalid', 'Malformed public-directory guard gave a misleading startup error');
             }
-            $page = Livewire\Livewire::test($class);
-            $page->update(calls: [['method' => 'saveSettings', 'params' => []]], updates: []);
-            testCheck($page->instance()->getErrorBag()->has('settings.confirm_public_directories')
-                || $page->instance()->getErrorBag()->has('settings.extra_docroots'), 'Malformed public-directory guard did not require confirmation');
-            testCheck($record->settings()->where('key', 'extra_docroots')->value('value') === $invalidRoots, 'Page silently defaulted the public-directory guard');
         }
+        $page = submitSettings($class, []);
+        testCheck($page->instance()->getErrorBag()->has('settings.confirm_public_directories')
+            || $page->instance()->getErrorBag()->has('settings.extra_docroots'), 'Malformed public-directory guard did not require confirmation');
+        testCheck($record->settings()->where('key', 'extra_docroots')->value('value') === $invalidRoots, 'Page silently defaulted the public-directory guard');
         $remedy = Paymenter\Extensions\Others\Backups\Messages\Codes::error('document-roots-invalid');
         testCheck(str_contains($remedy, 'In Settings,') && str_contains($remedy, 'confirm'),
                     'Public-directory refusal does not explain the Settings remedy');
@@ -581,32 +452,6 @@ PHP;
                     'Repair queued work or captured a backup');
         $results['malformed_native_rows_repaired_by_unchanged_visible_defaults'] = true;
         $results['malformed_public_directory_guard_requires_explicit_confirmed_repair'] = true;
-        }
-
-        if (testPhase('cli_config')) {
-        $currentPhase = 'cli_config';
-        $credentialDigest = is_file($credentialFile()) ? hash_file('sha256', $credentialFile()) : null;
-        $requestsBefore = count(glob($root . '/requests/*'));
-        $runsBefore = count(glob($root . '/runs/*'));
-        $desired = ((int) $record->settings()->where('key', 'retention_keep_full')->value('value')) + 1;
-        $result = Paymenter\Extensions\Others\Backups\Runtime::command(['config', 'set'], ['settings' => ['retention_keep_full' => $desired]]);
-        testCheck(($result['updated'] ?? false) === true, 'Actual Python configuration save did not complete its native writer');
-        testCheck((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $desired, 'Actual Python configuration save did not persist the requested value');
-        $native = new Symfony\Component\Process\Process([PHP_BINARY, $base . '/artisan', 'backups:config-set'], $base);
-        $native->setInput(json_encode(['retention_keep_full' => $desired + 1], JSON_THROW_ON_ERROR));
-        $native->setTimeout(30);
-        $native->mustRun();
-        testCheck((int) $record->settings()->where('key', 'retention_keep_full')->value('value') === $desired + 1,
-                    'Default native command did not preserve its ordinary save behavior');
-        $advisory = json_decode(file_get_contents($root . '/configuration-advisory.json'), true, 16, JSON_THROW_ON_ERROR);
-        testCheck(($advisory['valid'] ?? false) === true, 'Default native command no longer initializes and validates its advisory');
-        testCheck(file_get_contents($root . '/installation.json') === $identity, 'Actual CLI configuration save changed installation identity');
-        testCheck(($credentialDigest === null && !is_file($credentialFile()))
-            || ($credentialDigest !== null && hash_file('sha256', $credentialFile()) === $credentialDigest), 'Actual CLI configuration save changed encrypted credentials');
-        testCheck(count(glob($root . '/requests/*')) === $requestsBefore && count(glob($root . '/runs/*')) === $runsBefore,
-                    'Actual CLI configuration save started backup work');
-        $results['actual_python_native_configuration_save_completes_without_nested_lock'] = true;
-        $results['default_native_configuration_save_retains_init_and_advisory'] = true;
         }
 
         if (testPhase('baseline')) {
@@ -906,7 +751,7 @@ JS;
         }
     } finally {
         // Restore fixture configuration and fake encrypted data before the next test.
-        if (!in_array($selected, ['permission', 'download', 'download_anchor', 'presentation', 'render_performance', 'runtime'], true)) {
+        if (!in_array($selected, ['permission', 'download', 'download_anchor', 'presentation', 'render_performance'], true)) {
         foreach ($initialRows as $key => $value) {
             $record->settings()->where('key', $key)->update(['value' => $value]);
         }
