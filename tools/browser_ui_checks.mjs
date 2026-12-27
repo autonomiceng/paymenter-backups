@@ -230,10 +230,10 @@ try {
     });
   }
   if (phase === 'inspect' || phase === 'all') {
-    await check('default directory is the placeholder and setup names the cron line', async () => {
+    await check('the default backup folder is shown as text and setup names the cron line', async () => {
       await load(page, 'Settings');
-      const placeholder = await field(page, 'local_path').getAttribute('placeholder');
-      assert(placeholder === metadata.private_root + '/backups' || placeholder === metadata.private_root + '/artifacts', `Unexpected default directory ${placeholder}`);
+      const folder = page.locator('.fi-fo-field', {has: field(page, 'local_path')}).last(); const defaultDirectory = metadata.private_root + '/backups';
+      assert((await folder.innerText()).includes(defaultDirectory), `The default folder ${defaultDirectory} isn't shown`);
       await load(page, 'Backups'); const setup = page.locator('[id="setup"]');
       assert.equal(await setup.isVisible(), true, 'Setup block hidden while the cron job never ran');
       const text = await setup.innerText();
@@ -248,7 +248,7 @@ try {
       assert.doesNotMatch(await database.innerText(), /maintenance|queue worker|No other program|Redis/i, 'Database readiness leaked full-only requirements');
       assert.equal(await page.getByRole('link', {name: 'Paymenter scheduler setup', exact: true}).count(), 0, 'External scheduler link returned');
       await shot(page, 'setup-readiness');
-      return {defaultDirectory: placeholder, cronLineShown: true};
+      return {defaultDirectory, cronLineShown: true};
     });
     await check('desktop light, dark, mobile tabs and overflow', async () => {
       for (const scheme of ['light', 'dark']) {

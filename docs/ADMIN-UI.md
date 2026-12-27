@@ -56,7 +56,9 @@ Each sentence does one job. Never repeat an explanation in a description, helper
 status line. Don't describe the interface ("click X to Y"). Errors say what happened and
 what to do, and never apologise. Name what the person sees ("the site stays online"),
 not internals. Details may show a safe error code labelled "Error code"; private paths,
-stderr and JSON never appear. Keep every page word in the extension's message classes.
+stderr and JSON never appear. An empty path setting names what is in use in the text
+under it; a gray placeholder reads as a saved value. Keep every page word in the
+extension's message classes.
 
 "Starts within a minute" appears only while the cron job checked in within five minutes
 and no other task is active. Otherwise the page says when the cron job last ran.
