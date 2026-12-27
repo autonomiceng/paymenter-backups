@@ -62,6 +62,8 @@ class Backups extends Page implements HasTable
     private const KINDS = ['database-online' => 'database', 'full-quiesced' => 'full'];
     private const KIND_LABELS = ['database-online' => 'Database backups', 'full-quiesced' => 'Full backups'];
     private const ACTIVE = ['pending', 'deferred', 'launching', 'running'];
+    /** How long the page keeps asking while every read fails. */
+    private const FAILING_SECONDS = 600;
     /** "Runs at 00:15, 06:15, …" for the hourly database schedule, evaluated in the browser. */
     private const HOURLY_SENTENCE_JS = <<<'JS'
         (() => {
@@ -74,14 +76,15 @@ class Backups extends Page implements HasTable
             return 'Runs at ' + (slots.length <= 4 ? slots.slice(0, -1).join(', ') + ' and ' + slots[slots.length - 1] : slots.slice(0, 3).join(', ') + ' and so on') + '.';
         })()
         JS;
+    /** Whether a secret field on any tab holds text. A response clears it. */
+    public const TYPED_SECRET_JS = '[...Object.values($wire.s3Keys ?? {}), $wire.encryptionInput?.passphrase].some(Boolean)';
     /** Whether the form holds anything Save has not stored. A number typed again is text in the browser. */
     private const UNSAVED_JS = <<<'JS'
         (() => {
             const plain = (state) => JSON.stringify(state, (key, value) => Array.isArray(value) ? [...value].sort() : typeof value === 'number' ? String(value) : value ?? '');
-            return plain($wire.settings) !== plain($wire.savedSettings)
-                || [...Object.values($wire.s3Keys ?? {}), $wire.encryptionInput?.passphrase].some(Boolean);
+            return plain($wire.settings) !== plain($wire.savedSettings);
         })()
-        JS;
+        JS . ' || ' . self::TYPED_SECRET_JS;
     /** What automatic cleanup deletes with the storage switches as they stand in the form. */
     private const CLEANUP_SENTENCE_JS = <<<'JS'
         'Each run can delete older backups ' + (! $get('upload_s3') ? 'beyond the limits here' : $get('keep_local') ? 'beyond the limits here and in S3' : 'under your S3 rules') + ', starting with the first run.'
@@ -101,9 +104,6 @@ class Backups extends Page implements HasTable
     /** A link can open the history on the backups it is about. */
     #[Url(as: 'search')]
     public $tableSearch = '';
-    /** Nonsecret fingerprint of the recovery key this administrator was shown or created. */
-    #[Locked]
-    public ?string $recoveryFingerprint = null;
     /** Server-set window in which this component may render the key it was granted, after the confirmed Show step. */
     #[Locked]
     public ?int $revealGrantUntil = null;
@@ -115,9 +115,12 @@ class Backups extends Page implements HasTable
     /** The settings as last loaded or saved, so the browser can tell when the form holds something newer. */
     #[Locked]
     public array $savedSettings = [];
-    /** What the page updates itself for: a task, or the start time of the next scheduled backup. */
+    /** What the page updates itself for: a task, or the start time of the next scheduled backup. 'stopped' once reads failed for too long. */
     #[Locked]
     public ?string $following = null;
+    /** When the reads behind those updates began to fail. */
+    #[Locked]
+    public ?int $failingSince = null;
 
     private ?array $overviewCache = null;
     /** Setup items for the current overview, recomputed when the overview is read again. */
@@ -187,8 +190,9 @@ class Backups extends Page implements HasTable
     public function dehydrate(): void
     {
         $this->noteClearedSecrets();
-        $this->s3Keys = ['access_key' => null, 'secret_key' => null, 'session_token' => null];
-        $this->encryptionInput = ['source' => in_array($this->encryptionInput['source'] ?? null, ['generate', 'passphrase'], true) ? $this->encryptionInput['source'] : 'generate', 'passphrase' => null];
+        // Empty text, as the browser holds it: with null, a late reply looks like a change and wipes a key typed meanwhile.
+        $this->s3Keys = ['access_key' => '', 'secret_key' => '', 'session_token' => ''];
+        $this->encryptionInput = ['source' => in_array($this->encryptionInput['source'] ?? null, ['generate', 'passphrase'], true) ? $this->encryptionInput['source'] : 'generate', 'passphrase' => ''];
         $this->revealedKey = null;
     }
 

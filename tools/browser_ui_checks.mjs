@@ -177,9 +177,13 @@ async function follow(page, requestId, shown, message) {
   // A failed read shows no tasks either, so the page must also have read the end of this one.
   await browserState(async () => await page.locator('[wire\\:key="follow-task"]').count() === 0 && await shown(), message);
   assert.equal(await page.evaluate(() => window.watched), true, 'The page reloaded while it was watched');
-  let asked = 0; const count = request => { if (request.method() === 'POST') asked++; };
-  await page.waitForTimeout(1000); page.on('request', count); await page.waitForTimeout(6000); page.off('request', count);
-  assert.equal(asked, 0, 'The page keeps asking after its last task finished');
+  await quiet(page, 'The page keeps asking after its last task finished');
+}
+async function quiet(page, message) {
+  // Notifications ask too, when one shows and when it closes.
+  let asked = 0; const count = request => { if (/Pages\W+Backups/.test(request.postData() || '')) asked++; };
+  page.on('request', count); await page.waitForTimeout(7000); page.off('request', count);
+  assert.equal(asked, 0, message);
 }
 async function closeDialog(page) {
   const modal = page.locator('.fi-modal.fi-modal-open'); const id = await modal.getAttribute('id');
@@ -522,6 +526,7 @@ try {
       }
       let dialog = page.locator('.fi-modal.fi-modal-open');
       await dialog.getByRole('heading', {name: 'Show the recovery key?', exact:true}).waitFor();
+      if (!existingKey) assert.equal(await page.getByRole('button', {name:'I saved it',exact:true}).count(), 0, 'A key nobody has seen can be confirmed');
       await livewire(page, () => dialog.getByRole('button', {name:'Show key', exact:true}).click());
       dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name:'Recovery key',exact:true}).waitFor();
       const secret = await dialog.locator('[data-backups-command] span').first().textContent(); assert.match(secret, /^[a-f0-9]{64}$/);
@@ -736,6 +741,12 @@ try {
       const beforeStorage = await requests();
       await livewire(page, () => page.getByRole('button', {name:'Test storage',exact:true}).first().click());
       const storageTest = await newRequest(beforeStorage, 'destination-test');
+      // The task keeps this tab polling, except while a typed key would be lost.
+      const replacement = page.locator('[id="s3KeysForm.secret_key"]'); const tab = name => page.getByRole('tab', {name, exact:true}).click();
+      await tab('Settings'); await replacement.fill('typed-not-saved'); await tab('Backups');
+      await quiet(page, 'The page asks while a typed key is not saved');
+      await tab('Settings'); assert.equal(await replacement.inputValue(), 'typed-not-saved', 'An update cleared a typed key');
+      await replacement.fill(''); await tab('Backups');
       const testing = page.getByRole('button', {name:'Test storage',exact:true}).first();
       await follow(page, storageTest.request_id, () => testing.isEnabled(), 'The open page never showed the finished storage test');
       const storageCompleted = (await requests()).find(item => item.request_id === storageTest.request_id);

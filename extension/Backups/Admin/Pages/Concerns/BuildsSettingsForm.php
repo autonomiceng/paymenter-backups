@@ -176,7 +176,7 @@ trait BuildsSettingsForm
                                 ->visible(fn () => $this->keyState() === 'none')->visibleJs("\$get('s3_encryption')"),
                             Group::make([
                                 Text::make(fn () => $this->recoveryKeySentence()),
-                                Actions::make(fn () => [...$this->recoveryKeyActions(), $this->rotateRecoveryKeyAction(), $this->discardRecoveryKeyAction()]),
+                                Actions::make(fn () => [$this->showRecoveryKeyAction(), $this->rotateRecoveryKeyAction(), $this->discardRecoveryKeyAction()]),
                             ])->dense()->visible(fn () => $this->keyState() !== 'none')->visibleJs("\$get('s3_encryption')"),
                             Checkbox::make('plaintext_offsite_acknowledged')->label($label('plaintext_offsite_acknowledged'))
                                 ->helperText('They contain customer data, .env and APP_KEY. Give these keys access to this bucket only.')
@@ -232,11 +232,15 @@ trait BuildsSettingsForm
                 Sheet::section('Full backup diagnostics')->id('full-backup-checks')->schema(fn () => $this->detectedChecks()),
             ], end: [
                 // Save ends the sheet, so on a phone it comes before the diagnostics.
-                // It stays in view on this long form, and says when something waits for it.
+                // While something waits for it, it says so and stays in view on this long form.
                 Actions::make([
                     Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s']),
                     Html::make(new HtmlString('<span class="fi-sc-text" role="status" x-cloak x-show="' . e(self::UNSAVED_JS) . '">Unsaved changes</span>')),
-                ])->sticky(),
+                ])->sticky()->extraAttributes([
+                    // Filament pins it whenever it scrolls out of view.
+                    'x-init' => 'enableSticky = () => (isSticky = (' . self::UNSAVED_JS . ') && $el.getBoundingClientRect().top > 0)',
+                    'x-effect' => 'isSticky = (' . self::UNSAVED_JS . ') && $el.getBoundingClientRect().top > window.innerHeight',
+                ]),
             ])])->livewireSubmitHandler('saveSettings'),
         ])->statePath('settings');
     }

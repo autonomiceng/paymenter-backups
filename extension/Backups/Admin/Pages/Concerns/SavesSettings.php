@@ -151,10 +151,9 @@ trait SavesSettings
         $created = false;
         if ($keySetup !== null) {
             try {
-                $result = $keySetup['source'] === 'passphrase'
+                $keySetup['source'] === 'passphrase'
                     ? Runtime::encryptionKey('import', ['passphrase' => $keySetup['passphrase']])
                     : Runtime::encryptionKey('generate');
-                $this->recoveryFingerprint = is_string($result['fingerprint'] ?? null) ? $result['fingerprint'] : null;
                 $created = true;
                 if ($keySetup['source'] === 'passphrase') { $this->secretsSaved['passphrase'] = true; }
             } catch (\Throwable $error) {

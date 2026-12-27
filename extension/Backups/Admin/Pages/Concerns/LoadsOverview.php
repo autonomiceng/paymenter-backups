@@ -158,14 +158,26 @@ trait LoadsOverview
     private function nextToFollow(): ?string
     {
         $this->overview();
-        // One failed read must not end the updates of a running task.
-        if ($this->overviewError !== null) { return $this->following === 'task' ? 'task' : null; }
+        if ($this->overviewError !== null) {
+            // A failed read says nothing about the task or the scheduled start, so time ends the watch, not the failure.
+            if ($this->following !== 'task' && !(is_numeric($this->following) && (int) $this->following <= time())) { return $this->following; }
+            $this->failingSince ??= time();
+            return time() - $this->failingSince < self::FAILING_SECONDS ? $this->following : 'stopped';
+        }
+        $this->failingSince = null;
         if ($this->hasActiveWork()) { return 'task'; }
         $due = is_numeric($this->following) ? (int) $this->following : null;
         $started = $due !== null && array_filter($this->overview()['runs'], static fn ($run) => (float) $run['created_at'] >= $due) !== [];
         if ($due !== null && $due <= time() && time() - $due < 180 && !$started) { return (string) $due; }
         $next = array_filter(array_map(fn ($mode) => ($this->scheduleFor($mode)['frequency'] ?? 'off') === 'off' ? null : $this->scheduleFor($mode)['next_at'] ?? null, array_keys(self::KINDS)));
         return $next ? (string) (int) min($next) : null;
+    }
+
+    /** Starts the updates again after they stopped. */
+    public function checkAgain(): void
+    {
+        $this->authorizeAction();
+        if ($this->following === 'stopped') { [$this->following, $this->failingSince] = ['task', null]; }
     }
 
     private function activeRequest(string $action, ?string $runId = null): ?array

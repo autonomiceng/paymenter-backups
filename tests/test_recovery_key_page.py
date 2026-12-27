@@ -22,6 +22,7 @@ namespace Filament\Pages {
         public function __get($name) { return $this->forms[$name]; }
         public function getId() { return 'isolated'; }
         public function dispatch(...$args) {}
+        public function replaceMountedAction(...$args) {}
     }
 }
 namespace Filament\Tables\Contracts { interface HasTable {} }
@@ -106,7 +107,7 @@ foreach ($input['forms'] ?? [] as $name => $state) {
 }
 if ($input['method'] === 'reveal-flow') {
     \Paymenter\Extensions\Others\Backups\Runtime::$fingerprint = $input['confirmed_fingerprint'];
-    $class->getMethod('grantReveal')->invoke($page);
+    $class->getMethod('openRecoveryKey')->invoke($page);
     $class->getMethod('revealAllowed')->invoke($page);
     if (array_key_exists('current_fingerprint', $input)) {
         \Paymenter\Extensions\Others\Backups\Runtime::$fingerprint = $input['current_fingerprint'];
@@ -116,19 +117,6 @@ if ($input['method'] === 'reveal-flow') {
     $key = $class->getMethod('revealKey')->invoke($page);
     $result = ['allowed' => $allowed, 'grant' => $page->revealGrantKey, 'key' => $key,
                'calls' => \Paymenter\Extensions\Others\Backups\Runtime::$calls];
-} elseif ($input['method'] === 'acknowledge-flow') {
-    $action = $page->acknowledgeRecoveryKeyAction();
-    $halted = false;
-    try {
-        if (isset($input['changed_configuration'])) {
-            $class->getProperty('overviewCache')->setValue($page, ['initialized' => true, 'configuration' => $input['changed_configuration']]);
-        }
-        $action->callbacks['action']($action, $action->callbacks['arguments']);
-    } catch (\RuntimeException $error) {
-        if ($error->getMessage() !== 'halted') { throw $error; }
-        $halted = true;
-    }
-    $result = ['halted' => $halted, 'calls' => \Paymenter\Extensions\Others\Backups\Runtime::$calls];
 } else {
     $arguments = match ($input['method']) {
         'blockers' => [$input['mode'] ?? 'database-online'],
@@ -185,17 +173,26 @@ class PageEngineContracts(PrivateFixture):
 
     def test_open_page_follows_tasks_and_scheduled_starts_until_they_end(self):
         now = int(time.time())
-        def follows(following=None, requests=(), runs=(), next_at=None, error=None):
+        def follows(following=None, requests=(), runs=(), next_at=None, error=None, failing=None):
             schedules = {'full': {'frequency': 'off', 'next_at': None},
                          'database': {'frequency': 'hourly' if next_at else 'off', 'next_at': next_at}}
             configuration = {'available': True, 'valid': True, 'schedules': schedules}
-            return self.page(configuration, 'nextToFollow', properties={'following': following, 'overviewError': error}, overview={
+            return self.page(configuration, 'nextToFollow', properties={
+                'following': following, 'overviewError': error, 'failingSince': failing}, overview={
                 'initialized': True, 'configuration': configuration, 'requests': list(requests), 'runs': list(runs)})
         running = {'status': 'running', 'created_at': now}
         self.assertIsNone(follows('task'))
         self.assertEqual(follows(requests=[{'status': 'pending'}]), 'task')
         self.assertEqual(follows(runs=[running]), 'task')
-        self.assertEqual(follows('task', error='engine-unavailable'), 'task')
+        # Failed reads never end the watch by themselves. Ten minutes of them do.
+        due = str(now - 400)
+        for watched in ('task', due):
+            self.assertEqual(follows(watched, error='engine-unavailable'), watched)
+            self.assertEqual(follows(watched, error='engine-unavailable', failing=now - 300), watched)
+            self.assertEqual(follows(watched, error='engine-unavailable', failing=now - 700), 'stopped')
+        self.assertEqual(follows('stopped', error='engine-unavailable'), 'stopped')
+        self.assertEqual(follows('stopped', requests=[{'status': 'running'}]), 'task')
+        self.assertEqual(follows(str(now + 900), error='engine-unavailable', failing=now - 700), str(now + 900))
         self.assertIsNone(follows(error='engine-unavailable'))
         self.assertEqual(follows(next_at=now + 900.0), str(now + 900))
         self.assertEqual(follows(str(now - 20), next_at=now + 3580.0), str(now - 20))
@@ -224,17 +221,3 @@ class PageEngineContracts(PrivateFixture):
         result = self.page(configuration, 'validatedInput', **self.submitted_secrets(passphrase, s3))
         self.assertEqual(result[1], s3)
         self.assertEqual(result[2]['passphrase'], passphrase)
-
-    def test_acknowledgement_submits_only_the_key_its_button_named(self):
-        original, replacement = 'a' * 64, 'b' * 64
-        for shown in (None, original):
-            with self.subTest(shown=shown):
-                result = self.page(self.pending_configuration(original), 'acknowledge-flow',
-                                   properties={'recoveryFingerprint': shown},
-                                   changed_configuration=self.pending_configuration(replacement))
-                self.assertTrue(result['halted'])
-                self.assertEqual(result['calls'], [])
-        result = self.page(self.pending_configuration(original), 'acknowledge-flow',
-                           properties={'recoveryFingerprint': original})
-        self.assertFalse(result['halted'])
-        self.assertEqual(result['calls'], [['acknowledge', {'fingerprint': original}]])

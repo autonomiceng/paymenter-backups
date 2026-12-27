@@ -14,12 +14,6 @@ use Paymenter\Extensions\Others\Backups\Runtime;
 
 trait ManagesRecoveryKeys
 {
-    /** Show, download and confirm, for a key that still needs its confirmation; show and download otherwise. */
-    private function recoveryKeyActions(): array
-    {
-        return [$this->showRecoveryKeyAction(), $this->downloadRecoveryKeyAction(), $this->acknowledgeRecoveryKeyAction()];
-    }
-
     public function showRecoveryKeyAction(): Action
     {
         return Action::make('showRecoveryKey')->label('Show recovery key')->icon('ri-eye-line')->color('gray')->button()->size(Size::Small)
@@ -29,8 +23,7 @@ trait ManagesRecoveryKeys
             ->modalSubmitActionLabel('Show key')
             ->action(function () {
                 $this->authorizeAction();
-                $this->grantReveal();
-                $this->replaceMountedAction('recoveryKey');
+                $this->openRecoveryKey();
             });
     }
 
@@ -41,12 +34,13 @@ trait ManagesRecoveryKeys
         catch (\Throwable) { return null; }
     }
 
-    /** One-time, short-lived permission set only by a confirmed Show (or a confirmed rotation). */
-    private function grantReveal(): void
+    /** Opens the key's dialog with a one-time, short-lived permission, only after a confirmed Show (or a confirmed rotation). */
+    private function openRecoveryKey(): void
     {
         $identity = $this->revealIdentity();
         if ($identity === null) { throw new \RuntimeException('archive-key-unavailable'); }
         session()->put(self::REVEAL_GRANT, ['user' => Auth::id(), 'key' => $identity, 'until' => time() + 30]);
+        $this->replaceMountedAction('recoveryKey', ['fingerprint' => $identity]);
     }
 
     /**
@@ -71,7 +65,10 @@ trait ManagesRecoveryKeys
         return true;
     }
 
-    /** Opened only from Show recovery key. The key lives in this modal's rendered content, never in Livewire state. */
+    /**
+     * Opened only from Show recovery key. The key lives in this modal's rendered content, never in Livewire state.
+     * "I saved it" confirms the key this dialog opened with, so an old dialog can't confirm a newer key.
+     */
     public function recoveryKeyAction(): Action
     {
         return Action::make('recoveryKey')->modalHeading('Recovery key')->modalWidth('2xl')
@@ -83,8 +80,25 @@ trait ManagesRecoveryKeys
                 }
             })
             ->schema(fn () => $this->recoveryKeySchema())
-            ->modalSubmitAction(false)->modalCancelActionLabel('Close')
-            ->extraModalFooterActions(fn () => [$this->downloadRecoveryKeyAction(), $this->acknowledgeRecoveryKeyAction()->cancelParentActions()]);
+            ->modalSubmitAction(fn (Action $action) => $this->pendingKeyShort() !== null && isset($this->revealKey()['secret']) ? $action : false)
+            ->modalSubmitActionLabel('I saved it')->modalCancelActionLabel('Close')
+            ->extraModalFooterActions(fn () => [$this->downloadRecoveryKeyAction()])
+            ->action(function (Action $action, array $arguments) {
+                $this->authorizeAction();
+                $this->overviewCache = null;
+                try {
+                    $current = Runtime::recoveryKeyFingerprint() ?? throw new \RuntimeException('archive-key-required');
+                    if ($current !== ($arguments['fingerprint'] ?? null)) {
+                        Notification::make()->title('Recovery key not confirmed')->danger()->body('A newer key was made. Save that one.')->send();
+                        return;
+                    }
+                    Runtime::encryptionKey('acknowledge', ['fingerprint' => $current]);
+                    Notification::make()->title('Recovery key confirmed')->body('Uploads to S3 can start.')->success()->send();
+                } catch (\Throwable $error) {
+                    Notification::make()->title('Recovery key not confirmed')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
+                    $action->halt();
+                }
+            });
     }
 
     private function revealKey(): ?array
@@ -100,7 +114,6 @@ trait ManagesRecoveryKeys
         } catch (\Throwable $error) {
             return $this->revealedKey = ['error' => $error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'];
         }
-        if (is_string($key['fingerprint'] ?? null)) { $this->recoveryFingerprint = $key['fingerprint']; }
         return $this->revealedKey = ['secret' => (string) ($key['secret'] ?? ''), 'fingerprint' => (string) ($key['fingerprint'] ?? '')];
     }
 
@@ -130,48 +143,12 @@ trait ManagesRecoveryKeys
                 try {
                     // A fresh signed address each time; it expires after a few minutes.
                     $url = Runtime::recoveryKeyUrl();
-                    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
-                    if (is_string($query['fingerprint'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $query['fingerprint'])) {
-                        $this->recoveryFingerprint = $query['fingerprint'];
-                    }
                     FilamentView::spaUrlExceptions([$url]);
                     $this->redirect($url, navigate: false);
                 } catch (\Throwable $error) {
                     Notification::make()->title('Recovery key not downloaded')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
                 }
             });
-    }
-
-    /** One press confirms the key the button was drawn for. A key replaced since then needs its own. */
-    public function acknowledgeRecoveryKeyAction(): Action
-    {
-        return Action::make('acknowledgeRecoveryKey')->label('I saved it')->icon('ri-check-line')->color('primary')->button()->size(Size::Small)
-            ->visible(fn () => $this->pendingKeyShort() !== null)
-            ->arguments(['key' => $this->pendingKeyShort()])
-            ->action(function (Action $action, array $arguments) {
-                $this->authorizeAction();
-                try {
-                    Runtime::encryptionKey('acknowledge', ['fingerprint' => $this->pendingFingerprint($arguments['key'] ?? null)]);
-                    $this->overviewCache = null;
-                    Notification::make()->title('Recovery key confirmed')->body('Uploads to S3 can start.')->success()->send();
-                } catch (\Throwable $error) {
-                    Notification::make()->title('Recovery key not confirmed')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
-                    $action->halt();
-                }
-            });
-    }
-
-    /** The full identity of the key awaiting confirmation. It must still be the key the button named, and the one shown or downloaded here. */
-    private function pendingFingerprint(mixed $named): string
-    {
-        $fingerprint = $this->keyInfo()['pending_fingerprint'] ?? null;
-        $short = $this->pendingKeyShort();
-        if (!is_string($fingerprint) || !preg_match('/^[a-f0-9]{64}$/D', $fingerprint)) { throw new \RuntimeException('archive-key-unavailable'); }
-        if ($short === null || $named !== $short || !str_starts_with($fingerprint, $short)
-            || ($this->recoveryFingerprint !== null && !hash_equals($fingerprint, $this->recoveryFingerprint))) {
-            throw new \RuntimeException('archive-key-mismatch');
-        }
-        return $fingerprint;
     }
 
     public function rotateRecoveryKeyAction(): Action
@@ -184,11 +161,9 @@ trait ManagesRecoveryKeys
             ->action(function () {
                 $this->authorizeAction();
                 try {
-                    $result = Runtime::encryptionKey('generate');
-                    $this->recoveryFingerprint = is_string($result['fingerprint'] ?? null) ? $result['fingerprint'] : null;
+                    Runtime::encryptionKey('generate');
                     $this->overviewCache = null;
-                    $this->grantReveal();
-                    $this->replaceMountedAction('recoveryKey');
+                    $this->openRecoveryKey();
                 } catch (\Throwable $error) {
                     Notification::make()->title('Recovery key not created')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-invalid'))->send();
                 }
@@ -208,7 +183,6 @@ trait ManagesRecoveryKeys
                 $this->authorizeAction();
                 try {
                     Runtime::encryptionKey('discard-pending');
-                    $this->recoveryFingerprint = null;
                     $this->overviewCache = null;
                     Notification::make()->title('Recovery key discarded')->success()->send();
                 } catch (\Throwable $error) {
