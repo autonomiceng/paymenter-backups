@@ -78,7 +78,7 @@ trait BuildsSettingsForm
                             ->accepted()->validationMessages(['accepted' => 'Confirm the complete list before saving.']),
                     ])),
                 Sheet::section('First-time setup')->id('first-time-setup')
-                    ->description('Choose where Backups keeps its private data. You can\'t change this after the first save.')
+                    ->description('Choose where to store backup history and encrypted keys. You can\'t change this after saving.')
                     ->visible(fn () => !$this->initialized())
                     ->schema(Sheet::contentRows([
                         $path('private_root', 'Leave empty to use ' . $dataFolder . '. Must be outside Paymenter and any public web folder.')
@@ -123,7 +123,7 @@ trait BuildsSettingsForm
                         ->helperText('When off, each backup is deleted here once its S3 copy is verified.')
                         ->accepted(fn (Get $get) => !$get('upload_s3'))
                         ->validationMessages(['accepted' => 'Keep backups on this server, upload them to S3, or both.']),
-                    $path('local_path', fn () => ($this->defaultBackupFolder() ?? 'Leave empty to use the data folder.') . ' Must be private and outside Paymenter.'),
+                    $path('local_path', fn () => ($this->defaultBackupFolder() ?? 'Leave empty for the data folder\'s backups subfolder.') . ' Must be private and outside Paymenter.'),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         $gib('local_byte_budget', 'New backups stop at this size.', true),
                         $gib('minimum_free_bytes', 'Backups stop if free disk space would drop below this.', false),
@@ -197,7 +197,7 @@ trait BuildsSettingsForm
                     ->collapsible()->collapsed()->schema(Sheet::contentRows([
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Binary paths')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Text::make('An empty path uses the binary Backups detects.')->columnSpanFull(),
+                            Text::make('Leave empty for automatic detection.')->columnSpanFull(),
                             $tool('python'), $tool('php'), $tool('dump'),
                             $tool('mysql'), $tool('tar'), $tool('gzip'), $tool('gpg'),
                         ]),
