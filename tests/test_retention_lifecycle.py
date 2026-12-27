@@ -129,6 +129,25 @@ class RetentionLifecycle(unittest.TestCase):
         self.assertFalse(older.exists())
         self.assertTrue(self.item("newer")["local_complete"])
 
+    def test_upload_queued_during_cleanup_verification_keeps_its_source(self):
+        self.envelope["settings"].update(both(retention_keep=2, s3_retention_policy="count", s3_retention_keep=1))
+        older, _ = self.backup("older", 10)
+        self.backup("newer", 20)
+        retention.retention(self.state, self.envelope, execute=True)
+        self.assertNotIn(self.object("older"), self.store.objects)
+        expected = older.read_bytes()
+        self.envelope["settings"].update(both(retention_keep=1))
+        verify = retention.verify
+
+        def queue_during_check(state, run_id, record):
+            if run_id == "older":
+                requests.create(state, "deliver", {"run_id": run_id})
+            return verify(state, run_id, record=record)
+
+        with patch.object(retention, "verify", queue_during_check):
+            retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(older.read_bytes(), expected)
+
     def test_s3_age_expiry_keeps_the_newest_copy_when_every_copy_is_past_the_limit(self):
         self.envelope["settings"].update(both(retention_keep=3, s3_retention_policy="age", s3_retention_days=30))
         self.backup("older", time.time() - 90 * 86400)

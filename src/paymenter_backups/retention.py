@@ -391,7 +391,8 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
                 skipped.append({'run_id': item['run_id'], 'location': 'local', 'code': code})
                 continue
         healthy.append(item)
-    if damaged:
+    # Uploads can reserve a local source while cleanup verifies the archives.
+    if damaged or (execute and local_candidates):
         # A damaged copy neither counts toward the limit nor loses its other copy.
         items = healthy
         if due:
