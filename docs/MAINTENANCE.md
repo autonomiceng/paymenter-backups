@@ -52,7 +52,8 @@ python tools/native_ui_fixture.py serve --release dist/first.zip --php /path/to/
 
 Use its `ui-fixture.json` work folder and URL with `tools/browser_ui_checks.mjs`
 (`--workroot`, `--base-url`, `--package-path /path/to/playwright`, `--phase all`,
-`--allow-fixture-mutations`). Install Playwright and Chromium separately.
+`--allow-fixture-mutations`). Install Playwright, Chromium and the
+`mariadb` client separately.
 Check desktop and 390 px phone widths, light and dark, keyboard order and a real
 download by eye. The browser fixture uses database-only captures and loopback S3. Stop it with
 `python tools/native_ui_fixture.py stop --work /path/to/ui-fixture`; check
