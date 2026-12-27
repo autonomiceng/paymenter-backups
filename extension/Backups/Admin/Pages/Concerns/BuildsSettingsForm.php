@@ -247,7 +247,7 @@ trait BuildsSettingsForm
         $checked = $this->checks()['tools'][$tool] ?? null;
         if (!is_array($checked)) { return null; }
         $program = is_string($checked['resolved'] ?? null) ? $checked['resolved'] : '';
-        return ($checked['ok'] ?? false) === true ? 'Using ' . $program : Codes::toolProblem($checked['code'] ?? null, $program);
+        return ($checked['ok'] ?? false) === true ? 'Using ' . $program : Codes::toolProblem($tool, $checked['code'] ?? null, $program);
     }
 
     /** Detected jobs and stores, each with its fix. */
