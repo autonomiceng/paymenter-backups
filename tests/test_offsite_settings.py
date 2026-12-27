@@ -31,7 +31,7 @@ class MergedBridgeTests(unittest.TestCase):
         bridge = (ROOT / 'extension/Backups/bridge.php').read_text()
         # Include privacy and billing dispatch, not just credential transactions:
         # export must exercise the PHP branch that once required cronjob_time.
-        transaction = bridge[bridge.index("    if ($verb === 'document-roots') {"):bridge.index('} catch (Throwable $error) {\n    $safe =')]
+        transaction = bridge[bridge.index("    if ($verb === 'document-roots') {"):bridge.rindex('\n} catch (Throwable $error) {')]
         harness = archive_keys.HARNESS.replace(
             "require $argv[1] . '/extension/Backups/ArchiveEncryption.php';",
             "require $argv[1] . '/extension/Backups/ArchiveEncryption.php';\n"
