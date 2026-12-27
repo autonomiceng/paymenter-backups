@@ -53,6 +53,8 @@ trait BuildsReadiness
         $privateRootProblem = $this->privateRootProblem();
         if ($privateRootProblem !== null) {
             $problem = Readiness::readinessItem($privateRootProblem['code'], [], ['private_root_problem' => Codes::privateRootProblem($privateRootProblem)]);
+            // After setup the folder is plain text, so the fix is on the server and there is nothing to open.
+            if ($this->initialized()) { $problem['action'] = null; }
             $groups['all'][] = $problem + ['code' => $privateRootProblem['code'], 'id' => 'private-root-problem', 'page' => true, 'advisory' => false];
             return $groups;
         }

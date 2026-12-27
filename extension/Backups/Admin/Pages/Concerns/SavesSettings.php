@@ -113,7 +113,7 @@ trait SavesSettings
             $code = $error instanceof \RuntimeException ? $error->getMessage() : 'config-write-outcome-unknown';
             $cause = $error instanceof \Paymenter\Extensions\Others\Backups\EngineCommandException
                 ? Runtime::safeWriterCause($error->cause) : null;
-            if ($this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
+            if ($code !== 'config-write-outcome-unknown' && $this->refusedPrivateRoot($privateRoot, $docroots, $savedRoot)) { return; }
             if ($cause !== null) {
                 $this->overviewError = $code;
                 $this->overviewErrorCause = $cause;

@@ -60,6 +60,9 @@ final class Messages
         'Cleanup keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also skips backups awaiting upload, backups that failed verification, backups in an old S3 folder and copies downloaded from S3 in the last 24 hours.',
     ];
     public const RESTORE_SETTINGS = '5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data folder.';
+    public const DATA_FOLDER_SETUP = 'Choose where to store backup history and encrypted keys. You can\'t change this after saving.';
+    public const DATA_FOLDER_LOCKED = 'Holds backup history and encrypted keys, so it can\'t be changed. To store new backups elsewhere, change Backup folder.';
+    public const DETECT_PROGRAMS = 'Leave empty for automatic detection.';
     public const S3_ENCRYPTION_HELP = 'Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.';
     public const MANUAL_CLEANUP = 'The rules below apply only when you run cleanup.';
     public const CLEANUP_AFTER_UPLOAD = 'Uploads still remove local copies after verification.';
@@ -94,6 +97,19 @@ final class Messages
         };
         return [$line('full'), $line('database')];
     }
+
+    public static function dataFolderHelp(string $default): string
+    {
+        return 'Leave empty to use ' . $default . '. Must be outside Paymenter and any public web folder.';
+    }
+
+    /** $inUse is the default folder while the setting is empty, or null before setup and with a typed path. */
+    public static function backupFolderHelp(?string $inUse): string
+    {
+        return ($inUse !== null ? self::inUse($inUse) . '.' : 'Leave empty for the data folder\'s backups subfolder.') . ' Must be private and outside Paymenter.';
+    }
+
+    public static function inUse(string $path): string { return 'Using ' . $path; }
 
     public static function storageTestHint(bool $s3, ?string $bucket): string
     {

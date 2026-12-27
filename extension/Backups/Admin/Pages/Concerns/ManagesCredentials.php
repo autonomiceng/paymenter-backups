@@ -13,7 +13,6 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Runtime;
-use Paymenter\Extensions\Others\Backups\Settings;
 
 trait ManagesCredentials
 {

@@ -22,7 +22,6 @@ final class Codes
         // Scheduling and admission
         'busy' => 'Another backup task was running. This one will try again next minute.',
         'config-changed' => 'Settings changed while you were saving. Open Settings again and re-enter your changes.',
-        'config-save-failed' => 'Setup didn\'t finish. Open Settings again and check what was saved.',
         'config-coordination-required' => 'Save couldn\'t lock the settings. Run the normal Save command again.',
         'config-save-incomplete' => 'Save didn\'t finish. Open Settings again and check your settings and keys.',
         'config-write-outcome-unknown' => 'Refresh. If your changes are missing, reapply them and save.',
@@ -235,7 +234,6 @@ final class Codes
         'remote-copy-missing' => 'The S3 copy is missing. Check the bucket\'s lifecycle rules.',
         'remote-copy-damaged' => 'The S3 copy doesn\'t match its backup record. Use another backup.',
         'remote-copy-unknown' => 'The S3 copy hasn\'t been checked yet. Verify it.',
-        'remote-copy-error' => 'The S3 copy couldn\'t be checked. Check the S3 settings and keys, then try again.',
         'remote-copy-unavailable' => 'No completed S3 copy is recorded for this backup. Check its upload status before downloading from S3.',
         'remote-check-failed' => 'The S3 check couldn\'t finish. Check S3 access and try again.',
         'remote-archive-size-mismatch' => 'S3 file size mismatch',
@@ -253,7 +251,6 @@ final class Codes
         'schedule-superseded' => 'Replaced by a newer scheduled backup, or the schedule changed.',
         'remote-object-too-large' => 'A backup record in S3 is larger than allowed, so it isn\'t used.',
         'retention-remote-scope-changed' => 'Cleanup kept an S3 copy that\'s outside the current bucket or folder.',
-        'retention-skipped-damaged' => 'Cleanup kept a damaged backup. Delete it yourself once another backup is verified.',
         'retention-last-good-local-copy' => 'Cleanup kept this verified copy to preserve the required backups on this server.',
         'retention-last-good-s3-copy' => 'Cleanup kept this usable S3 copy as a protected backup.',
         'retention-mode-unknown' => 'Cleanup could not confirm whether this is a full or database backup, so it was kept. Check its backup record and manifest.',

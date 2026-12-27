@@ -220,6 +220,21 @@ if ($mode === 'upload') {
         $record->settings()->where('key', 'retention_keep_full')->update(['value' => (string) $writerCauseKeep]);
     }
 
+    // A writer that stops without an answer may have saved, so a folder problem must not turn that into "not saved".
+    $engineEntry = $base . '/extensions/Others/Backups/runtime/cli.py';
+    $engineSource = file_get_contents($engineEntry);
+    try {
+        file_put_contents($engineEntry, str_replace("import sys\n", "import sys\nif sys.argv[-2:] == ['config', 'set']:\n    pathlib.Path(sys.argv[sys.argv.index('--private-root') + 1]).chmod(0o750)\n    sys.exit()\n", $engineSource));
+        $save(['settings.retention_keep_full' => $writerCauseNextKeep]);
+        $outcomeNotices = $notices();
+        clearstatcache();
+        check((fileperms($root) & 0777) === 0750 && array_column($outcomeNotices, 'title') === ['Save outcome unknown'],
+            'An unknown save outcome was reported as a refusal: ' . json_encode($outcomeNotices));
+    } finally {
+        chmod($root, 0700);
+        file_put_contents($engineEntry, $engineSource);
+    }
+
     // A stale authorized web actor must be refused when the native process
     // cannot resolve the actor ID from the database.
     $admin->load('role');
