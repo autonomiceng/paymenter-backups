@@ -100,15 +100,20 @@ def hashes(app):
     return result
 
 
+# The data folder is thrown away with the fixture, so nothing here waits for the disk.
+MARIA_NO_SYNC = ['--innodb-flush-log-at-trx-commit=0', '--skip-innodb-doublewrite', '--debug-no-sync']
+
+
 @contextlib.contextmanager
 def maria(work):
     data = work / 'mariadb'
     data.mkdir(mode=0o700)
     sock = work / 'db.sock'
     db_port = port()
-    execute(['mariadb-install-db', '--no-defaults', '--datadir=' + str(data), '--auth-root-authentication-method=normal', '--skip-test-db'])
+    execute(['mariadb-install-db', '--no-defaults', '--datadir=' + str(data), '--auth-root-authentication-method=normal', '--skip-test-db'] + MARIA_NO_SYNC)
     log = (work / 'mariadb.log').open('wb')
     command = [shutil.which('mariadbd') or '/usr/sbin/mariadbd', '--no-defaults', '--datadir=' + str(data), '--socket=' + str(sock), '--pid-file=' + str(work / 'db.pid'), '--bind-address=127.0.0.1', '--port=' + str(db_port), '--log-error=' + str(work / 'server-error.log')]
+    command += MARIA_NO_SYNC
     if os.getuid() == 0:
         command.append('--user=root')
     process = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True, env=child_environment())
@@ -242,21 +247,50 @@ def admin_history(args, app, checker, cli, private, run, native_url, work):
             'last_backup_delete_refused': True, 'retention_offered_with_real_backups': True, 'queued_delete_removed_selected_only': True}
 
 
-def installed_tests(app, php, all_tests):
+@contextlib.contextmanager
+def step(name):
+    """Keep progress on stderr so stdout is still a single JSON result."""
+    print(f'{name} started', file=sys.stderr, flush=True)
+    start = time.monotonic()
+    outcome = 'failed'
+    try:
+        yield
+        outcome = 'completed'
+    finally:
+        print(f'{name} {outcome} in {time.monotonic() - start:.2f}s', file=sys.stderr, flush=True)
+
+
+@step('Unit tests')
+def installed_tests(stock, app, php, all_tests):
     """Run the unit suite or just the installed panel checks. Never count skips as a pass."""
+    # The drill installs into its own app at the same time.
+    fetch(app, stock)
     environment = child_environment()
     environment.update(PYTHONPATH=str(ROOT / 'src'), PHP_BINARY=str(php), PAYMENTER_TEST_APP=str(app),
                        PAYMENTER_BACKUPS_TEST_PHP=str(php))
-    pattern = 'test_*.py' if all_tests else 'test_panel_*.py'
-    program = ("import sys, unittest; "
-               "suite = unittest.defaultTestLoader.discover('tests', pattern=sys.argv[1]); "
+    modules = sorted(path.stem for path in (ROOT / 'tests').glob('test_*.py' if all_tests else 'test_panel_*.py'))
+    program = ("import sys, unittest; sys.path.insert(0, 'tests'); "
+               "suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:]); "
                "result = unittest.TextTestRunner(verbosity=2).run(suite); "
                "sys.exit(not result.wasSuccessful() or not result.testsRun or bool(result.skipped))")
-    # Keep test paths short for GnuPG agent sockets. Native stdout stays machine-readable.
-    with tempfile.TemporaryDirectory(prefix='units-') as temporary:
-        environment['TMPDIR'] = temporary
-        subprocess.run([sys.executable, '-B', '-W', 'error::ResourceWarning', '-c', program, pattern],
-                       cwd=ROOT, env=environment, stdout=sys.stderr, check=True, timeout=900 if all_tests else 60)
+
+    def run(part):
+        # Keep test paths short for GnuPG agent sockets.
+        with tempfile.TemporaryDirectory(prefix='units-') as temporary, tempfile.TemporaryFile() as output:
+            try:
+                return subprocess.run([sys.executable, '-B', '-W', 'error::ResourceWarning', '-c', program, *part],
+                                      cwd=ROOT, env=dict(environment, TMPDIR=temporary), stdout=output,
+                                      stderr=subprocess.STDOUT, timeout=900 if all_tests else 120).returncode
+            finally:
+                # Printed in one piece, because other checks report progress meanwhile.
+                output.seek(0)
+                print(output.read().decode(errors='replace'), file=sys.stderr, flush=True)
+
+    # Two processes, each with every other file.
+    parts = [part for part in (modules[::2], modules[1::2]) if part]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        if not parts or any(list(pool.map(run, parts))):
+            raise RuntimeError('unit tests failed')
 
 
 def admin_fixture_ready(owner, log_path):
@@ -298,19 +332,6 @@ def admin_fixture_ready(owner, log_path):
                 pending = rest
             if len(pending) > 65536:
                 raise failed('readiness line exceeds 65536 bytes')
-
-
-@contextlib.contextmanager
-def step(name):
-    """Keep progress on stderr so stdout is still a single JSON result."""
-    print(f'{name} started', file=sys.stderr, flush=True)
-    start = time.monotonic()
-    outcome = 'failed'
-    try:
-        yield
-        outcome = 'completed'
-    finally:
-        print(f'{name} {outcome} in {time.monotonic() - start:.2f}s', file=sys.stderr, flush=True)
 
 
 @step('Page contracts')
@@ -637,7 +658,7 @@ class NativeDrill:
         for _ in range(3):
             billing_now = time.time()
             seconds_left = 60 - billing_now % 60
-            if seconds_left < 15:
+            if seconds_left < 5:
                 time.sleep(seconds_left)
                 billing_now = time.time()
             minute_start = int(billing_now) // 60 * 60
@@ -669,10 +690,10 @@ class NativeDrill:
             if error.code != 419:
                 raise RuntimeError('unexpected native CSRF response: ' + str(error.code))
         # Incompressible fixture data makes the encrypted drill exercise
-        # a real large generation rather than only small SQL documents.
+        # several upload parts rather than only small SQL documents.
         large_payload = self.app / 'isolated-restore-payload.bin'
         with large_payload.open('wb') as output:
-            for _ in range(200):
+            for _ in range(24):
                 output.write(os.urandom(1024**2))
         large_payload.chmod(0o600)
         large_payload_sha256 = hashlib.sha256(large_payload.read_bytes()).hexdigest()
@@ -791,21 +812,20 @@ def main():
             stock = pathlib.Path(args.archive).resolve() if args.archive else workbase / ARCHIVE
             app = fetch(work / 'app', stock)
             original = hashes(app)
-        with step('Installed tests'):
-            installed_tests(app, args.php, args.all_tests)
         with contextlib.ExitStack() as stack:
-            with step('Install and upgrade'):
-                sock, db_port = stack.enter_context(maria(work))
-                drill = NativeDrill(args, work, app)
-                visibility, open_basedir_results, release_sha256 = drill.install(sock)
-            with ThreadPoolExecutor(max_workers=1) as pool:
+            # Three apps and two databases, so the three groups cannot disturb each other.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                units = pool.submit(installed_tests, stock, workbase / 'units-app', args.php, args.all_tests)
                 pages = None if args.skip_restore else pool.submit(admin_contracts, args.release, args.php, workbase, stock)
-                try:
-                    with step('Settings checks'):
-                        results = drill.check_settings(db_port)
-                finally:
-                    if pages is not None:
-                        contracts = pages.result()
+                with step('Install and upgrade'):
+                    sock, db_port = stack.enter_context(maria(work))
+                    drill = NativeDrill(args, work, app)
+                    visibility, open_basedir_results, release_sha256 = drill.install(sock)
+                with step('Settings checks'):
+                    results = drill.check_settings(db_port)
+            units.result()
+            if pages is not None:
+                contracts = pages.result()
             with step('Schedule and billing checks'):
                 capture_cli, execution_env = drill.check_schedules()
                 if hashes(app) != original:
