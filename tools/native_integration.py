@@ -593,7 +593,17 @@ class NativeDrill:
         results['credential_writer_serialized'] = True
         execute(self.cli + ['config', 'show'])
         execute(self.cli + ['schedule', 'show'])
+        # An ordinary settings Save leaves the installation, its keys and all backup work alone.
+        def untouched_state():
+            paths = [self.private / 'installation.json', *self.private.glob('credentials*.json'),
+                     *(path for folder in ('requests', 'runs') for path in (self.private / folder).rglob('*') if path.is_file())]
+            return {str(path.relative_to(self.private)): path.read_bytes() for path in paths}
+        before_saves = untouched_state()
+        if not any(name.startswith('credentials') for name in before_saves):
+            raise RuntimeError('ordinary Save check found no encrypted credentials')
         guarded_write(self.cli, ['config', 'set'], input=json.dumps({'settings': {'retention_keep_full': 5, 'retention_keep_database': 25}}).encode())
+        if untouched_state() != before_saves:
+            raise RuntimeError('CLI config set changed the installation, credentials or backup work')
         # This is the installed CLI's real config.lock/tick.lock path. The
         # audited Artisan write must not recursively run init under tick.lock.
         persisted_config = json.loads(execute(self.cli + ['config', 'show']))['settings']
@@ -607,6 +617,8 @@ class NativeDrill:
         advisory_before = advisory_path.stat()
         execute([self.php, 'artisan', 'backups:guard'], cwd=self.app)
         execute([self.php, 'artisan', 'backups:config-set'], cwd=self.app, input=json.dumps({'retention_keep_full': '5', 'retention_keep_database': '25'}).encode())
+        if untouched_state() != before_saves:
+            raise RuntimeError('direct Artisan config-set changed the installation, credentials or backup work')
         advisory_after = advisory_path.stat()
         if (advisory_before.st_ino, advisory_before.st_mtime_ns) == (advisory_after.st_ino, advisory_after.st_mtime_ns):
             raise RuntimeError('direct Artisan config-set skipped normal update behavior')

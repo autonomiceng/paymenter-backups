@@ -286,11 +286,12 @@ if ($mode === 'upload') {
         'stale billing guard blocked Settings Save');
     $notices();
     check(Illuminate\Support\Facades\Artisan::call('backups:guard') === 0, 'billing guard restore failed');
-    $restoreRows($before);
+    $restoreRows(array_diff_key($before, ['full_schedule' => true]));
+    // The page can turn that running schedule Off.
     // A billing overlap may be configured while Off; activation still needs host readiness.
-    $overlap = $save(['settings.full_time' => '23:59']);
+    $overlap = $save(['settings.full_schedule' => 'off', 'settings.full_time' => '23:59']);
     check($overlap->instance()->getErrorBag()->isEmpty() && $nativeRows()['full_schedule'] === 'off'
-        && $nativeRows()['full_time'] === '23:59', 'billing overlap blocked Settings Save');
+        && $nativeRows()['full_time'] === '23:59', 'running schedule not turned off, or billing overlap blocked Settings Save');
     $restoreRows($before);
     $notices();
 
@@ -370,6 +371,9 @@ if ($mode === 'upload') {
     check($unacknowledged->instance()->getErrorBag()->has('settings.plaintext_offsite_acknowledged') && $nativeRows() === $rowsBeforeS3, 'unencrypted uploads accepted without confirmation');
     $livewire = $save([...$s3Settings, ...$secrets]);
     check($livewire->instance()->getErrorBag()->isEmpty() && $nativeRows()['upload_s3'] === '1' && $nativeRows()['s3_encryption'] === '0', 'S3 settings not saved');
+    foreach (['settings', 'audits'] as $table) {
+        check(!str_contains(Illuminate\Support\Facades\DB::table($table)->get()->toJson(), 'CREDENTIAL-CANARY'), 'typed S3 key stored as plain text in ' . $table);
+    }
     check($secretFields($livewire) === [] && !str_contains($livewire->html(), 'CREDENTIAL-CANARY'), 'S3 key save kept input');
     $bound = $bridgeRead();
     check($bound['credentials'] === ['access_key' => 'ACCESS-CREDENTIAL-CANARY', 'secret_key' => 'SECRET-CREDENTIAL-CANARY', 'session_token' => 'TOKEN-CREDENTIAL-CANARY'], 'S3 keys not stored');
