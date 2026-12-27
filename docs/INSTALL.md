@@ -62,9 +62,10 @@ program folders still works.
 Open **System > Backups**. The Backups tab lists what is still needed; Settings edits
 everything in one form. Set the data folder and program paths before the first save if
 the defaults don't fit. The first save creates the data folder and the installation ID;
-after that the folder moves only from the terminal ([fix the saved data
-folder](CLI.md#fix-the-saved-data-folder)). Both schedules start off, with local storage
-on. Once the checks pass, hourly database and weekly full backups are a good start.
+after that the data folder can't be moved. To store new backups elsewhere, change
+**Backup folder**. If the saved path itself is wrong, [correct
+it](CLI.md#fix-the-saved-data-folder). Both schedules start off, with local storage on.
+Once the checks pass, hourly database and weekly full backups are a good start.
 
 The Backups page is the only web settings editor; the native Extensions page only
 enables, disables and uninstalls. If the saved list of public web folders is damaged,

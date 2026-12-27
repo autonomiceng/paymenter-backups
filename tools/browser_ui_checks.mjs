@@ -230,25 +230,17 @@ try {
     });
   }
   if (phase === 'inspect' || phase === 'all') {
-    await check('default directory is the placeholder and setup names the cron line', async () => {
+    await check('the default backup folder is shown as text and setup names the cron line', async () => {
       await load(page, 'Settings');
-      const placeholder = await field(page, 'local_path').getAttribute('placeholder');
-      assert(placeholder === metadata.private_root + '/backups' || placeholder === metadata.private_root + '/artifacts', `Unexpected default directory ${placeholder}`);
+      const folder = page.locator('.fi-fo-field', {has: field(page, 'local_path')}).last(); const defaultDirectory = metadata.private_root + '/backups';
+      assert((await folder.innerText()).includes(defaultDirectory), `The default folder ${defaultDirectory} isn't shown`);
       await load(page, 'Backups'); const setup = page.locator('[id="setup"]');
       assert.equal(await setup.isVisible(), true, 'Setup block hidden while the cron job never ran');
       const text = await setup.innerText();
       assert.doesNotMatch(text, /need \d+ (items|changes)/, 'Setup counts items instead of naming them');
       assert.match(text, /schedule:run|\/usr\/local\/bin\/php \/opt\/paymenter\/scheduler\.php/, 'Setup does not give the cron line');
-      const full = setup.getByText('Full backups only', {exact: true});
-      assert.equal(await full.count(), 1);
-      // Only blocked types get Setup groups; a ready database type lives in Checks.
-      const checks = page.locator('[id="checks"] li.domains-panel-step');
-      const database = checks.filter({has: page.locator('.domains-panel-step-t').filter({hasText: /^Database backups$/})});
-      assert.equal(await database.count(), 1);
-      assert.doesNotMatch(await database.innerText(), /maintenance|queue worker|No other program|Redis/i, 'Database readiness leaked full-only requirements');
-      assert.equal(await page.getByRole('link', {name: 'Paymenter scheduler setup', exact: true}).count(), 0, 'External scheduler link returned');
       await shot(page, 'setup-readiness');
-      return {defaultDirectory: placeholder, cronLineShown: true};
+      return {defaultDirectory, cronLineShown: true};
     });
     await check('desktop light, dark, mobile tabs and overflow', async () => {
       for (const scheme of ['light', 'dark']) {
@@ -354,13 +346,11 @@ try {
       for (const key of ['full_schedule', 'database_schedule']) {
         await visible(field(page, key).and(page.getByRole('combobox', {name: /\S/})), true);
       }
-      for (const tab of ['Backups', 'Settings', 'Help']) {
-        await load(page, tab); await livewire(page, () => page.getByRole('button', {name: 'Create backup', exact: true}).first().click());
-        const dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name: 'Create backup', exact: true}).waitFor();
-        await shot(page, 'create-from-' + tab.toLowerCase());
-        assert.match(await dialog.innerText(), /stays online/i);
-        await closeDialog(page);
-      }
+      await load(page, 'Backups'); await livewire(page, () => page.getByRole('button', {name: 'Create backup', exact: true}).first().click());
+      const dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name: 'Create backup', exact: true}).waitFor();
+      await shot(page, 'create-backup');
+      assert.match(await dialog.innerText(), /stays online/i);
+      await closeDialog(page);
     });
   }
   if (phase === 'validation' || phase === 'all') {

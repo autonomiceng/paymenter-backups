@@ -8,6 +8,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Flex;
@@ -22,6 +23,7 @@ use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\IconPosition;
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
@@ -42,8 +44,8 @@ trait BuildsSettingsForm
             ->numeric()->required()->inputMode('decimal')->step(0.01)
             ->rules(['numeric', $positive ? 'gt:0' : 'min:0', 'max:1000000', 'decimal:0,2'])
             ->validationMessages(['gt' => 'Enter more than 0.', 'decimal' => 'Use at most two decimals.']);
-        $path = static fn (string $key, string|\Closure|null $help = null, string|\Closure|null $placeholder = null) => TextInput::make($key)->label($label($key))
-            ->helperText($help)->placeholder($placeholder)->rules(['nullable', 'string', 'regex:/^\/[^\x00]*$/'])
+        $path = static fn (string $key, string|\Closure|null $help = null) => TextInput::make($key)->label($label($key))
+            ->helperText($help)->rules(['nullable', 'string', 'regex:/^\/[^\x00]*$/'])
             ->validationMessages(['regex' => 'Enter a full path starting with /.']);
         // Plain Laravel rules: Filament evaluates closures in rules() as its own utilities.
         $lineList = static fn (string $key, string $help) => Textarea::make($key)->label($label($key))->helperText($help)->rows(3)
@@ -64,7 +66,8 @@ trait BuildsSettingsForm
             $integer('s3_retention_days_' . $type, 'days', 'The newest backup in S3 is always kept.')
                 ->visibleJs("\$get('s3_retention_policy_{$type}') === 'age'"),
         ];
-        $tool = fn (string $key) => $path($key, null, fn () => $this->detectedTool($key));
+        $tool = fn (string $key) => $path($key, fn () => $this->detectedTool($key));
+        $dataFolder = PrivateStore::defaultPath(realpath(base_path()));
         $zones = array_combine(\DateTimeZone::listIdentifiers(), \DateTimeZone::listIdentifiers());
 
         return $schema->components([
@@ -77,10 +80,10 @@ trait BuildsSettingsForm
                             ->accepted()->validationMessages(['accepted' => 'Confirm the complete list before saving.']),
                     ])),
                 Sheet::section('First-time setup')->id('first-time-setup')
-                    ->description('Choose where Backups keeps its private data. You can\'t change this after the first save.')
+                    ->description('Choose where to store backup history and encrypted keys. You can\'t change this after saving.')
                     ->visible(fn () => !$this->initialized())
                     ->schema(Sheet::contentRows([
-                        $path('private_root', 'Holds backup history, the installation ID and encrypted keys. Must be outside Paymenter and any public web folder.', PrivateStore::defaultPath(realpath(base_path())))
+                        $path('private_root', 'Leave empty to use ' . $dataFolder . '. Must be outside Paymenter and any public web folder.')
                             ->visible(fn () => !$this->initialized()),
                         $lineList('extra_docroots', 'Document roots of other sites on this account, one per line. Backups are never stored inside them.')
                             ->visible(fn () => !$this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
@@ -122,8 +125,7 @@ trait BuildsSettingsForm
                         ->helperText('When off, each backup is deleted here once its S3 copy is verified.')
                         ->accepted(fn (Get $get) => !$get('upload_s3'))
                         ->validationMessages(['accepted' => 'Keep backups on this server, upload them to S3, or both.']),
-                    $path('local_path', 'In a private folder outside Paymenter. Leave empty to use the default.',
-                        fn () => $this->storage()['default_local_path'] ?? (($root = $this->safePrivateRoot()) ? $root . '/backups' : null)),
+                    $path('local_path', fn () => ($this->defaultBackupFolder() ?? 'Leave empty for the data folder\'s backups subfolder.') . ' Must be private and outside Paymenter.'),
                     Grid::make(['default' => 1, 'md' => 2])->schema([
                         $gib('local_byte_budget', 'New backups stop at this size.', true),
                         $gib('minimum_free_bytes', 'Backups stop if free disk space would drop below this.', false),
@@ -141,10 +143,10 @@ trait BuildsSettingsForm
                     Group::make([
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Bucket')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            TextInput::make('s3_endpoint')->label($label('s3_endpoint'))->placeholder('https://s3.example.com')
+                            TextInput::make('s3_endpoint')->label($label('s3_endpoint'))
                                 ->helperText('Leave empty for AWS. For other providers, enter their S3 API URL, for example https://s3.example.com.')
                                 ->rules(['nullable', 'regex:/^https:\/\/[^\s\/?#@]+(?:\/[^\s?#]*)?$/D'])->validationMessages(['regex' => 'Enter the provider\'s https:// API URL, without a username or query.']),
-                            TextInput::make('s3_region')->label($label('s3_region'))->placeholder('us-east-1'),
+                            TextInput::make('s3_region')->label($label('s3_region')),
                             TextInput::make('s3_bucket')->label($label('s3_bucket'))
                                 ->belowContent($this->link('bucketGuide', 'How to set up a backup bucket',
                                     'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/STORAGE.md')
@@ -197,7 +199,7 @@ trait BuildsSettingsForm
                     ->collapsible()->collapsed()->schema(Sheet::contentRows([
                         Group::make()->columns(['default' => 1, 'md' => 2])->schema([
                             Text::make('Binary paths')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            Text::make('An empty path uses the binary Backups detects.')->columnSpanFull(),
+                            Text::make('Leave empty for automatic detection.')->columnSpanFull(),
                             $tool('python'), $tool('php'), $tool('dump'),
                             $tool('mysql'), $tool('tar'), $tool('gzip'), $tool('gpg'),
                         ]),
@@ -214,10 +216,10 @@ trait BuildsSettingsForm
                             Text::make('Lock files')->weight(FontWeight::SemiBold)->columnSpanFull(),
                             $lineList('job_lock_paths', 'Leave empty to use the lock files your cron jobs use. One full path per line.'),
                         ]),
-                        Group::make()->columns(['default' => 1, 'md' => 2])->visible(fn () => $this->initialized())->schema([
+                        Group::make()->columns(1)->visible(fn () => $this->initialized())->schema([
                             Text::make('Folders')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            $path('private_root', 'Holds backup history, the installation ID and encrypted keys. Can\'t be changed after setup.')
-                                ->disabled()->visible(fn () => $this->initialized()),
+                            TextEntry::make('data_folder')->label($label('private_root'))->state(fn () => $this->savedPaths()['private_root'] ?: $dataFolder)
+                                ->helperText('Holds backup history and encrypted keys, so it can\'t be changed. To store new backups elsewhere, change Backup folder.'),
                             $lineList('extra_docroots', 'Document roots of other sites on this account, one per line. Backups are never stored inside them.')
                                 ->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                         ]),
@@ -231,11 +233,21 @@ trait BuildsSettingsForm
         ])->statePath('settings');
     }
 
+    /** The backup folder in use while the setting is empty. */
+    private function defaultBackupFolder(): ?string
+    {
+        $folder = $this->storage()['default_local_path'] ?? null;
+        return $folder && $this->initialized() && $this->formValues()['local_path'] === '' ? 'Using ' . $folder . '.' : null;
+    }
+
+    /** The program in use while its path is empty, or why it can't be used. A typed path already shows in the field. */
     private function detectedTool(string $tool): ?string
     {
+        if ($this->formValues()[$tool] !== '') { return null; }
         $checked = $this->checks()['tools'][$tool] ?? null;
         if (!is_array($checked)) { return null; }
-        return is_string($checked['resolved'] ?? null) && $checked['resolved'] !== '' ? $checked['resolved'] : 'Not found';
+        $program = is_string($checked['resolved'] ?? null) ? $checked['resolved'] : '';
+        return ($checked['ok'] ?? false) === true ? 'Using ' . $program : Codes::toolProblem($tool, $checked['code'] ?? null, $program);
     }
 
     /** Detected jobs and stores, each with its fix. */

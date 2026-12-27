@@ -309,6 +309,25 @@ final class Codes
         return self::ERRORS[$code] ?? 'The task failed with an unrecognized error. See the task with paymenter_backups overview --offline (Help, Command line).';
     }
 
+    /** What each program must be, by the engine's check. */
+    private const TOOLS = [
+        'python' => 'Python 3.10 or newer', 'php' => 'PHP CLI 8.3 or newer', 'dump' => 'mysqldump or mariadb-dump',
+        'mysql' => 'the mysql or mariadb client', 'tar' => 'GNU tar', 'gzip' => 'GNU gzip', 'gpg' => 'GnuPG',
+    ];
+
+    /** Why a detected program can't be used and what to enter, for the text under its empty path. */
+    public static function toolProblem(string $tool, ?string $code, string $program): string
+    {
+        $needed = self::TOOLS[$tool];
+        return match (true) {
+            $code === 'archive-encryption-tool-unusable' => 'Not usable. Install the complete gnupg package.',
+            $program === '' => 'Not found',
+            $code === 'gzip-busybox' => $program . ' is BusyBox. Backups needs GNU gzip.',
+            $code === 'tool-capability-unsupported' => $program . ' isn\'t ' . $needed . ', which backups need. Enter the path to ' . $needed . '.',
+            default => $program . ' can\'t be run. Enter the path to a working copy of ' . $needed . '.',
+        };
+    }
+
     public static function known(string $code): bool { return isset(self::ERRORS[$code]); }
 
     /** Append a bounded writer cause to administrator copy when one is available. */
