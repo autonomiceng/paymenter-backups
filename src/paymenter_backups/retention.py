@@ -51,7 +51,7 @@ def staging_removal(state, envelope, item, remote_proven=False):
     intent = item.get('staging_removal_intent')
     # Verify present files before creating an intent; an absent file only counts
     # as a resumed unlink when a previous durable intent established ownership.
-    check_local(state, item, manifest, intent, 'staging-removal')
+    checked = check_local(state, item, manifest, intent, 'staging-removal')
     if not intent:
         intent = {'at': time.time(), 'manifest': manifest, 'scope': storage.remote_scope(state, envelope)}
         item['staging_removal_intent'] = intent
@@ -59,7 +59,7 @@ def staging_removal(state, envelope, item, remote_proven=False):
     elif intent.get('scope') != storage.remote_scope(state, envelope) or intent.get('manifest') != manifest:
         raise BackupError('staging-removal-remote-proof-required')
     try:
-        remove_local(state, item, manifest, intent, 'staging-removal')
+        remove_local(state, item, checked, 'staging-removal')
         item.update(local_complete=False, staging_removed_at=time.time(),
                     local_pruned={'at': time.time(), 'reason': 'staging-removal'})
         item.pop('verification', None)
@@ -120,8 +120,8 @@ def check_local(state, item, manifest, intent, failure, check_content=True):
     return location, seen
 
 
-def remove_local(state, item, manifest, intent, failure, check_content=True):
-    location, seen = check_local(state, item, manifest, intent, failure, check_content)
+def remove_local(state, item, checked, failure):
+    location, seen = checked
     try:
         # An unfinished upload goes first, while the saved intent still lets a removal that stops here run again.
         remote_artifacts.abandon(state, item)
@@ -284,7 +284,7 @@ def remove_remote(state, envelope, item, manifest, reason, request_id):
 
 
 def remove_copy(state, envelope, item, location, reason, request_id=None):
-    """Journal one location's removal before deleting anything at that location."""
+    """Journal before removal. Return False if an upload needs the local copy."""
     manifest = storage.owned_manifest(state, item)
     key = "local_delete_intent" if location == "local" else "remote_delete_intent"
     if location == "s3":
@@ -294,14 +294,25 @@ def remove_copy(state, envelope, item, location, reason, request_id=None):
         item.pop("remote_verification", None)
         item.pop("delivery_intent", None)
     else:
-        intent = removal_intent(state, item, key, manifest, reason, request_id)
-        remove_local(state, item, manifest, intent, reason, check_content=reason == "retention")
+        if reason == "retention":
+            # Hash before locking the queue. Unlink checks both file identities again.
+            checked = check_local(state, item, manifest, item.get(key), reason)
+            with state.lock("requests.lock"):
+                if item["run_id"] in active_uploads(state):
+                    return False
+                removal_intent(state, item, key, manifest, reason, request_id)
+                remove_local(state, item, checked, reason)
+        else:
+            intent = removal_intent(state, item, key, manifest, reason, request_id)
+            checked = check_local(state, item, manifest, intent, reason, check_content=False)
+            remove_local(state, item, checked, reason)
         item.update({"local_complete": False, "local_pruned": {"at": time.time(), "reason": reason}})
         item.pop("verification", None)
     item.pop(key, None)
     item.pop("retention_delete_intent", None)
     item["deletion"] = {"reason": "manual" if reason == "delete" else reason, "at": time.time(), "location": location, "request_id": request_id}
     finish_copy_state(state, item)
+    return True
 
 
 def active_uploads(state):
@@ -468,11 +479,8 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
             # full remote verification; expired pairs can be removed together.
             if settings["destination"] == "s3" and item.get("remote_delivered"):
                 check_remote_once(state, envelope, item, checked)
-            # Uploads can arrive during verification. Keep the queue locked through removal.
-            with state.lock("requests.lock"):
-                if item["run_id"] in active_uploads(state):
-                    continue
-                remove_copy(state, envelope, item, "local", "retention")
+            if not remove_copy(state, envelope, item, "local", "retention"):
+                continue
             result["removed"]["local"].append(item["run_id"])
             item.pop("retention_error", None)
             state.save(item)

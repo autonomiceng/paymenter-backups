@@ -128,9 +128,9 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 - Cleanup runs after a successful capture or upload while automatic cleanup is on, or
   on request. It never changes bucket rules or policy and does not delete at an exact
   time. Bucket lifecycle rules can remove copies on their own.
-- Before removing a copy over the local count, cleanup takes the request lock
-  under the run lock and checks for active uploads again. It keeps their sources
-  and holds both locks through removal of any other local copy.
+- Cleanup hashes each excess local archive under the run lock, leaving the queue
+  open. It then takes the request lock, keeps the source of any active upload
+  and checks file identities again before removing the other copies.
 - A copy that fails its check is listed as damaged and kept for an operator; other
   cleanup goes on.
 - When only the local budget blocks a capture, automatic local cleanup runs once before
