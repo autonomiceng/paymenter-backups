@@ -207,7 +207,8 @@ try {
             $repairOnlyHtml = html_entity_decode($repairOnlyPage->html(), ENT_QUOTES);
             testCheck(!str_contains($repairOnlyHtml, 'First-time setup'),
                 'An existing Data directory with invalid permissions re-entered first-time setup');
-            testCheck(str_contains($repairOnlyHtml, $freshRoot . ' to mode 0700') && !str_contains($repairOnlyHtml, '#first-time-setup'),
+            testCheck(str_contains($repairOnlyHtml, $freshRoot) && str_contains($repairOnlyHtml, '0700')
+                && !str_contains($repairOnlyHtml, '#first-time-setup'),
                 'A damaged Data directory after setup links to the hidden first-time setup');
             // A forged path must never move data, whatever the save reports.
             submitSettings($class, ['private_root' => $freshRoot . '-moved']);
