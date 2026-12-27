@@ -59,6 +59,7 @@ trait SavesSettings
         if (!$changes && $initialized && !$secrets && $keySetup === null) {
             $kept = array_intersect_key(['s3' => 'Saved S3 keys weren\'t changed.', 'passphrase' => 'No passphrase was saved.'], array_filter($this->secretsCleared));
             foreach (array_keys($kept) as $group) { $this->secretsSaved[$group] = true; }
+            $this->fillSettings();
             Notification::make()->title('No changes')->body($kept ? implode(' ', $kept) : null)->info()->send();
             return;
         }
@@ -133,8 +134,7 @@ trait SavesSettings
         $this->overviewCache = null;
         $this->overviewError = null;
         $this->overviewErrorCause = null;
-        $this->settingsForm->fill($this->formValues());
-        $this->publicDirectoriesRepairPin = $this->repairPin();
+        $this->fillSettings();
         if (!$checked) {
             (new Extension)->configurationUpdated($record);
             $this->overview();
@@ -185,6 +185,14 @@ trait SavesSettings
             // only the dialog and leave the saved form and setup stale.
             $this->js('$wire.mountAction(\'showRecoveryKey\')');
         }
+    }
+
+    /** Shows the stored settings and remembers them as saved. */
+    private function fillSettings(): void
+    {
+        $this->settingsForm->fill($this->formValues());
+        $this->savedSettings = $this->settings ?? [];
+        $this->publicDirectoriesRepairPin = $this->repairPin();
     }
 
     /** Pins the native rows a public-folder repair is shown against, so Save refuses rows changed since. Null when none is due. */

@@ -67,12 +67,19 @@ class Backups extends Page implements HasTable
         (() => {
             const every = [1, 2, 3, 4, 6, 8, 12].includes(parseInt($get('database_every_hours'))) ? parseInt($get('database_every_hours')) : 1;
             const minute = Math.min(59, Math.max(0, parseInt($get('database_minute')) || 0));
-            const zone = $get('schedule_timezone') ? ' ' + $get('schedule_timezone') : '';
             const pad = (value) => String(value).padStart(2, '0');
-            if (every === 1) { return 'Runs every hour at :' + pad(minute) + zone + '.'; }
+            if (every === 1) { return 'Runs every hour at :' + pad(minute) + '.'; }
             const slots = [];
             for (let hour = 0; hour < 24; hour += every) { slots.push(pad(hour) + ':' + pad(minute)); }
-            return 'Runs at ' + (slots.length <= 4 ? slots.slice(0, -1).join(', ') + ' and ' + slots[slots.length - 1] : slots.slice(0, 3).join(', ') + ' and so on') + zone + '.';
+            return 'Runs at ' + (slots.length <= 4 ? slots.slice(0, -1).join(', ') + ' and ' + slots[slots.length - 1] : slots.slice(0, 3).join(', ') + ' and so on') + '.';
+        })()
+        JS;
+    /** Whether the form holds anything Save has not stored. A number typed again is text in the browser. */
+    private const UNSAVED_JS = <<<'JS'
+        (() => {
+            const plain = (state) => JSON.stringify(state, (key, value) => Array.isArray(value) ? [...value].sort() : typeof value === 'number' ? String(value) : value ?? '');
+            return plain($wire.settings) !== plain($wire.savedSettings)
+                || [...Object.values($wire.s3Keys ?? {}), $wire.encryptionInput?.passphrase].some(Boolean);
         })()
         JS;
     /** What automatic cleanup deletes with the storage switches as they stand in the form. */
@@ -97,9 +104,6 @@ class Backups extends Page implements HasTable
     /** Nonsecret fingerprint of the recovery key this administrator was shown or created. */
     #[Locked]
     public ?string $recoveryFingerprint = null;
-    /** Exact key named when the acknowledgement dialog opened. */
-    #[Locked]
-    public ?string $acknowledgementFingerprint = null;
     /** Server-set window in which this component may render the key it was granted, after the confirmed Show step. */
     #[Locked]
     public ?int $revealGrantUntil = null;
@@ -108,6 +112,12 @@ class Backups extends Page implements HasTable
     /** Nonsecret: which typed secret groups a response cleared before they were saved. */
     #[Locked]
     public array $secretsCleared = [];
+    /** The settings as last loaded or saved, so the browser can tell when the form holds something newer. */
+    #[Locked]
+    public array $savedSettings = [];
+    /** What the page updates itself for: a task, or the start time of the next scheduled backup. */
+    #[Locked]
+    public ?string $following = null;
 
     private ?array $overviewCache = null;
     /** Setup items for the current overview, recomputed when the overview is read again. */
@@ -161,8 +171,7 @@ class Backups extends Page implements HasTable
     public function mount(): void
     {
         $this->authorizeAction();
-        $this->settingsForm->fill($this->formValues());
-        $this->publicDirectoriesRepairPin = $this->repairPin();
+        $this->fillSettings();
         $this->s3KeysForm->fill();
         $this->encryptionForm->fill(['source' => 'generate']);
     }
@@ -171,6 +180,7 @@ class Backups extends Page implements HasTable
     public function rendering(): void
     {
         $this->noteClearedSecrets();
+        $this->following = $this->nextToFollow();
     }
 
     /** Secrets never travel back to the browser, including after validation errors. */

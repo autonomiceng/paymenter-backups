@@ -93,15 +93,17 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
 4. **Secrets are write-only.** S3 keys and the passphrase are cleared on every response,
    including failed saves. Fields show and hide in the browser, so choosing an option
    never clears typed secrets; when a response does clear them, an inline note asks for
-   them again.
+   them again. Every secret field has a button that shows what is being typed; a stored
+   secret is never sent back, so there is nothing to show. The fields use
+   `one-time-code`: browsers offer to save a `new-password` field as a login.
 5. **The recovery key never enters Livewire state.** It renders only in the confirmed
    dialog and is read once for that request. The confirmation puts a one-time grant in
    the session, bound to the administrator and the key's full fingerprint, valid for 30
-   seconds and then two minutes on that component; a direct link shows nothing. Table
-   polling stops while any dialog is open. The value and Copy keep its exact UTF-8
+   seconds and then two minutes on that component; a direct link shows nothing. The
+   page stops polling while any dialog is open. The value and Copy keep its exact UTF-8
    bytes, spaces included. Download is a five-minute signed link opened by a server
-   action. Confirming binds the fingerprint shown, so a replaced key needs a new
-   confirmation.
+   action. **I saved it** confirms in one press, and only the key its button was drawn
+   for: a key replaced since then needs its own.
 6. **Guards never default.** A damaged list of public web folders keeps refusing until
    the complete list is entered and confirmed, even an empty one. Other damaged rows
    show defaults, are named in a warning and are rewritten by the next Save.
@@ -125,7 +127,10 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
 - Commands are escaped Filament `Text`. Over HTTPS, click, Enter or Space copies them;
   over HTTP, Help says copying needs HTTPS. Each line keeps `white-space: pre` and
   scrolls with `overflow-x: auto`, so words such as `php` never split on a phone.
-- The history polls every 5 seconds only while a task is queued or running.
+- The page polls every 5 seconds while a task is queued or running, and from the start
+  time of the next scheduled backup until it appears. One element at the top polls, not
+  the table, so a failed read or a closed dialog never ends the updates. It pauses on
+  the other tabs, where a response would clear typed secrets.
 
 ## Health check alerts
 

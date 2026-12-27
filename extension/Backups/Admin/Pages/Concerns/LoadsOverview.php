@@ -151,6 +151,23 @@ trait LoadsOverview
         return false;
     }
 
+    /**
+     * What the page watches next. 'task' while one is queued or running. Between tasks, the start time of the next
+     * scheduled backup, kept for three minutes past it because the cron job queues it within the minute. Null with nothing to wait for.
+     */
+    private function nextToFollow(): ?string
+    {
+        $this->overview();
+        // One failed read must not end the updates of a running task.
+        if ($this->overviewError !== null) { return $this->following === 'task' ? 'task' : null; }
+        if ($this->hasActiveWork()) { return 'task'; }
+        $due = is_numeric($this->following) ? (int) $this->following : null;
+        $started = $due !== null && array_filter($this->overview()['runs'], static fn ($run) => (float) $run['created_at'] >= $due) !== [];
+        if ($due !== null && $due <= time() && time() - $due < 180 && !$started) { return (string) $due; }
+        $next = array_filter(array_map(fn ($mode) => ($this->scheduleFor($mode)['frequency'] ?? 'off') === 'off' ? null : $this->scheduleFor($mode)['next_at'] ?? null, array_keys(self::KINDS)));
+        return $next ? (string) (int) min($next) : null;
+    }
+
     private function activeRequest(string $action, ?string $runId = null): ?array
     {
         foreach ($this->overview()['requests'] as $request) {

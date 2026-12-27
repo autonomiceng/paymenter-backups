@@ -199,8 +199,6 @@ trait BuildsHistoryTable
             ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history',
                 // The browser looks for #history while the tab is still hidden, so the table goes there itself.
                 'x-init' => "location.hash === '#history' && setTimeout(() => \$el.scrollIntoView())"], merge: true)
-            // No polling while a dialog is open: it would re-render the dialog, including a shown recovery key.
-            ->poll(fn () => $this->hasActiveWork() && !$this->mountedActions ? '5s' : null)
             ->headerActions([
                 Action::make('toggleDeleted')->label(fn () => $this->showDeleted ? 'Hide deleted' : 'Show deleted')->link()->color('gray')
                     ->visible(fn () => $this->hasDeletedRuns())

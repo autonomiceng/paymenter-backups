@@ -166,7 +166,7 @@ if ($mode === 'upload') {
     // Replay the exact schema action context a browser sends from rendered HTML.
     $schemaAction = function ($livewire, string $name) {
         $html = $livewire->html();
-        check((bool) preg_match("/mountAction\('" . preg_quote($name, '/') . "', \{\}, JSON\.parse\('([^']*)'\)\)/", $html, $match), 'rendered action missing: ' . $name);
+        check((bool) preg_match("/mountAction\('" . preg_quote($name, '/') . "', (?:\{\}|JSON\.parse\('[^']*'\)), JSON\.parse\('([^']*)'\)\)/", $html, $match), 'rendered action missing: ' . $name);
         return json_decode(json_decode('"' . $match[1] . '"'), true, 8, JSON_THROW_ON_ERROR);
     };
     $keyFile = fn () => $root . '/' . ($record->settings()->where('key', 'credentials_file')->value('value') ?? 'credentials.json');
@@ -444,10 +444,13 @@ if ($mode === 'upload') {
     $key = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['encryption']['key'] ?? [];
     check(($key['state'] ?? null) === 'pending' || filled($key['pending_short'] ?? null), 'generated key is not pending confirmation');
     $confirm = Livewire\Livewire::test($page);
-    $confirm->call('mountAction', 'acknowledgeRecoveryKey', [], $schemaAction($confirm, 'acknowledgeRecoveryKey'));
-    $confirm->call('callMountedAction');
-    check($confirm->instance()->getErrorBag()->has('mountedActions.0.data.saved'), 'recovery key confirmed without the checkbox');
-    $confirm->set('mountedActions.0.data.saved', true)->call('callMountedAction');
+    // One press confirms, but only the key its button named.
+    foreach ([[], ['key' => str_repeat('0', 16)]] as $other) {
+        $confirm->call('mountAction', 'acknowledgeRecoveryKey', $other, $schemaAction($confirm, 'acknowledgeRecoveryKey'));
+        $key = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['encryption']['key'] ?? [];
+        check(!($key['acknowledged'] ?? false), 'a press for another key confirmed this one');
+    }
+    $confirm->call('mountAction', 'acknowledgeRecoveryKey', ['key' => $key['pending_short']], $schemaAction($confirm, 'acknowledgeRecoveryKey'));
     $key = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['encryption']['key'] ?? [];
     check(($key['state'] ?? null) === 'active' && ($key['acknowledged'] ?? false) === true, 'recovery key confirmation did not activate the key');
     $credentialDigest = $digest();
@@ -684,7 +687,7 @@ if ($mode === 'upload') {
         echo json_encode(['queued' => $action]) . "\n";
     } elseif ($action === 'retention') {
         // Offered only when verified local backups exceed the number to keep; queues on confirmation.
-        check((bool) preg_match("/mountAction\('applyRetention', \{\}, JSON\.parse\('([^']*)'\)\)/", $html, $match), 'retention not offered: ' . $argv[4]);
+        check((bool) preg_match("/mountAction\('applyRetention', (?:\{\}|JSON\.parse\('[^']*'\)), JSON\.parse\('([^']*)'\)\)/", $html, $match), 'retention not offered: ' . $argv[4]);
         $root = Paymenter\Extensions\Others\Backups\Runtime::privateRoot();
         $before = glob($root . '/requests/*.json');
         $livewire->call('mountAction', 'applyRetention', [], json_decode(json_decode('"' . $match[1] . '"'), true, 8, JSON_THROW_ON_ERROR));

@@ -2,11 +2,9 @@
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Filament\Actions\Action;
-use Filament\Forms\Components\Checkbox;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Text;
-use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\Size;
 use Filament\Support\Facades\FilamentView;
@@ -86,11 +84,7 @@ trait ManagesRecoveryKeys
             })
             ->schema(fn () => $this->recoveryKeySchema())
             ->modalSubmitAction(false)->modalCancelActionLabel('Close')
-            ->extraModalFooterActions(fn () => array_filter([
-                $this->downloadRecoveryKeyAction(),
-                $this->pendingKeyShort() !== null ? Action::make('recoveryKeySaved')->label('I saved it')->color('primary')
-                    ->action(fn () => $this->replaceMountedAction('acknowledgeRecoveryKey')) : null,
-            ]));
+            ->extraModalFooterActions(fn () => [$this->downloadRecoveryKeyAction(), $this->acknowledgeRecoveryKeyAction()->cancelParentActions()]);
     }
 
     private function revealKey(): ?array
@@ -148,33 +142,16 @@ trait ManagesRecoveryKeys
             });
     }
 
+    /** One press confirms the key the button was drawn for. A key replaced since then needs its own. */
     public function acknowledgeRecoveryKeyAction(): Action
     {
         return Action::make('acknowledgeRecoveryKey')->label('I saved it')->icon('ri-check-line')->color('primary')->button()->size(Size::Small)
             ->visible(fn () => $this->pendingKeyShort() !== null)
-            ->modalHeading('Confirm the recovery key is saved')
-            ->modalDescription(fn () => 'Uploads to S3 ' . ($this->keyState() === 'active' ? 'switch to recovery key ' : 'start with recovery key ') . $this->pendingKeyShort() . ' after this.')
-            ->mountUsing(function (Action $action, Schema $schema) {
-                $this->authorizeAction();
-                $this->acknowledgementFingerprint = null;
-                try {
-                    $this->acknowledgementFingerprint = $this->pendingFingerprint();
-                    $schema->fill(['saved' => false]);
-                } catch (\Throwable $error) {
-                    Notification::make()->title('Recovery key not confirmed')->danger()->body(Codes::error($error instanceof \RuntimeException ? $error->getMessage() : 'archive-key-unavailable'))->send();
-                    $action->halt();
-                }
-            })
-            ->schema([
-                Checkbox::make('saved')->label('I saved this recovery key outside this server.')->accepted()
-                    ->validationMessages(['accepted' => 'Save the key first, then check this.']),
-            ])
-            ->modalSubmitActionLabel('Confirm')
-            ->action(function (Action $action) {
+            ->arguments(['key' => $this->pendingKeyShort()])
+            ->action(function (Action $action, array $arguments) {
                 $this->authorizeAction();
                 try {
-                    $fingerprint = $this->acknowledgementIdentity();
-                    Runtime::encryptionKey('acknowledge', ['fingerprint' => $fingerprint]);
+                    Runtime::encryptionKey('acknowledge', ['fingerprint' => $this->pendingFingerprint($arguments['key'] ?? null)]);
                     $this->overviewCache = null;
                     Notification::make()->title('Recovery key confirmed')->body('Uploads to S3 can start.')->success()->send();
                 } catch (\Throwable $error) {
@@ -184,27 +161,16 @@ trait ManagesRecoveryKeys
             });
     }
 
-    /**
-     * Current full pending identity, without revealing any key material.
-     * A previously shown or downloaded identity must still name this key.
-     */
-    private function pendingFingerprint(): string
+    /** The full identity of the key awaiting confirmation. It must still be the key the button named, and the one shown or downloaded here. */
+    private function pendingFingerprint(mixed $named): string
     {
         $fingerprint = $this->keyInfo()['pending_fingerprint'] ?? null;
-        if (!is_string($fingerprint) || !preg_match('/^[a-f0-9]{64}$/D', $fingerprint)) { throw new \RuntimeException('archive-key-unavailable'); }
         $short = $this->pendingKeyShort();
-        if ($short === null || !str_starts_with($fingerprint, $short)
+        if (!is_string($fingerprint) || !preg_match('/^[a-f0-9]{64}$/D', $fingerprint)) { throw new \RuntimeException('archive-key-unavailable'); }
+        if ($short === null || $named !== $short || !str_starts_with($fingerprint, $short)
             || ($this->recoveryFingerprint !== null && !hash_equals($fingerprint, $this->recoveryFingerprint))) {
             throw new \RuntimeException('archive-key-mismatch');
         }
-        return $fingerprint;
-    }
-
-    private function acknowledgementIdentity(): string
-    {
-        $fingerprint = $this->acknowledgementFingerprint;
-        if (!is_string($fingerprint) || !preg_match('/^[a-f0-9]{64}$/D', $fingerprint)) { throw new \RuntimeException('archive-key-unavailable'); }
-        if (!hash_equals($fingerprint, $this->pendingFingerprint())) { throw new \RuntimeException('archive-key-mismatch'); }
         return $fingerprint;
     }
 
