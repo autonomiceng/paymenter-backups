@@ -212,9 +212,8 @@ try {
                 && file_get_contents($freshRoot . '/installation.json') === $installedIdentity
                 && !file_exists($freshRoot . '-moved'),
                 'A damaged existing Data directory was changed or moved during repair');
-            $dataFolder = $repairOnlyPage->instance()->settingsForm->getComponent(static fn ($component) =>
-                $component instanceof Filament\Forms\Components\Field && $component->getName() === 'private_root', withHidden: true);
-            testCheck($dataFolder !== null && $dataFolder->isVisible() && $dataFolder->isDisabled(),
+            testCheck($repairOnlyPage->instance()->settingsForm->getComponent(static fn ($component) =>
+                $component instanceof Filament\Forms\Components\Field && $component->getName() === 'private_root') === null,
                 'The Data folder field can be edited after setup');
             $results['invalid_existing_store_stays_locked_for_repair'] = true;
         } finally { chmod($freshRoot, 0700); }

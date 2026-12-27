@@ -209,13 +209,16 @@ trait SavesSettings
         Notification::make()->title('Settings not saved')->danger()->body($body)->send();
     }
 
-    /** Shows a data folder problem on its field. False when there is none. */
+    /** Shows a data folder problem. False when there is none. */
     private function refusedPrivateRoot(?string $privateRoot, array $docroots, bool $savedRoot): bool
     {
         $problem = PrivateStore::problem(realpath(base_path()), $privateRoot, $docroots, $savedRoot);
         if ($problem === null) { return false; }
-        $this->addError('settings.private_root', Codes::privateRootProblem($problem));
+        $message = Codes::privateRootProblem($problem);
+        $this->addError('settings.private_root', $message);
         $this->dispatch('form-validation-error', livewireId: $this->getId());
+        // After setup the folder is plain text, so no field can show the error.
+        if ($this->initialized()) { Notification::make()->title('Settings not saved')->danger()->body($message)->send(); }
         return true;
     }
 }

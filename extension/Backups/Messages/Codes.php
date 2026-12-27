@@ -309,6 +309,18 @@ final class Codes
         return self::ERRORS[$code] ?? 'The task failed with an unrecognized error. See the task with paymenter_backups overview --offline (Help, Command line).';
     }
 
+    /** Why a detected program can't be used, for the text under its empty path. */
+    public static function toolProblem(?string $code, string $program): string
+    {
+        return match (true) {
+            $code === 'archive-encryption-tool-unusable' => 'Not usable. Install the complete gnupg package.',
+            $program === '' => 'Not found',
+            $code === 'gzip-busybox' => $program . ' is BusyBox. Backups needs GNU gzip.',
+            $code === 'tool-capability-unsupported' => $program . ' lacks a feature backups need.',
+            default => $program . ' can\'t be run.',
+        };
+    }
+
     public static function known(string $code): bool { return isset(self::ERRORS[$code]); }
 
     /** Append a bounded writer cause to administrator copy when one is available. */

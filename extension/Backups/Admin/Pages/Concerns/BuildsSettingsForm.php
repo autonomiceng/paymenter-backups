@@ -8,6 +8,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Flex;
@@ -22,6 +23,7 @@ use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\IconPosition;
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Panel\Presentation\State;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\PrivateStore;
@@ -216,9 +218,8 @@ trait BuildsSettingsForm
                         ]),
                         Group::make()->columns(1)->visible(fn () => $this->initialized())->schema([
                             Text::make('Folders')->weight(FontWeight::SemiBold)->columnSpanFull(),
-                            $path('private_root', 'Holds backup history and encrypted keys, so it can\'t be changed. To store new backups elsewhere, change Backup folder.')
-                                ->formatStateUsing(fn (?string $state) => $state ?: ($this->initialized() ? $dataFolder : null))
-                                ->disabled()->visible(fn () => $this->initialized()),
+                            TextEntry::make('data_folder')->label($label('private_root'))->state(fn () => $this->savedPaths()['private_root'] ?: $dataFolder)
+                                ->helperText('Holds backup history and encrypted keys, so it can\'t be changed. To store new backups elsewhere, change Backup folder.'),
                             $lineList('extra_docroots', 'Document roots of other sites on this account, one per line. Backups are never stored inside them.')
                                 ->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                         ]),
@@ -239,13 +240,14 @@ trait BuildsSettingsForm
         return $folder && $this->initialized() && $this->formValues()['local_path'] === '' ? 'Using ' . $folder . '.' : null;
     }
 
-    /** The program in use while its path is empty. A typed path already shows in the field. */
+    /** The program in use while its path is empty, or why it can't be used. A typed path already shows in the field. */
     private function detectedTool(string $tool): ?string
     {
         if ($this->formValues()[$tool] !== '') { return null; }
         $checked = $this->checks()['tools'][$tool] ?? null;
         if (!is_array($checked)) { return null; }
-        return is_string($checked['resolved'] ?? null) && $checked['resolved'] !== '' ? 'Using ' . $checked['resolved'] : 'Not found';
+        $program = is_string($checked['resolved'] ?? null) ? $checked['resolved'] : '';
+        return ($checked['ok'] ?? false) === true ? 'Using ' . $program : Codes::toolProblem($checked['code'] ?? null, $program);
     }
 
     /** Detected jobs and stores, each with its fix. */
