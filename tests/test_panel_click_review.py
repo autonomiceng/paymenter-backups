@@ -55,7 +55,7 @@ echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
     'cron' => $call('serverChecks')[0]['color'],
-    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code')], $call('setupGroups')['all']),
+    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
     'blocked' => $call('nothingCanStart'),
     'attention' => count($call('attentionItems')),
@@ -181,6 +181,9 @@ class ClickReview(unittest.TestCase):
             self.assertEqual(len(item['fixes']), len(expected))
             for fix, pattern in zip(item['fixes'], expected):
                 self.assertRegex(fix, pattern + '$')
+        # Only a backup's record is restored, before its command. Only a task's command comes with a word about the schedule.
+        says = [[[word in lead.lower() for word in ('restore', 'schedule')] for lead in item['leads']] for item in items]
+        self.assertEqual(says, [[[False, True]], [[True, False], [False, False]], [[False, False]]])
         self.assertEqual(unreadable('blocked'), False)
         self.assertEqual(unreadable('blocked', records[0]), True)
         self.assertEqual(unreadable('unreadable', records[0]), 'err')

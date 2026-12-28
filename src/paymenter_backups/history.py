@@ -427,7 +427,8 @@ def set_aside(state, record, wait=5):
         'Create a new backup. If you use S3, check on the Backups page that it arrived there. '
         'Files of the old one stay where they are, here or in S3, but Backups no longer lists them or cleans them up.'
         if family == 'runs' else
-        'See on the Backups page what the task already did, and start it again if you still need it. A scheduled backup can start again by itself.')}
+        'See on the Backups page what the task already did, and start it again if you still need it. '
+        'Deleted backups are hidden there until you choose Show deleted. A scheduled backup can start again by itself.')}
 
 
 def active_records(state, family, only=None, unreadable=None):

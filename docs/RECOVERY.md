@@ -299,6 +299,16 @@ Acknowledgement records operator UID/time, touches no app files and unblocks
 future admission for that journal. It does not claim artifact completion.
 Failed payloads and journals remain for investigation and quota accounting.
 
+If the record of the backup that stopped the site can't be read, put it back from a backup of the server
+and run `recover --run RUN-ID --execute`. Without a copy, reopen the site by hand only when you know that
+this backup closed it, nothing of the backup still runs and nobody else needs the site closed, such as for
+an update or a restore. Otherwise leave it closed. To reopen, run this in the Paymenter folder as the site
+user, then [set the record aside](#a-record-that-cant-be-read):
+
+```sh
+php artisan up && test ! -e storage/framework/down && rm -f storage/framework/maintenance.php
+```
+
 ### A record that can't be read
 
 Backups, cleanup and queued tasks wait until this is solved. The Backups page names the record and
@@ -316,7 +326,8 @@ shows the command below for it, ready to copy.
      --private-root /srv/paymenter-backups-private set-aside runs/ID
    ```
 
-4. Do what it prints as `next`.
+4. Do what it prints as `next`. The Backups page hides deleted backups. **Show deleted** above the list
+   shows what a deletion already removed.
 
 The command moves the file into `set-aside/` in the data folder and deletes nothing. It refuses while a
 backup task runs, while the site is in maintenance mode or if the record can be read, and says why.
