@@ -131,7 +131,7 @@ final class Messages
 
     public static function localCleanupWarning(int $full, int $database, bool $s3): string
     {
-        return "Older backups beyond the newest $full full and $database database here" . ($s3 ? ', and beyond your S3 limits' : '');
+        return "Copies beyond the latest $full full and $database database backups here" . ($s3 ? ', and copies over your S3 limits' : '');
     }
 
     public static function s3CleanupWarning(bool $s3, bool $copies): string
@@ -155,8 +155,15 @@ final class Messages
 
     /** What each type can bring back, for Create backup. */
     public const RESTORES = [
-        'full-quiesced' => 'The database and all of Paymenter\'s files. Enough to restore the shop.',
-        'database-online' => 'The database only. To restore, you also need the files from a full backup.',
+        'full-quiesced' => 'The database and Paymenter files, including uploads.',
+        'database-online' => 'The database only. Restore with files from a matching full backup.',
+    ];
+
+    public const WAIT_FOR = [
+        'billing-window-protected' => 'After the daily billing run',
+        'billing-guard-stale' => 'When Paymenter\'s cron job confirms the billing time',
+        'job-lock-busy' => 'After the current cron job finishes',
+        'busy' => 'After the current task finishes',
     ];
 
     /** What each backup type holds, for the question hint beside its name. */
