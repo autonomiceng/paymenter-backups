@@ -55,7 +55,7 @@ echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
     'cron' => $call('serverChecks')[0]['color'],
-    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead'), 'guide' => ($item['action']['kind'] ?? null) === 'guide'], $call('setupGroups')['all']),
+    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
     'blocked' => $call('nothingCanStart'),
     'attention' => count($call('attentionItems')),
@@ -175,13 +175,15 @@ class ClickReview(unittest.TestCase):
         records = [('requests', 'fixture-task', 'state-unreadable'), ('runs', 'fixture-run', 'history-identity-mismatch'), ('runs', 'fixture-owner', 'private-state-permissions')]
         items = unreadable('items', *records)
         self.assertEqual([item['named'] for item in items], [True] * 3)
-        for item, file in zip(items, ('requests/fixture-task.json', 'runs/fixture-run/journal.json', 'runs/fixture-owner/journal.json')):
-            path, = item['fixes']
-            self.assertRegex(path, '^/.+/' + file + '$')
-        # A backup's record is put back. An old copy of a task could run it again.
-        self.assertEqual(len({lead for item in items for lead in item['leads']}), 3)
-        # Wrong permissions need no copy of the file.
-        self.assertEqual([item['guide'] for item in items], [True, True, False])
+        # A backup's record can be put back. An old copy of a task could run it again. Wrong permissions need neither.
+        for item, expected in zip(items, (['cli.py .* set-aside requests/fixture-task'],
+                                          ['^/.+/runs/fixture-run/journal.json', 'cli.py .* set-aside runs/fixture-run'], ['^/.+/runs/fixture-owner/journal.json'])):
+            self.assertEqual(len(item['fixes']), len(expected))
+            for fix, pattern in zip(item['fixes'], expected):
+                self.assertRegex(fix, pattern + '$')
+        # Only a backup's record is restored, before its command. Only a task's command comes with a word about the schedule.
+        says = [[[word in lead.lower() for word in ('restore', 'schedule')] for lead in item['leads']] for item in items]
+        self.assertEqual(says, [[[False, True]], [[True, False], [False, False]], [[False, False]]])
         self.assertEqual(unreadable('blocked'), False)
         self.assertEqual(unreadable('blocked', records[0]), True)
         self.assertEqual(unreadable('unreadable', records[0]), 'err')

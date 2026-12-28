@@ -395,13 +395,15 @@ def _reconcile_coverage(state, envelope, cheap_only):
 
 
 def worker(state, envelope, request_id, envelope_loader=None):
-    with state.lock("requests.lock"):
-        item = read_request(state, request_id)
-        if item["status"] != "launching":
-            raise BackupError("request-not-launchable")
-        item.update({"status": "running", "worker": process_identity(__import__("os").getpid())})
-        atomic_json(path(state, request_id), item)
-    return execute_request(state, item, envelope, envelope_loader)
+    # Held to the end, so nothing sets a record aside between two steps of its task.
+    with state.lock("worker.lock", timeout=10):
+        with state.lock("requests.lock"):
+            item = read_request(state, request_id)
+            if item["status"] != "launching":
+                raise BackupError("request-not-launchable")
+            item.update({"status": "running", "worker": process_identity(__import__("os").getpid())})
+            atomic_json(path(state, request_id), item)
+        return execute_request(state, item, envelope, envelope_loader)
 
 
 def terminal_destination_test(state, envelope_loader):
@@ -475,9 +477,10 @@ def execute_request(state, item, envelope, envelope_loader, *, terminal=False):
             raise
         item["status"] = "deferred" if error.code in TRANSIENT_ERRORS else "failed"
         if item["action"] == "deliver":
-            # Another try can't repair a copy S3 answered for, reach a destination that changed or bring back a deleted backup.
+            # Another try can't repair a copy S3 answered for, reach a destination that changed or bring back a deleted
+            # backup or one whose record is gone. A record that is there but can't be read is another error, and waits.
             answered = error.code.startswith("remote-") and remote_state(error.code) in ("missing", "damaged")
-            item["status"] = "failed" if answered or error.code in ("delivery-destination-changed", "artifact-deleted") else "deferred"
+            item["status"] = "failed" if answered or error.code in ("delivery-destination-changed", "artifact-deleted", "run-not-found") else "deferred"
         elif item["action"] == "run" and error.code in CAPTURE_RETRY_ERRORS and item.get("capture_attempts", 0) < CAPTURE_ATTEMPTS:
             item["status"] = "deferred"
         if item["action"] == "run" and item.get("slot") and error.code == "extension-files-changed":

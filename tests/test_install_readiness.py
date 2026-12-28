@@ -74,13 +74,13 @@ class InstallReadinessTests(PrivateFixture):
         def named():
             found = overview(self.state, self.envelope)
             items = panel.ClickReview.page(self, 'items', overview=found)
-            return ([path for item in items for path in item['fixes'] if path.endswith(file)],
+            return ([path for item in items for path in item['fixes'] if path.endswith('set-aside ' + record)],
                     panel.ClickReview.page(self, 'blocked', overview=found))
 
         task = create(self.state, 'run', {'mode': 'database-online'})['request_id']
-        file = '/requests/' + task + '.json'
+        record = 'requests/' + task
         self.assertEqual(named(), ([], False))
-        path = self.state.root / file[1:]
+        path = self.state.root / (record + '.json')
         path.write_text(path.read_text()[:40])
         paths, blocked = named()
         self.assertEqual(len(paths), 1)

@@ -222,7 +222,12 @@ class Backups extends Page implements HasTable
     /** A shell function defined once, so each Help command stays one short line. */
     private function terminalFunction(): string
     {
-        $words = [$this->binary('python', '/usr/bin/python3'), '-I', dirname(__DIR__, 2) . '/runtime/cli.py', '--app', base_path(), '--private-root', $this->safePrivateRoot() ?? '/path/to/private', '--php', $this->binary('php', PHP_BINDIR . '/php')];
-        return 'paymenter_backups() { ' . implode(' ', array_map([self::class, 'shell'], $words)) . ' "$@"; }';
+        return 'paymenter_backups() { ' . $this->terminalCommand() . ' "$@"; }';
+    }
+
+    private function terminalCommand(string ...$arguments): string
+    {
+        $words = [$this->binary('python', '/usr/bin/python3'), '-I', dirname(__DIR__, 2) . '/runtime/cli.py', '--app', base_path(), '--private-root', $this->safePrivateRoot() ?? '/path/to/private', '--php', $this->binary('php', PHP_BINDIR . '/php'), ...$arguments];
+        return implode(' ', array_map([self::class, 'shell'], $words));
     }
 }
