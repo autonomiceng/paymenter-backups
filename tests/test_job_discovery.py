@@ -1,9 +1,12 @@
 """Suggested cron lines run as written, a refused line never carries its text, and capture never trusts a stale or raw
 cached job inventory."""
 import json
+import os
+import pathlib
 import re
 import subprocess
 import sys
+import time
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -77,3 +80,74 @@ class DiscoveryTests(PrivateFixture):
             row = discovery.record(line, self.app, 'crontab', 'line 1')
             self.assertNotIn('secret-canary', json.dumps(row))
             self.assertEqual(row['command'], '')
+
+
+class LoginTests(PrivateFixture):
+    """The user manager comes with a login and goes soon after it. Each step is what one read of it finds."""
+    WORKER = 'site-worker.service'
+
+    def discover(self, *steps, missing_runtime=False):
+        folder = self.base / 'run-user' / str(os.getuid())
+        if not missing_runtime:
+            folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        left = self.base / 'steps.json'
+        left.write_text(json.dumps([dict(dict(load='loaded', invocation='1', reads=False), **step) for step in steps]))
+        self.envelope['tools']['systemctl'] = self.script('systemctl', f'''
+import json, pathlib, sys
+args, left = sys.argv[1:], pathlib.Path({str(left)!r})
+steps = json.loads(left.read_text())
+if {missing_runtime!r} and 'list-units' in args:
+    print(json.dumps([{{'unit': 'user@{os.getuid()}.service', 'active': 'active'}}]))
+elif 'show' in args and '--all' in args and '--system' in args:
+    print('Id=user@{os.getuid()}.service\\nLoadState=loaded\\nExecStart=/lib/systemd/systemd --user')
+elif '--user' in args:
+    if not steps[0]['reads']:
+        # One failed list is asked for twice: as JSON, then as a plain table.
+        if '--output=json' not in args:
+            left.write_text(json.dumps(steps[1:] or steps))
+        sys.exit(1)
+    if 'show' in args:
+        print('Id={self.WORKER}\\nLoadState=loaded\\nRestart=always\\nWorkingDirectory={self.app}')
+        print('ExecStart={{ path=/usr/bin/php ; argv[]=/usr/bin/php {self.app}/artisan queue:work ; ignore_errors=no ; }}')
+    else:
+        print(json.dumps([{{'unit': {self.WORKER!r}, 'active': 'active'}}] if 'list-units' in args else []))
+elif 'show' in args:
+    # Asked after a failed read, so this is the step that follows it.
+    if steps[0]['state'] is None:
+        sys.exit(1)
+    print('LoadState=' + steps[0]['load'] + '\\nActiveState=' + steps[0]['state'] + '\\nInvocationID=' + steps[0]['invocation'])
+else:
+    print('[]')
+''')
+        # Only the folder that a login makes is moved; the clock passes the five seconds without waiting for them.
+        paths = SimpleNamespace(Path=lambda value: folder.parent if str(value) == '/run/user' else pathlib.Path(value))
+        clock = iter(range(1000))
+        with patch.object(discovery, 'pathlib', paths), patch.object(discovery, 'time', SimpleNamespace(
+                time=time.time, sleep=lambda seconds: None, monotonic=lambda: next(clock) / 8)):
+            value = discovery.discover(self.state, self.envelope)
+        self.assertLessEqual(next(clock) / 8, 5.5)
+        return value['error'], [(item['label'], item['coordination']) for item in value['items']]
+
+    def test_a_login_that_begins_or_ends_during_the_check_is_no_failure(self):
+        worker = [(self.WORKER, 'continuous')]
+        on = dict(state='active', reads=True)
+        for name, steps, jobs in (
+                ('stays', [on], worker),
+                ('ended', [dict(state='active'), dict(state='inactive')], []),
+                ('ended after its manager broke', [dict(state='active'), dict(state='failed')], []),
+                ('still stopping', [dict(state='active'), dict(state='deactivating'), dict(state='deactivating'), dict(state='inactive')], []),
+                ('starting', [dict(state='activating'), dict(state='activating'), dict(state='activating'), on], worker),
+                ('ended and begun again', [dict(state='active'), dict(state='active', invocation='2'), dict(on, invocation='3')], worker)):
+            with self.subTest(name):
+                self.assertEqual(self.discover(*steps), (None, jobs))
+
+    def test_a_user_manager_that_is_there_and_cannot_be_read_still_refuses(self):
+        for name, step in (('running', dict(state='active')), ('never ready', dict(state='activating')),
+                           ('never gone', dict(state='deactivating')), ('unknown', dict(state=None)),
+                           ('not run by the system manager', dict(state='inactive', load='not-found'))):
+            with self.subTest(name):
+                self.assertEqual(self.discover(step), ('job-discovery-incomplete', []))
+
+    def test_missing_runtime_alone_cannot_clear_a_listed_manager(self):
+        self.assertEqual(self.discover(dict(state='active'), missing_runtime=True), ('job-discovery-incomplete', []))
+        self.assertEqual(self.discover(dict(state='inactive'), missing_runtime=True), (None, []))

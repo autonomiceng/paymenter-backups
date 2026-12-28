@@ -34,7 +34,8 @@ import json, pathlib, sys
 args = sys.argv[1:]
 with pathlib.Path({str(self.calls)!r}).open('a') as output:
     output.write(json.dumps(args) + '\\n')
-value = json.loads(pathlib.Path({str(self.fixture)!r}).read_text())
+fixture = pathlib.Path({str(self.fixture)!r})
+value = json.loads(fixture.read_text())
 unit = value.get('unit', {self.unit!r})
 if '--user' in args:
     print('[]')
@@ -55,9 +56,33 @@ elif 'show' in args:
             print('Failed to get properties: Unit name ' + name + ' is neither a valid invocation ID nor unit name.', file=sys.stderr)
             sys.exit(1)
     assert args[args.index('--') + 1:] == [unit]
+    if problem := value.get('problem'):
+        if value.get('ends'):
+            fixture.write_text(json.dumps(dict(value, active='inactive', state='disabled')))
+        elif value.get('changes'):
+            # The next list will find a different service, a running queue worker.
+            fixture.write_text(json.dumps(dict(value, unit={self.unit!r}, problem=None)))
+        if problem == 'failed':
+            sys.exit(1)
+        if problem == 'extra':
+            print('Id=unexpected.service\\nLoadState=loaded\\nExecStart=\\n')
+        elif problem == 'missing':
+            sys.exit(0)
+        elif problem == 'not-found':
+            print('Id=' + unit + '\\nLoadState=not-found')
+            sys.exit(0)
+        elif problem == 'stop-only':
+            print('Id=' + unit + '\\nLoadState=loaded\\nType=oneshot')
+            sys.exit(0)
+        elif problem == 'partial':
+            print('Id=' + unit + '\\nLoadState=loaded')
+            sys.exit(0)
     print('Id=' + unit)
-    print('User={os.getuid()}\\nWorkingDirectory={self.app}\\nDynamicUser=no\\nLoadState=loaded')
-    print('Restart=' + value['restart'])
+    if value.get('problem') != 'owner':
+        print('User={os.getuid()}')
+    print('WorkingDirectory={self.app}\\nDynamicUser=no\\nLoadState=loaded')
+    if value.get('problem') != 'restart':
+        print('Restart=' + value['restart'])
     print('ExecStart={{ path=/usr/bin/flock ; argv[]=/usr/bin/flock -n {self.lock} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty ; ignore_errors=no ; }}')
 else:
     raise AssertionError(args)
@@ -92,3 +117,37 @@ else:
                     with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
                         with coordination(self.state, self.envelope):
                             pass
+
+    def test_a_oneshot_with_only_a_stop_command_can_omit_the_empty_start_list(self):
+        self.configure(problem='stop-only')
+        with coordination(self.state, self.envelope) as locked:
+            self.assertTrue(locked)
+
+    def test_a_service_that_ended_between_list_and_show_does_not_block_capture(self):
+        self.configure(problem='missing', ends=True)
+        with coordination(self.state, self.envelope) as locked:
+            self.assertTrue(locked)
+
+    def test_changed_service_list_is_read_again_in_full(self):
+        for problem in ('missing', 'extra', 'failed', 'not-found'):
+            with self.subTest(problem=problem):
+                self.configure(unit='short-lived.service', problem=problem, changes=True)
+                with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
+                    with coordination(self.state, self.envelope):
+                        pass
+
+    def test_unreadable_service_still_refuses(self):
+        for problem in ('missing', 'extra', 'failed', 'not-found', 'partial', 'owner', 'restart'):
+            with self.subTest(problem=problem):
+                self.configure(problem=problem)
+                with self.assertRaisesRegex(BackupError, 'job-discovery-incomplete'):
+                    with coordination(self.state, self.envelope):
+                        pass
+
+    def test_worker_can_still_be_running_while_its_service_stops_or_reloads(self):
+        for active in ('deactivating', 'reloading'):
+            with self.subTest(active=active):
+                self.configure(active=active, state='disabled')
+                with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
+                    with coordination(self.state, self.envelope):
+                        pass
