@@ -29,7 +29,7 @@ final class Messages
         $next = str_ends_with($key, ':offsite')
             ? "Check what Backups says about {$kind} backups. Create one if needed, then confirm its copy is in S3."
             : "Check what Backups says about {$kind} backups and the free disk space. Then create one and confirm it finishes.";
-        return ['subject' => $labels[$key] . ' ' . $state, 'body' => "The automatic retry has not made a current copy.\n\n" . $next];
+        return ['subject' => $labels[$key] . ' ' . $state, 'body' => "There is no current copy.\n\n" . $next];
     }
 
     /** Waiting copy and its escaped setup link for backup history. */
