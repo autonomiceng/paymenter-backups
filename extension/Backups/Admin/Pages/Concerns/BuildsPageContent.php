@@ -85,7 +85,7 @@ trait BuildsPageContent
         if ($this->storageTestState() === 'failed') { return $state('danger', $this->uploadsToS3() ? 'S3 can\'t be used' : 'Storage test failed'); }
         if (!$this->schedulerFresh()) { return $state('warning', 'Backups aren\'t running'); }
         if ($this->nothingCanStart()) { return $state('warning', 'Backups can\'t run yet'); }
-        if ($this->pendingKeyShort() !== null) { return $state('warning', 'Uploads to S3 are waiting'); }
+        if ($this->uploadsWaitForKey()) { return $state('warning', 'Uploads to S3 are waiting'); }
         foreach (['full-quiesced' => 'Full', 'database-online' => 'Database'] as $mode => $type) {
             if ($this->blockers($mode) !== []) { return $state('warning', $type . ' backups can\'t run yet'); }
         }
@@ -119,12 +119,10 @@ trait BuildsPageContent
 
     private function spaceFull(): bool { return ($this->configuration()['space']['state'] ?? null) === 'full'; }
 
-    /** 'none', 'passed', 'failed', 'stale' or 'waiting'. */
-    private function storageTestState(): string
-    {
-        $test = $this->configuration()['installation']['storage_test'] ?? [];
-        return ($test['waiting'] ?? false) ? 'waiting' : ($test['state'] ?? 'none');
-    }
+    /** What the last finished test said: 'none', 'passed', 'failed' or 'stale'. A new one changes that only once it ran. */
+    private function storageTestState(): string { return $this->configuration()['installation']['storage_test']['state'] ?? 'none'; }
+
+    private function storageTestWaiting(): bool { return $this->configuration()['installation']['storage_test']['waiting'] ?? false; }
 
     /** S3 couldn't be reached at the last test, so what the page knows about copies there is old. */
     private function s3Unreachable(): bool { return $this->uploadsToS3() && $this->storageTestState() === 'failed'; }
@@ -330,7 +328,7 @@ trait BuildsPageContent
             $here = (bool) ($this->storage()['keep_local'] ?? true);
             $bucket = $this->storage()['s3_bucket'] ?? null;
             $s3 = $this->uploadsToS3();
-            [$word, $color] = Messages::STORAGE_TEST[$this->storageTestState()] ?? Messages::STORAGE_TEST['none'];
+            [$word, $color] = Messages::STORAGE_TEST[$this->storageTestWaiting() ? 'waiting' : $this->storageTestState()] ?? Messages::STORAGE_TEST['none'];
             $tested = $this->configuration()['installation']['storage_test']['at'] ?? null;
             $pending = $this->retentionPending();
             $skipped = count($this->skippedRuns());
@@ -344,7 +342,7 @@ trait BuildsPageContent
                     ->belowContent($below($s3 ? $this->keeps(true) : null)),
                     [$this->link('storageS3', $s3 ? 'Change' : 'Set up S3', $this->settingsUrl('s3'))]),
                 Sheet::row(Sheet::state(TextEntry::make('store_test')->label('Storage test'), $word, $color)
-                    ->belowContent($tested === null || $this->storageTestState() === 'waiting' ? [] : [Text::make(new HtmlString($this->moment($tested) . ', ' . ($s3 ? Messages::IN_S3 : Messages::ON_SERVER)))]),
+                    ->belowContent($tested === null || $this->storageTestWaiting() ? [] : [Text::make(new HtmlString($this->moment($tested) . ', ' . ($s3 ? Messages::IN_S3 : Messages::ON_SERVER)))]),
                     [$this->testStorageAction()]),
                 Sheet::row(TextEntry::make('store_cleanup')->label('Cleanup')->afterLabel($this->keepHint() === '' ? [] : [Sheet::tip('cleanupTip', $this->keepHint())])
                     ->state(match (true) { in_array(null, $pending, true) => 'Can\'t count old backups while another task runs', array_sum($pending) === 0 => 'Nothing to delete now',

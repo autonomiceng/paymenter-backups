@@ -61,7 +61,8 @@ To make it the shop, in this order:
 1. Stop the old shop everywhere: its cron job, its queue worker and its website.
 2. Give the copy its settings:  mv {folder}.env {folder}/.env
 3. Point the shop's web address at {target}/public, with PHP running as {user}.
-   Remove database and app settings that the web server or PHP sets itself: they win over the copy's.
+   First, if PHP-FPM, a service or a container sets DB_ values, APP_KEY, or the cache, session or queue
+   driver, remove them for the copy. They win over its .env.
 4. This private link gets you past maintenance mode. Sign in:
    {address}/{secret}
    In Backups, Settings, the data folder must be {private}

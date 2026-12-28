@@ -30,6 +30,7 @@ trait BuildsReadiness
             'env_path' => base_path('.env'),
             'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
             'cron_fresh' => $this->schedulerFresh(),
+            'uploads_wait_for_key' => $this->uploadsWaitForKey(),
         ];
     }
 
@@ -96,7 +97,7 @@ trait BuildsReadiness
             foreach ($items as $id => $rendered) { if (!isset($shared[$id])) { $groups[$mode][$id] = $rendered; } }
         }
         // Saving the recovery key affects uploads of both types.
-        if ($this->pendingKeyShort() !== null && !$this->hasItem($groups, 'archive-key-save-required')) {
+        if ($this->encryptsUploads() && $this->pendingKeyShort() !== null && !$this->hasItem($groups, 'archive-key-save-required')) {
             $groups['all'][] = $render(['code' => 'archive-key-save-required', 'advisory' => true]);
         }
         foreach (['database-online', 'full-quiesced'] as $mode) {
@@ -105,7 +106,7 @@ trait BuildsReadiness
             }
         }
         // A local test is optional. S3 needs a verified destination before scheduling.
-        if ($this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && !in_array($this->storageTestState(), ['passed', 'failed', 'waiting'], true)) {
+        if ($this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && !$this->storageTestWaiting() && !in_array($this->storageTestState(), ['passed', 'failed'], true)) {
             $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
         }
         if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {

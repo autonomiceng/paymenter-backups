@@ -119,7 +119,8 @@ final class Readiness
             case 'archive-key-required':
                 return $item('Create a recovery key', 'Backups in S3 are encrypted with a recovery key. Save settings with "Encrypt backups in S3" on to create one.', [], $settings('Go to S3 settings', 's3'));
             case 'archive-key-save-required':
-                return $item('Save your recovery key', 'Uploads start after you do. Without this key, backups in S3 can\'t be restored if this server is lost.', [], ['kind' => 'recovery-key', 'label' => '', 'target' => null]);
+                return $item('Save your recovery key', ($context['uploads_wait_for_key'] ?? true) ? 'Uploads start after you do. Without this key, backups in S3 can\'t be restored if this server is lost.'
+                    : 'Uploads use the old key until you save the new one and confirm.', [], ['kind' => 'recovery-key', 'label' => '', 'target' => null]);
             case 'archive-encryption-tool-missing':
             case 'archive-encryption-tool-unusable':
                 $path = $detail['path'] ?? ($context['tools']['gpg']['resolved'] ?? null) ?? ($context['tools']['gpg']['configured'] ?? null);

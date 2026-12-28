@@ -22,7 +22,7 @@ final class Messages
         }
         if ($key === 'observer' && $reason === 'observer-unavailable') {
             return ['subject' => 'Backups: incident check needs attention',
-                'body' => 'Two host checks could not read backup state. Open Backups, fix the reported setup problem, and check private storage access. Run backups:observe again and confirm it completes.'];
+                'body' => 'The incident check could not read backup state. Open Backups, fix the reported setup problem, and check private storage access. Run backups:observe again and confirm it completes.'];
         }
         $labels = ['full:local' => 'Full backups on this server', 'database:local' => 'Database backups on this server',
             'full:offsite' => 'Full backups in S3', 'database:offsite' => 'Database backups in S3'];

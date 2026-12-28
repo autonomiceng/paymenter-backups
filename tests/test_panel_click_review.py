@@ -54,6 +54,8 @@ $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($p
 echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
     'cron' => $call('serverChecks')[0]['color'],
+    's3' => [$call('s3Unreachable'), $call('uploadsWaitForKey'), $call('goesTo'),
+        array_column($call('setupGroups')['all'], 'text', 'code')['archive-key-save-required'] ?? null],
 });
 echo "\n";
 endforeach;
@@ -96,6 +98,29 @@ class ClickReview(unittest.TestCase):
         runs.insert(1, dict(run, run_id='fixture-new-good', status='ready', download='ready', remote='present', created_at=now - 90))
         self.assertEqual(self.page('head', runs=runs, overview=dict(DAILY, last_good={'database': 'fixture-new-good'}),
                                    storage={'upload_s3': True}, checks={'jobs': {'state': 'ok'}}), 'success')
+
+    def test_a_waiting_retest_does_not_make_an_unreachable_bucket_reachable(self):
+        def unreachable(**test):
+            return self.page('s3', storage={'upload_s3': True}, overview={'configuration': {'installation': {'storage_test': test}}})[0]
+        self.assertTrue(unreachable(state='failed'))
+        self.assertTrue(unreachable(state='failed', waiting=True))
+        self.assertFalse(unreachable(state='passed', waiting=True))
+
+    def test_only_encrypted_uploads_without_a_confirmed_key_wait_for_it(self):
+        def waits(enabled=True, s3=True, **key):
+            return self.page('s3', storage={'upload_s3': s3}, overview={'configuration': {'encryption': {'enabled': enabled, 'key': {'short': 'one', **key}}}})[1:]
+        pending = dict(state='pending', pending_short='one')
+        self.assertTrue(waits(**pending)[0])
+        # A new key beside a confirmed one: still to save, but nothing waits for it, and no part of the page says so.
+        replacing = waits(state='active', acknowledged=True, pending_short='two')
+        self.assertIsNotNone(replacing[2])
+        self.assertNotEqual(replacing[2], waits(**pending)[2])
+        self.assertTrue(waits(state='active', acknowledged=False)[0])
+        self.assertFalse(replacing[0])
+        self.assertFalse(waits(s3=False, **pending)[0])
+        off, where, row = waits(enabled=False, **pending)
+        self.assertEqual((off, row), (False, None))
+        self.assertEqual(where, waits(enabled=False, state='none')[1])
 
     def test_head_never_calls_a_copy_good_that_the_engine_has_not_proven(self):
         run = {'run_id': 'fixture-unproven', 'request_id': None, 'mode': 'database-online', 'status': 'ready', 'created_at': time.time() - 60,

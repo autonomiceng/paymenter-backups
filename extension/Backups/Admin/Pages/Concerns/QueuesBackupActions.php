@@ -117,8 +117,8 @@ trait QueuesBackupActions
     {
         $here = $this->storage()['keep_local'] ?? true;
         if (!$this->uploadsToS3()) { return 'This server only'; }
-        $s3 = 'S3 (' . (($this->encryption()['enabled'] ?? false) ? 'encrypted' : 'not encrypted') . ')';
-        return $this->pendingKeyShort() !== null && $this->keyState() !== 'active' ? 'This server. Uploads to S3 wait for the recovery key' : ($here ? 'This server, then ' . $s3 : $s3);
+        $s3 = 'S3 (' . ($this->encryptsUploads() ? 'encrypted' : 'not encrypted') . ')';
+        return $this->uploadsWaitForKey() ? 'This server. Uploads to S3 wait for the recovery key' : ($here ? 'This server, then ' . $s3 : $s3);
     }
 
     /** At most one line about when a new backup starts. */

@@ -85,7 +85,9 @@ The command prints these steps with your paths.
 
 1. **Stop the old shop everywhere:** its cron job, its queue worker and its website
    (`php artisan down`).
-2. **Give the copy its settings:**
+2. **Give the copy its settings.** First check again for settings outside `.env`: if PHP-FPM, a
+   service or a container sets `DB_` values, APP_KEY, or the cache, session or queue driver,
+   remove them for the copy. They win over its `.env`. Then
    `mv /srv/paymenter-copy/app.env /srv/paymenter-copy/app/.env`. Only the site's user can read
    this file, so PHP must run as that user.
 3. **Point the shop's web address** at `/srv/paymenter-copy/app/public`.

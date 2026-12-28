@@ -50,13 +50,14 @@ trait BuildsRestoreSteps
         }
         $steps = [...$steps,
             $step('Create a new, empty database', 'for this copy only, with its own user, and a folder for the copy. As root:', [$this->command('install -d -o ' . self::shell($this->siteUser()) . ' -g ' . self::shell($this->siteGroup()) . ' ' . self::COPY)]),
-            $step('Make the copy.', 'Run this on the server as ' . e($this->siteUser()) . '. It checks the backup, then asks for the new database. At the end, check that the newest order and invoice it shows are the ones you expect, and keep its private link for step ' . ($number + 3) . '.', [
+            $step('Make the copy.', 'Run this on the server as ' . e($this->siteUser()) . '. It checks the backup, then asks for the new database. At the end, check that the newest order and invoice it shows are the ones you expect, and keep its private link for step ' . ($number + 4) . '.', [
                 $this->command($restore . " \\\n  " . self::shell($this->backupPath($full)) . " \\\n" . ($database ? '  --database ' . self::shell($this->backupPath($database)) . " \\\n" : '')
                     . '  --php ' . $php . " \\\n  --to " . $copy)]),
             $step('Close the shop.', 'This page closes too, so open ' . $this->guideLink('part 3 of the restore guide', '#3-make-it-the-shop') . ' first and go on from there. Also stop the shop\'s cron job and queue worker.', [$this->command($php . ' ' . self::shell(base_path('artisan')) . ' down')]),
+            $step('Check for settings outside .env.', 'If PHP-FPM, a service or a container sets DB_ values, APP_KEY, or the cache, session or queue driver, remove them for the copy. They win over its .env.'),
             $step('Give the copy its settings:', '', [
                 $this->command('mv ' . $copy . '.env ' . $copy . '/.env'),
-                Text::make('Then point the shop\'s web address at ' . $copy . '/public. It stays in maintenance mode: sign in with the private link from step ' . ($number - 1)
+                Text::make('Then point the shop\'s web address at ' . $copy . '/public. It stays in maintenance mode: sign in with the private link from step ' . ($number - 2)
                     . '. In Backups, Settings, the data folder must be ' . $copy . '-backups-private. If it isn\'t, stop.')->color('neutral')]),
             $step('Account for what came later.', 'The copy ends at ' . e($this->moment(($database ?? $full)['created_at'])) . '. Keep the shop closed, with no cron job or queue worker, '
                 . 'until you have accounted for every order, payment, refund, cancellation and renewal since shortly before then. Compare each with the copy first, and add only what is missing. '

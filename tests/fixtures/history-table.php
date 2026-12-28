@@ -64,7 +64,7 @@ namespace {
         use \Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns\BuildsCommands;
         use \Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns\BuildsRestoreSteps;
         private const KINDS = ['full-quiesced' => 'full', 'database-online' => 'database'];
-        private function s3Unreachable(): bool { return false; }
+        private function s3Unreachable(): bool { return $this->fixture['s3_unreachable'] ?? false; }
         private function checks(): array { return []; }
         private const ACTIVE = ['pending', 'deferred', 'launching', 'running'];
         public bool $showDeleted = false;

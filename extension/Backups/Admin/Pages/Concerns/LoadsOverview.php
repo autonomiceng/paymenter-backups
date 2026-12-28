@@ -113,6 +113,8 @@ trait LoadsOverview
 
     private function encryption(): array { return $this->configuration()['encryption'] ?? []; }
 
+    private function encryptsUploads(): bool { return $this->uploadsToS3() && ($this->encryption()['enabled'] ?? false); }
+
     private function keyInfo(): array { return ($this->encryption()['key'] ?? []) + ['state' => 'none', 'short' => null, 'acknowledged' => false, 'pending_short' => null, 'source' => null]; }
 
     private function keyState(): string { return in_array($this->keyInfo()['state'], ['none', 'pending', 'active'], true) ? $this->keyInfo()['state'] : 'none'; }
@@ -124,6 +126,9 @@ trait LoadsOverview
         if (filled($key['pending_short'])) { return $key['pending_short']; }
         return $key['state'] === 'pending' || ($key['state'] === 'active' && !$key['acknowledged']) ? ($key['short'] ?: null) : null;
     }
+
+    /** Encrypted uploads start once the key is confirmed. A new key that isn't confirmed yet doesn't stop them: they use the old one. */
+    private function uploadsWaitForKey(): bool { return $this->encryptsUploads() && $this->keyState() !== 'none' && !$this->keyInfo()['acknowledged']; }
 
     /** The last check-in from Paymenter's scheduled event; a manual tick never counts as the cron job running. */
     private function lastScheduledTick(): ?float { return $this->overview()['scheduler']['scheduled_tick_at'] ?? null; }

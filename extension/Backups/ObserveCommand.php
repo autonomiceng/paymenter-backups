@@ -13,7 +13,11 @@ final class ObserveCommand extends Command
     protected $signature = 'backups:observe';
     protected $description = 'Check backup incidents and send staff mail without using the queue';
 
-    /** The ledger the last check of this installation saved. Throws when there is none, or when it can't be one. */
+    /**
+     * The ledger the last check of this installation saved, and whether every incident in it could be read. One that
+     * can't be is left out. Throws when there is no ledger, or when it can't be one.
+     * @return array{array, bool}
+     */
     public static function ledger(string $path, string $installation): array
     {
         $ledger = PrivateStore::read($path);
@@ -21,14 +25,14 @@ final class ObserveCommand extends Command
             || !is_int($ledger['checked_at'] ?? null) || !is_array($ledger['active'] ?? null)) {
             throw new \RuntimeException('private-file-invalid');
         }
-        foreach ($ledger['active'] as $key => $incident) {
+        $saved = $ledger['active'];
+        $ledger['active'] = array_filter($saved, static function ($incident, $key) {
             if (!is_array($incident) || !is_string($incident['id'] ?? null) || !is_string($incident['reason'] ?? null)
-                || !is_int($incident['opened_at'] ?? null) || !is_int($incident['sent_at'] ?? 0)) {
-                throw new \RuntimeException('private-file-invalid');
-            }
-            Messages::incidentMail((string) $key, $incident['reason']); // Refuses a problem it doesn't know.
-        }
-        return $ledger;
+                || !is_int($incident['opened_at'] ?? null) || !is_int($incident['sent_at'] ?? 0)) { return false; }
+            try { return (bool) Messages::incidentMail((string) $key, $incident['reason']); }
+            catch (\RuntimeException) { return false; } // A problem it doesn't know.
+        }, ARRAY_FILTER_USE_BOTH);
+        return [$ledger, count($saved) === count($ledger['active'])];
     }
 
     public function handle(): int
@@ -51,17 +55,21 @@ final class ObserveCommand extends Command
             chmod($lockPath, 0600);
             if (!flock($lock, LOCK_EX | LOCK_NB)) { return self::SUCCESS; }
             $path = $root . '/incidents.json';
-            // A ledger file that can't be read, as a restore can leave it, must not silence the checks. The save below
-            // replaces it, and an incident still open is mailed once more. A link or folder of that name stops the save
-            // until someone removes it.
-            try { $ledger = self::ledger($path, $identity['installation_uuid']); }
-            catch (\Throwable) { $ledger = ['schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => []]; }
+            // A ledger that can't be read, as a restore can leave it, must not silence the checks. The save below
+            // replaces it, and an incident that was lost and is still open is mailed once more. A link or folder of that
+            // name stops the save until someone removes it.
+            try { [$ledger, $whole] = self::ledger($path, $identity['installation_uuid']); }
+            catch (\Throwable) {
+                $ledger = ['schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => []];
+                $whole = !file_exists($path) && !is_link($path); // Before the first check there is nothing to lose.
+            }
             try {
                 $result = Runtime::command(['observe'], null, 30);
                 if (($result['installation_uuid'] ?? null) !== $identity['installation_uuid'] || !is_array($result['checks'] ?? null)) {
                     throw new \RuntimeException('observer-result-invalid');
                 }
                 $checks = $result['checks'];
+                $whole = true; // This answer has every open problem, also one the ledger lost.
             } catch (\Throwable $error) {
                 // A short settings save or temporary bridge problem gets another
                 // host check before mail. Preserve other incidents while blind.
@@ -82,6 +90,8 @@ final class ObserveCommand extends Command
                 // One mail for an incident, but its reason is the latest one: an overdue backup can fail next.
                 $active[$key] = ['reason' => $check['reason']] + $incident;
             }
+            // An incident was lost and nothing could find it again, so staff hear of it without the wait.
+            if (!$whole) { $active['observer']['opened_at'] = min($active['observer']['opened_at'], time() - self::OBSERVER_GRACE); }
             $ledger['active'] = $active;
             $ledger['checked_at'] = time();
             // Persist the incident key before attempting transport. A transport

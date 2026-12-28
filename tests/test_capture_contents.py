@@ -178,13 +178,28 @@ class CaptureContentsTests(Fixture):
             with self.assertRaisesRegex(BackupError, code):
                 inventory(self.envelope, defaults, 2, None)
 
-    def test_database_updates_follow_the_table_prefix(self):
+    def updates(self, body):
+        """What a backup records when its database client does this."""
         defaults = self.state.root / "dummy.cnf"
         defaults.write_text("")
-        self.envelope["tools"]["mysql"] = str(self.script("updates", "import sys\nsys.exit('FROM shop_migrations ' not in sys.stdin.read() or print('create_users'))"))
-        self.assertIsNone(database_updates(self.envelope, defaults, 2, None))
+        self.envelope["tools"]["mysql"] = str(self.script("updates", "import sys\nasked = sys.stdin.read()\n" + body))
+        return database_updates(self.envelope, defaults, 2, None)
+
+    def test_a_backup_marks_which_updates_its_database_had(self):
+        first = self.updates("print('create_users')")
+        self.assertEqual(first, self.updates("print('create_users')"))
+        self.assertNotEqual(first, self.updates("print('create_users\\ncreate_orders')"))
+        # No mark when it can't tell. The page then says so.
+        self.assertIsNone(self.updates("pass"))
+        self.assertIsNone(self.updates("print('create_users')\nsys.exit(1)"))
+        with patch("paymenter_backups.engine.run", side_effect=BackupError("capture-interrupted")), self.assertRaisesRegex(BackupError, "capture-interrupted"):
+            self.updates("pass")
+
+    def test_the_updates_are_read_with_the_table_prefix(self):
+        asks = "sys.exit('FROM shop_migrations ' not in asked or print('create_users'))"
+        self.assertIsNone(self.updates(asks))
         self.envelope["database"]["prefix"] = "shop_"
-        self.assertIsNotNone(database_updates(self.envelope, defaults, 2, None))
+        self.assertIsNotNone(self.updates(asks))
 
     def test_inventory_omits_mariadb_authentication_hashes(self):
         defaults = self.state.root / "dummy.cnf"
