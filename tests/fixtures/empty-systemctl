@@ -1,0 +1,6 @@
+#!/bin/sh
+# No services or timers, and no login for this user.
+case "$2" in
+    show) printf '%s\n' LoadState=loaded ActiveState=inactive InvocationID= Job= ;;
+    *) echo '[]' ;;
+esac

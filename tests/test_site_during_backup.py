@@ -20,7 +20,7 @@ from paymenter_backups.engine import capture, verify
 from paymenter_backups.maintenance import MARKERS, billing_admission, cleanup, recover
 from paymenter_backups.requests import create
 
-from capture_fixture import Fixture, fixed_reply
+from capture_fixture import EMPTY_SYSTEMCTL, Fixture, fixed_reply
 
 
 class JobCoordinationTests(Fixture):
@@ -211,7 +211,7 @@ pathlib.Path(os.environ['FINISHED']).write_text('asked %d' % len(asked))
                 self.envelope["tools"]["systemctl"] = str(self.base / "continuous-systemctl")
                 pathlib.Path(self.envelope["tools"]["systemctl"]).write_text(f"""#!/bin/sh
 case " $* " in
-*" --user "*|*" list-timers "*) echo '[]' ;;
+*" --user "*|*" list-timers "*|*"InvocationID"*) exec {shlex.quote(EMPTY_SYSTEMCTL)} "$@" ;;
 *" list-units "*) echo '[{{"unit": "paymenter-worker.service", "active": "active"}}]' ;;
 *" list-unit-files "*) echo '[{{"unit_file": "paymenter-worker.service", "state": "enabled"}}]' ;;
 *) printf '%s\\n' {shlex.quote(show)} ;;

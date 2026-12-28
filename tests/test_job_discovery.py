@@ -83,71 +83,93 @@ class DiscoveryTests(PrivateFixture):
 
 
 class LoginTests(PrivateFixture):
-    """The user manager comes with a login and goes soon after it. Each step is what one read of it finds."""
     WORKER = 'site-worker.service'
 
     def discover(self, *steps, missing_runtime=False):
         folder = self.base / 'run-user' / str(os.getuid())
         if not missing_runtime:
             folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-        left = self.base / 'steps.json'
-        left.write_text(json.dumps([dict(dict(load='loaded', invocation='1', reads=False), **step) for step in steps]))
+        timeline = self.base / 'steps.json'
+        # Advance to the next snapshot on each identity check, or mid-list for a replacement.
+        timeline.write_text(json.dumps([steps[0], *steps]))
         self.envelope['tools']['systemctl'] = self.script('systemctl', f'''
 import json, pathlib, sys
-args, left = sys.argv[1:], pathlib.Path({str(left)!r})
-steps = json.loads(left.read_text())
-if {missing_runtime!r} and 'list-units' in args:
-    print(json.dumps([{{'unit': 'user@{os.getuid()}.service', 'active': 'active'}}]))
-elif 'show' in args and '--all' in args and '--system' in args:
-    print('Id=user@{os.getuid()}.service\\nLoadState=loaded\\nExecStart=/lib/systemd/systemd --user')
+args, timeline = sys.argv[1:], pathlib.Path({str(timeline)!r})
+steps = json.loads(timeline.read_text())
+step = steps[0]
+if any('InvocationID' in arg for arg in args):
+    assert '--system' in args and '--all' in args and 'Job' in ''.join(args)
+    assert args[-1] == 'user@{os.getuid()}.service'
+    steps = steps[1:] or steps
+    timeline.write_text(json.dumps(steps))
+    step = steps[0]
+    if step['state'] is None:
+        sys.exit(1)
+    print('LoadState=' + step.get('load', 'loaded') + '\\nActiveState=' + step['state'])
+    print('InvocationID=' + step.get('invocation', '1') * 32)
+    if step.get('job', '') is not None:
+        print('Job=' + step.get('job', ''))
 elif '--user' in args:
-    if not steps[0]['reads']:
-        # One failed list is asked for twice: as JSON, then as a plain table.
-        if '--output=json' not in args:
-            left.write_text(json.dumps(steps[1:] or steps))
+    if not step.get('reads'):
         sys.exit(1)
     if 'show' in args:
         print('Id={self.WORKER}\\nLoadState=loaded\\nRestart=always\\nWorkingDirectory={self.app}')
         print('ExecStart={{ path=/usr/bin/php ; argv[]=/usr/bin/php {self.app}/artisan queue:work ; ignore_errors=no ; }}')
+    elif 'list-units' in args and step.get('worker'):
+        print(json.dumps([{{'unit': {self.WORKER!r}, 'active': 'active'}}]))
+    elif 'list-unit-files' in args:
+        # A replacement can start a disabled worker after the list of running units.
+        if step.get('replace'):
+            timeline.write_text(json.dumps(steps[1:]))
+        print(json.dumps([{{'unit_file': {self.WORKER!r}, 'state': 'disabled'}}]))
     else:
-        print(json.dumps([{{'unit': {self.WORKER!r}, 'active': 'active'}}] if 'list-units' in args else []))
-elif 'show' in args:
-    # Asked after a failed read, so this is the step that follows it.
-    if steps[0]['state'] is None:
-        sys.exit(1)
-    print('LoadState=' + steps[0]['load'] + '\\nActiveState=' + steps[0]['state'] + '\\nInvocationID=' + steps[0]['invocation'])
+        print('[]')
 else:
     print('[]')
 ''')
-        # Only the folder that a login makes is moved; the clock passes the five seconds without waiting for them.
         paths = SimpleNamespace(Path=lambda value: folder.parent if str(value) == '/run/user' else pathlib.Path(value))
         clock = iter(range(1000))
         with patch.object(discovery, 'pathlib', paths), patch.object(discovery, 'time', SimpleNamespace(
-                time=time.time, sleep=lambda seconds: None, monotonic=lambda: next(clock) / 8)):
+                time=time.time, sleep=lambda seconds: None, monotonic=lambda: next(clock) / 6)):
             value = discovery.discover(self.state, self.envelope)
-        self.assertLessEqual(next(clock) / 8, 5.5)
+        self.assertLessEqual(next(clock) / 6, 5.5)
         return value['error'], [(item['label'], item['coordination']) for item in value['items']]
+
+    def test_a_host_without_a_system_manager_needs_only_cron(self):
+        with patch.object(pathlib.Path, 'exists', return_value=False), patch.object(discovery, 'run') as run:
+            self.assertEqual(discovery.systemd(self.app, {}), [])
+        run.assert_not_called()
 
     def test_a_login_that_begins_or_ends_during_the_check_is_no_failure(self):
         worker = [(self.WORKER, 'continuous')]
-        on = dict(state='active', reads=True)
+        on = dict(state='active', reads=True, worker=True)
+        unreadable = dict(state='active')
+        off = dict(state='inactive')
         for name, steps, jobs in (
                 ('stays', [on], worker),
-                ('ended', [dict(state='active'), dict(state='inactive')], []),
-                ('ended after its manager broke', [dict(state='active'), dict(state='failed')], []),
-                ('still stopping', [dict(state='active'), dict(state='deactivating'), dict(state='deactivating'), dict(state='inactive')], []),
-                ('starting', [dict(state='activating'), dict(state='activating'), dict(state='activating'), on], worker),
-                ('ended and begun again', [dict(state='active'), dict(state='active', invocation='2'), dict(on, invocation='3')], worker)):
+                ('ended', [unreadable, off], []),
+                ('failed', [unreadable, dict(state='failed')], []),
+                ('still stopping', [unreadable, dict(state='deactivating'), off], []),
+                ('starting', [dict(state='activating'), on], worker),
+                ('queued start', [dict(off, job='42'), on], worker),
+                ('login during system inventory', [off, on], worker),
+                ('replaced after a failed list', [unreadable, dict(on, invocation='2')], worker)):
             with self.subTest(name):
                 self.assertEqual(self.discover(*steps), (None, jobs))
 
-    def test_a_user_manager_that_is_there_and_cannot_be_read_still_refuses(self):
-        for name, step in (('running', dict(state='active')), ('never ready', dict(state='activating')),
-                           ('never gone', dict(state='deactivating')), ('unknown', dict(state=None)),
-                           ('not run by the system manager', dict(state='inactive', load='not-found'))):
-            with self.subTest(name):
+    def test_successful_lists_from_different_logins_must_be_discarded(self):
+        old = dict(state='active', reads=True, replace=True)
+        new = dict(state='active', invocation='2', reads=True, worker=True)
+        self.assertEqual(self.discover(old, new), (None, [(self.WORKER, 'continuous')]))
+
+    def test_a_user_manager_that_never_settles_or_cannot_be_read_still_refuses(self):
+        for step in (dict(state='active'), dict(state='activating'), dict(state='deactivating'),
+                     dict(state='inactive', job='42'), dict(state='inactive', job=None),
+                     dict(state='active', reads=True, invocation=''), dict(state=None),
+                     dict(state='inactive', load='not-found')):
+            with self.subTest(step=step):
                 self.assertEqual(self.discover(step), ('job-discovery-incomplete', []))
 
-    def test_missing_runtime_alone_cannot_clear_a_listed_manager(self):
+    def test_missing_runtime_and_an_empty_system_list_do_not_prove_the_manager_is_gone(self):
         self.assertEqual(self.discover(dict(state='active'), missing_runtime=True), ('job-discovery-incomplete', []))
         self.assertEqual(self.discover(dict(state='inactive'), missing_runtime=True), (None, []))

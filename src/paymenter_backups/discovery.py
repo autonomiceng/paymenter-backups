@@ -21,8 +21,9 @@ from .scheduler import cron_environment_assignment, guarded_scheduler_path, guar
 PHP_NAME = re.compile(r'(?:php(?:[0-9]+(?:\.[0-9]+)?)?|php-cli|ea-php[0-9]+|lsphp[0-9]+)')
 UNIT_NAME = re.compile(r'(?:[A-Za-z0-9_]|\\x[0-9A-Fa-f]{2})(?:[A-Za-z0-9_.@:-]|\\x[0-9A-Fa-f]{2}){0,199}\.service')
 KINDS = {'schedule:run': 'scheduler', 'queue:work': 'queue-worker', 'queue:listen': 'queue-worker', 'horizon': 'queue-worker', 'schedule:work': 'scheduler'}
-PARSER_VERSION = 4
-SYSTEMD_SHOW_PROPERTIES = ('Id', 'Type', 'ExecStart', 'User', 'WorkingDirectory', 'DynamicUser', 'LoadState', 'Restart')
+PARSER_VERSION = 5
+SYSTEMD_SHOW_PROPERTIES = ('Id', 'Type', 'ExecStart', 'ExecStop', 'RemainAfterExit', 'SuccessAction',
+                           'User', 'WorkingDirectory', 'DynamicUser', 'LoadState', 'Restart')
 SYSTEMD_RESTART_POLICIES = frozenset(('always', 'on-success', 'on-failure', 'on-abnormal', 'on-watchdog', 'on-abort'))
 DISCOVERY_FAILURES = (KeyError, ValueError, TypeError, BackupError, OSError)
 
@@ -271,115 +272,80 @@ def systemd_inventory(manager, read, verb, kind):
         return value
 
 
-def systemd_service_units(manager, read):
-    """Read standalone services that can run, including enabled inactive units."""
+def manager_jobs(manager, read, app, *, user=False):
+    """Read timer targets and standalone services, including workers between runs."""
+    timers = systemd_inventory(manager, read, 'list-timers', 'timer')
     services = systemd_inventory(manager, read, 'list-units', 'service')
     files = systemd_inventory(manager, read, 'list-unit-files', 'file')
-    if any(len(rows) > 1000 or any(not isinstance(row, dict) for row in rows) for rows in (services, files)):
-        raise ValueError()
-    units = [row['unit'] for row in services if row.get('active') in ('active', 'activating', 'reloading', 'deactivating', 'refreshing')]
-    file_units = [row.get('unit_file', row.get('unit')) for row in files if row.get('state') in ('enabled', 'enabled-runtime', 'static')]
-    if any(not isinstance(unit, str) or not UNIT_NAME.fullmatch(unit) for unit in units + file_units) or len(set(units + file_units)) > 1000:
-        raise ValueError()
-    # Templates cannot be queried with show; list-units supplies running instances.
-    units.extend(unit for unit in file_units if not unit.endswith('@.service'))
-    return set(units)
-
-
-class IncompleteServices(ValueError):
-    """The service list and the reply to show may have been read on opposite sides of a unit change."""
-
-
-def manager_services(manager, read):
-    timers = systemd_inventory(manager, read, 'list-timers', 'timer')
-    if len(timers) > 1000:
+    if any(len(rows) > 1000 or any(not isinstance(row, dict) for row in rows) for rows in (timers, services, files)):
         raise ValueError()
     units = {row['activates'] for row in timers}
-    units.update(systemd_service_units(manager, read))
-    if len(units) > 1000 or any(not isinstance(unit, str) or not UNIT_NAME.fullmatch(unit) for unit in units):
+    units.update(row['unit'] for row in services if row['active'] in ('active', 'activating', 'reloading', 'deactivating', 'refreshing'))
+    files = {row.get('unit_file', row.get('unit')) for row in files if row['state'] in ('enabled', 'enabled-runtime', 'static')}
+    if len(units | files) > 1000 or any(not isinstance(unit, str) or not UNIT_NAME.fullmatch(unit) for unit in units | files):
         raise ValueError()
-    services = {}
+    # Templates cannot be queried with show. Running instances come from list-units.
+    units.update(unit for unit in files if not unit.endswith('@.service'))
     if not units:
-        return services
-    try:
-        raw = read(manager + ['show', '--all', '--no-pager', '--property=' + ','.join(SYSTEMD_SHOW_PROPERTIES), '--', *sorted(units)])
-    except BackupError as error:
-        if error.code != 'child-failed':
-            raise
-        raise IncompleteServices() from None
-    for block in re.split(r'\n\s*\n', raw.strip()):
-        props = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
-        unit = props.get('Id')
-        if unit not in units or unit in services or props.get('LoadState') != 'loaded':
-            raise IncompleteServices()
-        # A oneshot can have only a stop command. An empty command list can be omitted by show.
-        if 'ExecStart' not in props and props.get('Type') != 'oneshot':
-            raise IncompleteServices()
-        services[unit] = props
-    if services.keys() != units:
-        raise IncompleteServices()
-    return services
+        return []
 
-
-def manager_jobs(services, app, *, user=False):
-    """This account's Paymenter services, including standalone workers between runs."""
     result = []
-    for unit, props in services.items():
-        execution, working = props.get('ExecStart', ''), props.get('WorkingDirectory')
-        if not relevant(execution, app, working, cron=False):
+    raw = read(manager + ['show', '--all', '--no-pager', '--property=' + ','.join(SYSTEMD_SHOW_PROPERTIES), '--', *sorted(units)])
+    for block in re.split(r'\n\s*\n', raw.strip()):
+        fields = [line.split('=', 1) for line in block.splitlines()]
+        props = dict(fields)
+        unit = props['Id']
+        units.remove(unit)
+        if props['LoadState'] != 'loaded':
+            raise ValueError()
+        # Each start command gets a separate line. An empty list has no line, even with --all.
+        starts = [value for key, value in fields if key == 'ExecStart']
+        if not starts:
+            stop_only = props['RemainAfterExit'] == 'yes' and props.get('ExecStop')
+            action = props['SuccessAction'] not in ('', 'none')
+            if props['Type'] == 'oneshot' and (stop_only or action):
+                continue
+            raise ValueError()
+        if not all(starts):
+            raise ValueError()
+        working = props.get('WorkingDirectory')
+        if not any(relevant(start, app, working, cron=False) for start in starts):
             continue
         # With --all the system manager reports root as an empty User. A missing field is inconclusive.
         owner = props.get('User', '') if user else props['User']
         uid = os.getuid() if user and not owner else int(owner) if owner.isdecimal() else pwd.getpwnam(owner or 'root').pw_uid
         if uid != os.getuid():
             continue
-        invocations = re.findall(r'argv\[\]=(.*?)\s*;\s*ignore_errors=', execution)
-        if len(invocations) != 1 or props.get('DynamicUser') == 'yes':
+        invocations = re.findall(r'argv\[\]=(.*?)\s*;\s*ignore_errors=', starts[0])
+        if len(starts) != 1 or len(invocations) != 1 or props.get('DynamicUser') == 'yes':
             result.append(record('', app, 'systemd', unit))
             continue
         result.append(record(invocations[0], app, 'systemd', unit, working, props['Restart'] in SYSTEMD_RESTART_POLICIES))
+    if units:
+        raise ValueError()
     return result
 
 
-def user_runtime():
-    """The folder a login gives this account, or None. The last login takes it away."""
-    runtime = pathlib.Path('/run/user') / str(os.getuid())
-    try:
-        info = runtime.lstat()
-    except FileNotFoundError:
+def user_manager(system, read):
+    """A login can start or replace the manager even while every inventory command succeeds."""
+    raw = read(system + ['show', '--all', '--no-pager', '--property=LoadState,ActiveState,InvocationID,Job',
+                         '--', f'user@{os.getuid()}.service'])
+    props = dict(line.split('=', 1) for line in raw.splitlines())
+    state, invocation = props['ActiveState'], props['InvocationID']
+    if props['LoadState'] != 'loaded' or props['Job'] or state not in ('active', 'inactive', 'failed'):
         return None
+    if state == 'active' and (not re.fullmatch('[0-9a-f]{32}', invocation) or invocation == '0' * 32):
+        return None
+    return state, invocation
+
+
+def user_jobs(executable, read, app):
+    runtime = pathlib.Path('/run/user') / str(os.getuid())
+    info = runtime.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError()
-    return runtime
-
-
-def user_jobs(system, read, app, listed):
-    """Without lingering, the user manager starts at a login and stops soon after the last one ends.
-
-    A read can fail on either edge. The system manager says which: a stopped user manager runs nothing, one
-    that is starting or stopping is read again, and one that keeps running but can't be read refuses.
-    """
-    unit = f'user@{os.getuid()}.service'
-    failed_in = None
-    while True:
-        try:
-            runtime = user_runtime()
-            if runtime is None:
-                if unit not in listed and failed_in is None:
-                    return []
-                raise ValueError()
-            manager = ['/usr/bin/env', 'XDG_RUNTIME_DIR=' + str(runtime), system[0], '--user']
-            return manager_jobs(manager_services(manager, read), app, user=True)
-        except DISCOVERY_FAILURES:
-            raw = read(system + ['show', '--no-pager', '--property=LoadState,ActiveState,InvocationID', '--', unit])
-            state = dict(line.split('=', 1) for line in raw.splitlines() if '=' in line)
-            if state.get('LoadState') == 'loaded' and state.get('ActiveState') in ('inactive', 'failed'):
-                return []
-            if state.get('ActiveState') not in ('activating', 'deactivating') and state == failed_in:
-                raise
-            failed_in = state
-        # The deadline in read() ends this.
-        time.sleep(0.1)
+    manager = ['/usr/bin/env', 'XDG_RUNTIME_DIR=' + str(runtime), executable, '--user']
+    return manager_jobs(manager, read, app, user=True)
 
 
 def systemd(app, tools):
@@ -395,17 +361,27 @@ def systemd(app, tools):
             raise BackupError('job-discovery-incomplete')
         return run(command, remaining).decode()
     system = [executable, '--system']
+    failed = None
     try:
-        try:
-            services = manager_services(system, read)
-        except IncompleteServices:
-            # Start over once. Dropping just the missing rows could hide a worker that took their place.
-            services = manager_services(system, read)
-        result = manager_jobs(services, app)
-        result += user_jobs(system, read, app, services)
+        while True:
+            before = user_manager(system, read)
+            if before is not None:
+                try:
+                    jobs = manager_jobs(system, read, app)
+                    if before[0] == 'active':
+                        jobs += user_jobs(executable, read, app)
+                except DISCOVERY_FAILURES:
+                    jobs = None
+                if before == user_manager(system, read):
+                    if jobs is not None:
+                        return jobs
+                    # A unit can vanish between list and show. Repeat the whole inventory once.
+                    if failed == before:
+                        raise ValueError()
+                    failed = before
+            time.sleep(0.1)
     except DISCOVERY_FAILURES:
         raise BackupError('job-discovery-incomplete') from None
-    return result
 
 
 def discover(state, envelope, now=None):

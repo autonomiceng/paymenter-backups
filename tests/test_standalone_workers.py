@@ -37,7 +37,9 @@ with pathlib.Path({str(self.calls)!r}).open('a') as output:
 fixture = pathlib.Path({str(self.fixture)!r})
 value = json.loads(fixture.read_text())
 unit = value.get('unit', {self.unit!r})
-if '--user' in args:
+if any('InvocationID' in arg for arg in args):
+    print('LoadState=loaded\\nActiveState=inactive\\nInvocationID=\\nJob=')
+elif '--user' in args:
     print('[]')
 elif value['plain'] and '--output=json' in args:
     sys.exit(1)
@@ -71,7 +73,7 @@ elif 'show' in args:
         elif problem == 'not-found':
             print('Id=' + unit + '\\nLoadState=not-found')
             sys.exit(0)
-        elif problem == 'stop-only':
+        elif problem == 'partial-oneshot':
             print('Id=' + unit + '\\nLoadState=loaded\\nType=oneshot')
             sys.exit(0)
         elif problem == 'partial':
@@ -83,7 +85,17 @@ elif 'show' in args:
     print('WorkingDirectory={self.app}\\nDynamicUser=no\\nLoadState=loaded')
     if value.get('problem') != 'restart':
         print('Restart=' + value['restart'])
+    if value.get('oneshot') == 'action-only':
+        print('Type=oneshot\\nRemainAfterExit=no\\nSuccessAction=exit')
+        sys.exit(0)
+    if value.get('oneshot'):
+        print('Type=oneshot\\nRemainAfterExit=yes\\nSuccessAction=none')
+        if value['oneshot'] == 'stop-only':
+            print('ExecStop={{ path=/usr/bin/true ; argv[]=/usr/bin/true ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}')
+            sys.exit(0)
     print('ExecStart={{ path=/usr/bin/flock ; argv[]=/usr/bin/flock -n {self.lock} /usr/bin/php {self.app}/artisan queue:work --stop-when-empty ; ignore_errors=no ; }}')
+    if value.get('oneshot') == 'worker-and-log':
+        print('ExecStart={{ path=/usr/bin/logger ; argv[]=/usr/bin/logger done ; ignore_errors=no ; }}')
 else:
     raise AssertionError(args)
 '''),
@@ -118,10 +130,18 @@ else:
                         with coordination(self.state, self.envelope):
                             pass
 
-    def test_a_oneshot_with_only_a_stop_command_can_omit_the_empty_start_list(self):
-        self.configure(problem='stop-only')
-        with coordination(self.state, self.envelope) as locked:
-            self.assertTrue(locked)
+    def test_a_oneshot_can_omit_the_empty_start_list_for_a_stop_command_or_success_action(self):
+        for kind in ('stop-only', 'action-only'):
+            with self.subTest(kind=kind):
+                self.configure(oneshot=kind, restart='no')
+                with coordination(self.state, self.envelope) as locked:
+                    self.assertTrue(locked)
+
+    def test_a_second_start_command_does_not_hide_a_timer_worker(self):
+        self.configure(timer=True, active='inactive', state='disabled', restart='no', oneshot='worker-and-log')
+        with self.assertRaisesRegex(BackupError, 'job-command-unsupported'):
+            with coordination(self.state, self.envelope):
+                pass
 
     def test_a_service_that_ended_between_list_and_show_does_not_block_capture(self):
         self.configure(problem='missing', ends=True)
@@ -137,7 +157,7 @@ else:
                         pass
 
     def test_unreadable_service_still_refuses(self):
-        for problem in ('missing', 'extra', 'failed', 'not-found', 'partial', 'owner', 'restart'):
+        for problem in ('missing', 'extra', 'failed', 'not-found', 'partial', 'partial-oneshot', 'owner', 'restart'):
             with self.subTest(problem=problem):
                 self.configure(problem=problem)
                 with self.assertRaisesRegex(BackupError, 'job-discovery-incomplete'):

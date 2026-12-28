@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from paymenter_backups import artifacts, config, discovery, engine, requests, storage
 from paymenter_backups.common import State, atomic_json
-from capture_fixture import fixed_reply, no_disk_waits
+from capture_fixture import EMPTY_SYSTEMCTL, fixed_reply, no_disk_waits
 from test_retention_lifecycle import ObjectStore
 
 
@@ -53,7 +53,7 @@ class PrivateFixture(unittest.TestCase):
                                        'stores': {kind: {'driver': driver, 'supported': True} for kind, driver in
                                                   (('maintenance', 'file'), ('cache', 'file'), ('session', 'file'), ('queue', 'database'), ('filesystem', 'local'))}},
                          'billing': {'daily_time': '00:00', 'timezone': 'UTC'}}
-        self.envelope['tools']['systemctl'] = fixed_reply(self.base / 'systemctl', '[]')
+        self.envelope['tools']['systemctl'] = EMPTY_SYSTEMCTL
         self.envelope['tools']['crontab'] = fixed_reply(self.base / 'crontab', '# no fixture jobs')
         self.store = ObjectStore()
         patched = patch.object(storage, 'client', return_value=self.store)

@@ -75,10 +75,11 @@ the scheduler and its locks is in [installation](INSTALL.md#scheduler-and-job-lo
   it for the page at most every five minutes; the page calls data older than 15 minutes
   stale. Capture always discovers again: a cache never authorizes it.
 - Without lingering, the site user's systemd manager starts at a login and stops soon after
-  the last one ends. A stopped one runs nothing, so discovery goes on without it. One that
-  is starting or stopping is read again. If the services change between listing them and
-  reading their commands, discovery reads the whole list again. All systemd reads share
-  five seconds. An unreadable manager or incomplete list still refuses the backup.
+  the last one ends. Discovery checks the manager before and after reading the jobs.
+  If a login is pending or the manager changes, discovery starts over. A stopped manager
+  runs nothing. If a service disappears between listing it and reading its commands,
+  discovery repeats the inventory once. All systemd reads share five seconds. An
+  unreadable manager or incomplete list still refuses the backup.
 - It lists only jobs that run as the backup's own account. A job that runs as root or
   another user and writes the site is not seen: stop it during a full backup.
 - It refuses with no scheduler, failed or incomplete discovery, unsupported or unlocked
