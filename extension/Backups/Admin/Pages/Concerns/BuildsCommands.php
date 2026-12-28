@@ -5,7 +5,9 @@ use Filament\Actions\Action;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\UnorderedList;
 use Filament\Support\Enums\FontFamily;
+use Filament\Support\Enums\IconPosition;
 use Filament\Support\Enums\Size;
+use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Runtime;
 use Paymenter\Extensions\Others\Backups\Settings;
 
@@ -94,6 +96,47 @@ trait BuildsCommands
             ->tooltip(fn () => request()->isSecure() ? 'Copy' : null)
             // The command stays inside the theme's input frame.
             ->extraAttributes(['data-backups-command' => true, 'tabindex' => '0', 'class' => 'fi-input-wrp w-full px-4 py-2 backups-code', 'style' => 'display: flex; gap: 1rem; min-width: 0; width: 100%; overflow-wrap: normal; max-width: 100%']);
+    }
+
+    /** The script docs/STORAGE.md also holds, for this installation and the folder in the form. Null when either can't go in it. */
+    private function awsSetupScript(): ?string
+    {
+        $id = $this->overview()['installation_uuid'] ?? null;
+        $folder = trim((string) ($this->settings['s3_prefix'] ?? ''), '/');
+        // The folder goes into a shell line and an access policy, where other characters have a meaning.
+        if ($id === null || !preg_match('~^[A-Za-z0-9_./-]+$~D', $folder)) { return null; }
+        return str_replace("\nID=INSTALLATION_ID\nFOLDER=paymenter\n", "\nID={$id}\nFOLDER={$folder}\n",
+            file_get_contents(dirname(__DIR__, 3) . '/resources/aws-setup.sh'));
+    }
+
+    public function awsSetupAction(): Action
+    {
+        return Action::make('awsSetup')->label('Set up in AWS')->link()->size(Size::Small)->color('primary')
+            ->modalHeading('Set up in AWS')->modalWidth('3xl')
+            ->schema(function () {
+                $script = $this->awsSetupScript();
+                if ($script === null) {
+                    return [Text::make(Messages::awsSetupBlocked(($this->overview()['installation_uuid'] ?? null) !== null, $this->initialized()))];
+                }
+                return [
+                    Text::make(Messages::AWS_SETUP),
+                    // Lines keep their shape and scroll inside the box. One click selects all of it, which is how to copy over HTTP.
+                    Text::make(new \Illuminate\Support\HtmlString('<span style="white-space: pre">' . e($script) . '</span>'))->fontFamily(FontFamily::Mono)
+                        ->extraAttributes(['data-backups-script' => true, 'tabindex' => '0', 'class' => 'fi-input-wrp w-full px-4 py-2',
+                            'style' => 'display: block; min-width: 0; width: 100%; max-width: 100%; max-height: 20rem; overflow: auto; user-select: all']),
+                ];
+            })
+            ->modalSubmitAction(false)->modalCancelActionLabel('Close')
+            ->extraModalFooterActions(fn () => [
+                Action::make('copyAwsSetup')->label('Copy')->icon('ri-file-copy-line')->button()
+                    ->visible(fn () => request()->isSecure() && $this->awsSetupScript() !== null)
+                    ->alpineClickHandler(fn () => 'window.navigator.clipboard.writeText(' . \Illuminate\Support\Js::from($this->awsSetupScript())
+                        . '); $tooltip(\'Copied\', { theme: $store.theme, timeout: 2000 })'),
+                $this->link('awsCloudShell', 'Open AWS CloudShell', 'https://console.aws.amazon.com/cloudshell/home')
+                    ->visible(fn () => $this->awsSetupScript() !== null)
+                    ->icon('ri-external-link-line')->iconPosition(IconPosition::After)
+                    ->openUrlInNewTab()->extraAttributes(['rel' => 'noopener noreferrer']),
+            ]);
     }
 
     /** A bulleted list. Items are blocks so each bullet sits on the first line of a wrapped item. */

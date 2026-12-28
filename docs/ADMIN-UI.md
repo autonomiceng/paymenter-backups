@@ -128,10 +128,14 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
   over HTTP, Help says copying needs HTTPS. Each line keeps `white-space: pre` and
   scrolls with `overflow-x: auto`, so words such as `php` never split on a phone.
 - The page polls every 5 seconds while a task is queued or running, and from the start
-  time of the next scheduled backup until it appears. One element at the top polls, not
-  the table, so a failed read or a closed dialog never ends the updates. After ten
-  minutes in which every read failed, it stops and offers **Check again**. It pauses on
-  the other tabs and while a typed secret is not saved, which a response would clear.
+  time of the next scheduled backup until it appears, for at most three minutes. One
+  element at the top polls, not the table, so a failed read or a closed dialog never ends
+  the updates. After ten minutes in which every read failed, it stops and offers **Check
+  again**. It pauses on the other tabs and while a typed secret is not saved, which a
+  response would clear.
+- **Set up in AWS** shows `extension/Backups/resources/aws-setup.sh` with the installation
+  ID and folder filled in. STORAGE.md holds the same script; a test compares them. The
+  secret key it makes appears only in the administrator's CloudShell.
 
 ## Health check alerts
 

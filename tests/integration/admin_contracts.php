@@ -711,6 +711,25 @@ JS;
 
         if (testPhase('modals')) {
         $currentPhase = 'modals';
+        // The AWS script grants access to exactly the folder the engine writes to, and shows nothing for a folder it can't quote.
+        $shown = static function (string $folder) use ($class): array {
+            $page = Livewire\Livewire::test($class);
+            $page->update(calls: [['method' => 'mountAction', 'params' => ['awsSetup']]], updates: ['settings.s3_prefix' => $folder]);
+            testCheck(($page->get('mountedActions')[0]['name'] ?? null) === 'awsSetup', 'AWS setup did not open');
+            $document = new DOMDocument;
+            $previousErrors = libxml_use_internal_errors(true);
+            try { $document->loadHTML('<?xml encoding="UTF-8">' . (modalPartial($page) ?? $page->html())); }
+            finally { libxml_clear_errors(); libxml_use_internal_errors($previousErrors); }
+            $scripts = [];
+            foreach ((new DOMXPath($document))->query('//*[@data-backups-script]/span') as $node) { $scripts[] = $node->textContent; }
+            return $scripts;
+        };
+        $installation = json_decode(file_get_contents($root . '/installation.json'), true)['installation_uuid'];
+        $script = strtr(file_get_contents($base . '/extensions/Others/Backups/resources/aws-setup.sh'),
+            ['ID=INSTALLATION_ID' => 'ID=' . $installation, 'FOLDER=paymenter' => 'FOLDER=shop/backups']);
+        testCheck($shown('/shop/backups/') === [$script], 'The AWS script does not name this installation and its folder');
+        testCheck($shown('shop"; aws iam *') === [], 'The AWS script shows a folder that changes its meaning');
+        $results['aws_script_names_this_installation_and_folder'] = true;
         Paymenter\Extensions\Others\Backups\Runtime::credentials([
             'access_key' => 'TEST-SECRET-CANARY-MODAL-ACCESS', 'secret_key' => 'TEST-SECRET-CANARY-MODAL-KEY',
         ]);
