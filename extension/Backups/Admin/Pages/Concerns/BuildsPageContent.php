@@ -234,6 +234,7 @@ trait BuildsPageContent
         return Sheet::section('No backups yet')->id('no-backups')->schema(fn () => [Sheet::contentRow(Group::make([
             Text::make(match (true) {
                 !$this->initialized() => 'Choose when backups run, where they are kept and how many. Nothing runs until you save.',
+                !$this->schedulerFresh() || $this->blockers('full-quiesced') !== [] => 'Fix the issues under Needs attention before creating your first full backup.',
                 $this->anyScheduled() => 'There is nothing to restore from until the first backup finishes.',
                 default => 'There is nothing to restore from. Create a full backup now, then set a schedule.',
             }),

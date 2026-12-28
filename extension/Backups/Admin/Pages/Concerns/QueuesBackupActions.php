@@ -23,8 +23,8 @@ trait QueuesBackupActions
     {
         if (!$this->schedulerFresh()) {
             $last = $this->lastScheduledTick();
-            return $last ? 'When Paymenter\'s cron job runs again (last run ' . $this->ago($last) . ')'
-                : 'When Paymenter\'s cron job first runs';
+            return $last ? 'Only when Paymenter\'s cron job runs again. It last ran ' . $this->ago($last)
+                : 'Only when Paymenter\'s cron job runs. It hasn\'t run yet';
         }
         if ($mode !== null) {
             foreach ($this->readiness($mode)['items'] as $item) {
@@ -85,6 +85,7 @@ trait QueuesBackupActions
             return in_array($value, array_keys(self::KINDS), true) ? $value : $this->preferredMode();
         };
         $blocked = fn () => $this->blockers($mode()) !== [];
+        $setup = fn (string $name) => $this->link($name, 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup');
         return Action::make('createBackup')->label('Create backup')->icon('ri-add-line')
             ->modalHeading('Create backup')->modalWidth('lg')->modalFooterActionsAlignment(Alignment::End)
             ->fillForm(fn () => ['mode' => $this->preferredMode()])
@@ -92,13 +93,14 @@ trait QueuesBackupActions
                 Radio::make('mode')->label('Backup type')->hiddenLabel()->required()->live()->inline()->options(Messages::MODES),
                 Callout::make(fn () => Messages::mode($mode()) . ' can\'t start yet')->warning()
                     ->description(fn () => Readiness::reasons($this->blockers($mode())))
-                    ->footerActions([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
+                    ->footerActions([$setup('createBackupSetup')])
                     ->visible($blocked),
                 Group::make([
                     Sheet::row(TextEntry::make('create_includes')->label('Includes')->state(fn () => Messages::RESTORES[$mode()])),
                     Sheet::row(TextEntry::make('create_to')->label('Goes to')->state(fn () => $this->goesTo())),
                     Sheet::row(TextEntry::make('create_starts')->label('Starts')
-                        ->state(fn () => $this->startTime($mode()) . '. The site stays online.')),
+                        ->state(fn () => $this->startTime($mode()) . '. The site stays online.')
+                        ->belowContent(fn () => $this->schedulerFresh() ? [] : [$setup('createBackupCron')])),
                     Sheet::row(TextEntry::make('create_deletes')->label('May delete')->state(fn () => $this->cleanupWarning())
                         ->visible(fn () => $this->cleanupWarning() !== null)),
                 ])->dense()->extraAttributes(['class' => 'backups-facts'])->hidden($blocked),

@@ -54,6 +54,10 @@ $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($p
 echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
+    'first' => collect(Filament\Schemas\Schema::make($page)->components([$call('noBackupsSection')])->getFlatComponents())
+        ->first(fn ($component) => $component instanceof Filament\Schemas\Components\Text)->getContent(),
+    'create-links' => collect($page->createBackupAction()->getSchema(Filament\Schemas\Schema::make($page))->getFlatComponents())
+        ->filter(fn ($component) => $component instanceof Filament\Actions\Action)->map(fn ($action) => $action->getUrl())->values(),
     'cron' => $call('serverChecks')[0]['color'],
     'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
@@ -104,6 +108,18 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(stale[0], stale[1])
         self.assertNotIn(stale[0], (database, full))
         self.assertIsNone(stale[2])
+
+    def test_the_first_full_backup_needs_both_a_working_cron_job_and_clear_checks(self):
+        fresh = self.page('first')
+        blocked = self.page('first', overview={'configuration': {'admission': {'full-quiesced': ['app-key-not-in-backup']}}})
+        self.assertNotEqual(fresh, blocked)
+        for tick in (None, time.time() - 3600):
+            self.assertEqual(self.page('first', overview={'scheduler': {'scheduled_tick_at': tick}}), blocked)
+
+    def test_create_links_to_setup_only_while_cron_is_missing_or_stale(self):
+        self.assertEqual(self.page('create-links'), [])
+        for tick in (None, time.time() - 3600):
+            self.assertEqual(self.page('create-links', overview={'scheduler': {'scheduled_tick_at': tick}}), ['/admin/backups?tab=backups#setup'])
 
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         now = time.time()
