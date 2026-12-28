@@ -55,7 +55,7 @@ echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
     'cron' => $call('serverChecks')[0]['color'],
-    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'guide' => ($item['action']['kind'] ?? null) === 'guide'], $call('setupGroups')['all']),
+    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead'), 'guide' => ($item['action']['kind'] ?? null) === 'guide'], $call('setupGroups')['all']),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
     'blocked' => $call('nothingCanStart'),
     'attention' => count($call('attentionItems')),
@@ -178,6 +178,8 @@ class ClickReview(unittest.TestCase):
         for item, file in zip(items, ('requests/fixture-task.json', 'runs/fixture-run/journal.json', 'runs/fixture-owner/journal.json')):
             path, = item['fixes']
             self.assertRegex(path, '^/.+/' + file + '$')
+        # A backup's record is put back. An old copy of a task could run it again.
+        self.assertEqual(len({lead for item in items for lead in item['leads']}), 3)
         # Wrong permissions need no copy of the file.
         self.assertEqual([item['guide'] for item in items], [True, True, False])
         self.assertEqual(unreadable('blocked'), False)
