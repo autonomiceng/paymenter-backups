@@ -191,7 +191,7 @@ If your administrator can’t allow them, choose another provider.
 3. Before scheduling, make an encrypted full backup. Copy its ID from **More actions
    → Details**. **AWS owners** need `s3:ListBucketVersions` and `s3:GetObjectVersion`
    to list and read versions. In a separate owner session, download and
-   [recover the three matching files offline](RECOVERY.md#encrypted-recovery-on-a-fresh-machine).
+   [restore the three matching files into a closed copy](RECOVERY.md#restore-a-backup).
    The storage test checks only a small file.
 
 **If the test stalls or fails**

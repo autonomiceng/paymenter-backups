@@ -759,15 +759,24 @@ if ($mode === 'upload') {
     App\Models\Setting::whereNull('settingable_type')->where('key', 'cronjob_time')->update(['value' => $argv[3]]);
     App\Providers\SettingsProvider::flushCache();
     echo json_encode(['billing_changed' => true]) . "\n";
-} elseif ($mode === 'restore-prepare') {
-    App\Models\Setting::whereNull('settingable_type')->where('key', 'app_url')->update(['value' => $argv[3]]);
-    $record = App\Models\Extension::where('extension', 'Backups')->firstOrFail();
-    $record->update(['enabled' => false]);
-    $record->settings()->where('key', 'private_root')->update(['value' => $argv[4]]);
-    $record->settings()->where('key', 'enabled')->update(['value' => '0']);
-    $record->settings()->whereIn('key', ['full_schedule', 'database_schedule'])->update(['value' => 'off']);
+} elseif ($mode === 'due-service') {
+    // Mail is on, and goes to the fixture's log.
+    App\Models\Setting::whereNull('settingable_type')->updateOrCreate(['key' => 'mail_disable'], ['value' => '0', 'type' => 'boolean', 'encrypted' => false]);
     App\Providers\SettingsProvider::flushCache();
-    echo json_encode(['restored_host_isolated' => true]) . "\n";
+    // A monthly service that the next daily run invoices and charges to a saved card.
+    $user = App\Models\User::where('email', 'fixture@example.invalid')->sole();
+    $gateway = App\Models\Gateway::create(['name' => 'Drill Pay', 'extension' => 'DrillPay', 'type' => 'gateway', 'enabled' => true]);
+    $card = App\Models\BillingAgreement::create(['user_id' => $user->id, 'gateway_id' => $gateway->id, 'name' => 'Fixture card', 'external_reference' => 'drill-card']);
+    $product = App\Models\Product::create(['category_id' => App\Models\Category::create(['name' => 'Drill', 'slug' => 'drill'])->id, 'name' => 'Drill hosting', 'slug' => 'drill-hosting']);
+    $plan = $product->plans()->create(['name' => 'Monthly', 'type' => 'recurring', 'billing_unit' => 'month', 'billing_period' => 1]);
+    App\Models\Service::create(['user_id' => $user->id, 'product_id' => $product->id, 'plan_id' => $plan->id, 'billing_agreement_id' => $card->id,
+        'status' => 'active', 'price' => 10, 'quantity' => 1, 'currency_code' => 'USD', 'expires_at' => now()->addDay()]);
+} elseif ($mode === 'account-for-renewal') {
+    // One way to account for a renewal that was charged after the backup.
+    $service = App\Models\Service::sole();
+    $service->update(['expires_at' => $service->calculateNextDueDate()]);
+} elseif ($mode === 'sign-in') {
+    app(App\Actions\Auth\Login::class)->execute(App\Models\User::where('email', 'fixture@example.invalid')->sole());
 } elseif ($mode === 'restore') {
     $user = App\Models\User::where('email', 'fixture@example.invalid')->firstOrFail();
     check($user->tfa_secret === 'TFA-RESTORE-CANARY', 'APP_KEY decrypt failed');

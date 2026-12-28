@@ -290,7 +290,7 @@ class Backups extends Page implements HasTable
                     Text::make('Find the backup ID under More actions → Details.'),
                     Text::make('Export needs the live database.'),
                     $this->command('paymenter_backups export BACKUP-ID --output /new/folder'),
-                    Text::make('If the database is down, follow step 2 under Full restore in RECOVERY.md.'),
+                    Text::make('If the database is down, copy the backup from the backup folder, as the full guide shows.'),
                     Text::make('If this server is lost, download the backup\'s files from your bucket and decrypt them with your recovery key, as the full guide shows.'),
                     Text::make('2. Check the file against its manifest: the SHA-256 and size must match.'),
                     Text::make('3. Extract it into a private folder. It holds database.sql and, for a full backup, app.tar. Extract app.tar into a new application folder.'),

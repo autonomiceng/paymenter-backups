@@ -38,9 +38,11 @@ data folder and socket, installs through the native action and uploads the same 
 again with saved settings and fake credentials. The drill checks same-version
 replacement. Test migration from an older version separately. The unit suite, the page
 contracts and the install with its settings checks run together in separate apps and
-databases. Once all pass, the drill takes an encrypted full backup and restores it into
-a fresh app and schema. Allow disk for the apps, the backups and private state.
-`--skip-restore` is for development and does not complete release checks. Repeat with
+databases. Once all pass, the drill uploads an encrypted full backup, downloads its three
+files and restores them with `restore.py`. It proves the live shop is unchanged, a closed or
+unopened copy does no work, and a renewal charged after the backup isn't charged again once it's
+accounted for. Then the restored shop backs itself up and that backup restores too. Allow disk for the
+apps, the backups and private state. `--skip-restore` is for development and does not complete release checks. Repeat with
 `--slow-step-delay 181` to prove each write refreshes the billing guard (its maximum
 age is 180 seconds).
 

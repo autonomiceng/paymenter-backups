@@ -50,12 +50,9 @@ final class RecoveryKeyController
             . "Fingerprint output: 32 bytes (64 lowercase hex characters)\n\n"
             . "Restore without the original server, APP_KEY or S3 access keys:\n"
             . "1. Download RUN.tar.gz.gpg, RUN.recovery.json.gpg and RUN.manifest.json from your provider.\n"
-            . "2. In a private scratch directory, check ciphertext hashes and sizes in the descriptor.\n"
-            . "3. With GnuPG, decrypt the recovery document and archive into .partial files using this secret.\n"
-            . "   Require successful GnuPG completion; never extract partial or unverified plaintext.\n"
-            . "4. Use the standalone verify_recovery.py shipped with Backups to verify the complete archive\n"
-            . "   against the decrypted recovery document before extraction. Follow docs/RECOVERY.md\n"
-            . "   for the isolated database/application restore, APP_KEY and Passport key preservation.\n";
+            . "2. Follow the restore guide. Its command, restore.py, asks for this secret, checks the three files\n"
+            . "   and makes a closed copy of the site:\n"
+            . "   https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md\n";
         $response = new Response($body, 200, self::headers());
         $response->headers->set('Content-Disposition', $response->headers->makeDisposition('attachment', 'paymenter-backups-recovery-key-' . $uuid . '-' . substr($fingerprint, 0, 16) . '.txt'));
         return $response;
