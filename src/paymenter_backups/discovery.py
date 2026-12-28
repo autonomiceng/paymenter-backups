@@ -331,10 +331,14 @@ def user_manager(system, read):
     raw = read(system + ['show', '--all', '--no-pager', '--property=LoadState,ActiveState,InvocationID,Job',
                          '--', f'user@{os.getuid()}.service'])
     props = dict(line.split('=', 1) for line in raw.splitlines())
-    state, invocation = props['ActiveState'], props['InvocationID']
-    if props['LoadState'] != 'loaded' or props['Job'] or state not in ('active', 'inactive', 'failed'):
+    state, invocation, load = props['ActiveState'], props['InvocationID'], props['LoadState']
+    if props['Job'] or state not in ('active', 'inactive', 'failed'):
         return None
-    if state == 'active' and (not re.fullmatch('[0-9a-f]{32}', invocation) or invocation == '0' * 32):
+    if state == 'active':
+        # Masking a unit does not stop a running manager.
+        if not re.fullmatch('[0-9a-f]{32}', invocation) or invocation == '0' * 32:
+            return None
+    elif load != 'loaded' and not (state == 'inactive' and load in ('masked', 'not-found')):
         return None
     return state, invocation
 
