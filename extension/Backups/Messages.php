@@ -12,6 +12,8 @@ final class Messages
     /** The restore guide on the web: the copy on this server is lost with it. */
     public const RESTORE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md';
 
+    public const STORAGE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/STORAGE.md';
+
     public static function incidentMail(string $key, string $reason): array
     {
         if ($key === 'scheduler' && $reason === 'scheduler-stopped') {
@@ -20,7 +22,7 @@ final class Messages
         }
         if ($key === 'observer' && $reason === 'observer-unavailable') {
             return ['subject' => 'Backups: incident check needs attention',
-                'body' => 'Two host checks could not read backup state. Open Backups, fix the reported setup problem, and check private storage access. Run backups:observe again and confirm it completes.'];
+                'body' => 'The incident check could not read backup state. Open Backups, fix the reported setup problem, and check private storage access. Run backups:observe again and confirm it completes.'];
         }
         $labels = ['full:local' => 'Full backups on this server', 'database:local' => 'Database backups on this server',
             'full:offsite' => 'Full backups in S3', 'database:offsite' => 'Database backups in S3'];
@@ -61,14 +63,6 @@ final class Messages
         'database-online' => 'Database backup',
     ];
 
-    public const DATA_FOLDER_SETUP = 'Choose where to store backup history and encrypted keys. You can\'t change this after saving.';
-    public const DETECT_PROGRAMS = 'Leave empty for automatic detection.';
-    public const AWS_SETUP = 'Copy, open CloudShell, paste, press Enter. Enter the printed bucket name, region and access keys here.';
-    public const RESTORE_SETTINGS = '5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data folder.';
-    public const CLEANUP_HELP = [
-        'Automatic cleanup can delete old backups from this server and S3.',
-        'Cleanup keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also skips backups awaiting upload, backups that failed verification, backups in an old S3 folder and copies downloaded from S3 in the last 24 hours.',
-    ];
     public const DATA_FOLDER_LOCKED = 'Holds backup history and encrypted keys, so it can\'t be changed. To store new backups elsewhere, change Backup folder.';
     public const S3_ENCRYPTION_HELP = 'Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.';
     public const VERIFY_BEFORE_CLEANUP = 'Run cleanup to verify the S3 copy and delete this copy';
@@ -111,7 +105,7 @@ final class Messages
 
     public static function dataFolderHelp(string $default): string
     {
-        return 'Leave empty to use ' . $default . '. Must be outside Paymenter and any public web folder.';
+        return 'Leave empty to use ' . $default . '. Must be outside Paymenter and any public web folder. You can\'t change it after saving.';
     }
 
     /** $inUse is the default folder while the setting is empty, or null before setup and with a typed path. */

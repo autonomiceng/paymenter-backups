@@ -23,11 +23,11 @@ def run(run_id, **changes):
 
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
-    def render(self, runs, details):
+    def render(self, runs, details, requests=(), **overview):
         # Each run says what the engine says about its S3 copy.
         runs = [dict(item, **s3_copy(item['remote'])) for item in runs]
         result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
-                                input=json.dumps(dict(overview=dict(runs=runs, requests=[]), details=details)),
+                                input=json.dumps(dict(overview=dict(overview, runs=runs, requests=list(requests)), details=details)),
                                 text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         value = json.loads(result.stdout)
@@ -41,6 +41,21 @@ class HistoryStates(unittest.TestCase):
                          '<a class="underline" href="/admin/backups?tab=settings#s3">Settings</a>, then retry.')
         self.assertIsNone(classes['kept'])
         self.assertEqual(details['details']['entries']['In S3'], 'No, the upload failed')
+
+    def test_an_unreachable_bucket_hides_only_why_uploads_failed(self):
+        failed = dict(remote='failed', delivery_error='s3-delivery-failed')
+        damaged = dict(failed, status='damaged', verification_error='archive-checksum-mismatch')
+        def task(run_id, action, error):
+            return dict(request_id=run_id + action, run_id=run_id, action=action, status='failed', error=error, created_at=2.0)
+        runs = [run('kept', **failed), run('again', **failed), run('damaged', **damaged), run('unread', **failed), run('unchecked', **dict(failed, download='verify'))]
+        tasks = [task('again', 'deliver', 'remote-check-failed'), task('damaged', 'deliver', 's3-delivery-failed'), task('unread', 'verify', 'archive-checksum-mismatch')]
+        there, away = (self.render(runs, 'kept', tasks, s3_unreachable=unreachable)[0] for unreachable in (False, True))
+        for run_id in ('kept', 'again'):
+            self.assertIsNotNone(there[run_id]['detail'])
+            self.assertIsNone(away[run_id]['detail'])
+        for run_id in ('damaged', 'unread', 'unchecked'):
+            self.assertIsNotNone(away[run_id]['detail'])
+            self.assertEqual(away[run_id]['detail'], there[run_id]['detail'])
 
     def steps(self, runs):
         """The backups the restore command names, and everything the steps say."""

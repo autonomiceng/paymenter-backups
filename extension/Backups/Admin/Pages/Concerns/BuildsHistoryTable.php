@@ -75,7 +75,9 @@ trait BuildsHistoryTable
         foreach ($runs as $run) {
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
             [$label, $color, $tone] = Statuses::runStatus($run);
-            $detail = Statuses::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads]);
+            // While S3 can't be reached, what the page knows about copies there is old, and each failed upload has the same cause.
+            $unchecked = $this->s3Unreachable();
+            $detail = Statuses::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads, 's3_unreachable' => $unchecked]);
             $cancel = $failed = null;
             $tasks = $this->tasksFor($run['run_id']);
             $active = array_values(array_filter($tasks, static fn ($task) => in_array($task['status'], self::ACTIVE, true)));
@@ -91,12 +93,9 @@ trait BuildsHistoryTable
                 $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
                 $note = ($done[0]['status'] ?? null) === 'failed' ? Statuses::failedTask($done[0], $run) : null;
-                if ($note !== null) { [$detail, $failed] = [$note, $done[0]]; }
+                if ($note !== null && !($unchecked && $done[0]['action'] === 'deliver')) { [$detail, $failed] = [$note, $done[0]]; }
             }
-            // While S3 can't be reached, what the page knows about copies there is old, and each failed upload has the same cause.
-            $unchecked = $this->s3Unreachable();
             if ($unchecked && !$run['local'] && $run['in_s3']) { [$label, $color, $tone] = Statuses::S3_COPY['unknown']; }
-            if ($unchecked && $run['remote'] === 'failed' && !$active) { $detail = null; }
             if ($run['remote'] === 'missing' && !$run['local'] && !$active && ($run['remote_checked_at'] ?? null)) { $detail = new HtmlString('Last checked ' . e($this->moment($run['remote_checked_at'])) . '.'); }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],

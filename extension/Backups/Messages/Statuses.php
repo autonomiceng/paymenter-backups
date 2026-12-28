@@ -50,6 +50,7 @@ final class Statuses
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => match (true) {
+                    $run['remote'] === 'failed' && ($run['s3_unreachable'] ?? false) => null,
                     $run['remote'] === 'failed' => 'Kept on this server. ' . (Codes::reasonAndNext($run['delivery_error'] ?: 's3-delivery-failed')[1] ?? Codes::error($run['delivery_error'])),
                     ($run['uploads'] ?? false) && $run['remote'] === 'none' => 'Not uploaded yet.',
                     // The copy here is good, so only what happened to the S3 copy, not "use another backup".

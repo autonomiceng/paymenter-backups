@@ -139,6 +139,30 @@ class IncidentMailTests(PrivateFixture):
             self.assertEqual(result['status'], 0)
             self.assertIn('scheduler-stopped', [row['code'] for row in result['needs']])
 
+    def test_one_failed_check_waits_for_the_next_unless_an_incident_was_lost(self):
+        first = self.invoke('blind')
+        self.assertEqual((first['sent'], first['needs']), (0, []))
+        (self.state.root / 'incidents.json').write_text('{')
+        lost = self.invoke('blind')
+        self.assertEqual((lost['sent'], [row['code'] for row in lost['needs']]), (1, ['observer-unavailable']))
+
+    def test_one_unreadable_incident_does_not_lose_the_others(self):
+        self.invoke([{'key': 'database:local', 'reason': 'backup-failed'}, {'key': 'scheduler', 'reason': 'scheduler-stopped'}])
+        path = self.state.root / 'incidents.json'
+        ledger = read_json(path)
+        kept = ledger['active']['database:local']
+        ledger['active']['scheduler']['opened_at'] = 'today'
+        atomic_json(path, ledger)
+        # The check can't read the backups either, so it can't find the lost one again. Staff hear that until it can.
+        for _ in range(2):
+            result = self.invoke('blind')
+            for rows in (result['before'], result['needs']):
+                self.assertEqual(sorted(row['code'] for row in rows), ['backup-failed', 'observer-unavailable'])
+            self.assertEqual(result['sent'], 3)
+            self.assertEqual(read_json(path)['active']['database:local'], kept)
+        self.assertEqual([row['code'] for row in self.invoke([{'key': 'database:local', 'reason': 'backup-failed'}])['needs']], ['backup-failed'])
+        self.assertEqual(read_json(path)['active'], {'database:local': kept})
+
     def test_a_folder_in_place_of_the_ledger_is_told_until_someone_removes_it(self):
         path = self.state.root / 'incidents.json'
         path.mkdir()

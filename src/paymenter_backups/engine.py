@@ -232,9 +232,10 @@ SHOW GRANTS FOR CURRENT_USER;"""
 
 def database_updates(envelope, defaults, timeout, register):
     """One mark for the updates this database had, so the page can tell which files fit it. None when it can't be read."""
+    query = f"SELECT migration FROM {envelope['database'].get('prefix', '')}migrations ORDER BY migration;"
     try:
         names = run_tool("mysql", [envelope["tools"]["mysql"], "--defaults-file=" + str(defaults), "--batch", "--skip-column-names", "--", envelope["database"]["name"]],
-                         timeout, input_bytes=b"SELECT migration FROM migrations ORDER BY migration;", register=register)
+                         timeout, input_bytes=query.encode(), register=register)
     except BackupError as error:
         if error.code == "capture-interrupted":
             raise

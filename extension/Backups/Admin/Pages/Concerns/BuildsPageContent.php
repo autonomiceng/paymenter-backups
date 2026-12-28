@@ -85,7 +85,7 @@ trait BuildsPageContent
         if ($this->storageTestState() === 'failed') { return $state('danger', $this->uploadsToS3() ? 'S3 can\'t be used' : 'Storage test failed'); }
         if (!$this->schedulerFresh()) { return $state('warning', 'Backups aren\'t running'); }
         if ($this->nothingCanStart()) { return $state('warning', 'Backups can\'t run yet'); }
-        if ($this->pendingKeyShort() !== null) { return $state('warning', 'Uploads to S3 are waiting'); }
+        if ($this->uploadsWaitForKey()) { return $state('warning', 'Uploads to S3 are waiting'); }
         foreach (['full-quiesced' => 'Full', 'database-online' => 'Database'] as $mode => $type) {
             if ($this->blockers($mode) !== []) { return $state('warning', $type . ' backups can\'t run yet'); }
         }
@@ -96,12 +96,13 @@ trait BuildsPageContent
             $type = Messages::type($mode);
             $newest = $this->lastGood($mode);
             if ($newest === null) { return $state('warning', 'No ' . strtolower($type) . ' backup yet'); }
-            // Twice its interval and an hour: long enough for a retry, too long to call the shop backed up.
-            if (time() - $newest['created_at'] > 2 * $this->interval($mode) + 3600) { return $state('warning', $type . ' backup is overdue'); }
+            if ($this->overdue($newest, $mode)) { return $state('warning', $type . ' backup is overdue'); }
         }
         if (!$this->uploadsToS3()) { return $state('warning', 'Only on this server'); }
         foreach ($scheduled as $mode) {
-            if (!$this->lastGood($mode)['s3_usable']) { return $state('info', 'Newest backup isn\'t in S3 yet'); }
+            // The copy the table shows. A newer backup may still be uploading.
+            $copy = $this->lastGood($mode, 's3_');
+            if ($copy === null || $this->overdue($copy, $mode)) { return $state('info', 'Newest backup isn\'t in S3 yet'); }
         }
         foreach ($this->serverChecks() as $check) {
             if ($check['color'] !== 'success') { return $state('warning', $check['label'] . ' needs attention', [Messages::SEE_THE_FIX, '#checks']); }
@@ -119,12 +120,10 @@ trait BuildsPageContent
 
     private function spaceFull(): bool { return ($this->configuration()['space']['state'] ?? null) === 'full'; }
 
-    /** 'none', 'passed', 'failed', 'stale' or 'waiting'. */
-    private function storageTestState(): string
-    {
-        $test = $this->configuration()['installation']['storage_test'] ?? [];
-        return ($test['waiting'] ?? false) ? 'waiting' : ($test['state'] ?? 'none');
-    }
+    /** What the last finished test said: 'none', 'passed', 'failed' or 'stale'. A new one changes that only once it ran. */
+    private function storageTestState(): string { return $this->configuration()['installation']['storage_test']['state'] ?? 'none'; }
+
+    private function storageTestWaiting(): bool { return $this->configuration()['installation']['storage_test']['waiting'] ?? false; }
 
     /** S3 couldn't be reached at the last test, so what the page knows about copies there is old. */
     private function s3Unreachable(): bool { return $this->uploadsToS3() && $this->storageTestState() === 'failed'; }
@@ -235,7 +234,14 @@ trait BuildsPageContent
                 default => 'There is nothing to restore from. Create a full backup now, then set a schedule.',
             }),
             Actions::make([Action::make('setUpBackups')->label('Set up backups')->url($this->settingsUrl())])->visible(!$this->initialized()),
-        ]))])->visible(fn () => $this->overview() && $this->overviewError === null && $this->overview()['runs'] === [] && !$this->hasDeletedRuns());
+        ]))])->visible(fn () => $this->noBackups());
+    }
+
+    /** A record that can't be read may be a backup, so only a history that was read can be empty. */
+    private function noBackups(): bool
+    {
+        return $this->overview() && $this->overviewError === null && $this->overview()['runs'] === [] && !$this->hasDeletedRuns()
+            && !in_array('runs', array_column($this->overview()['unreadable'] ?? [], 'family'), true);
     }
 
     // ---------------------------------------------------------------- Newest verified backups
@@ -259,7 +265,6 @@ trait BuildsPageContent
 
     private function newestRow(string $mode): array
     {
-        $kind = self::KINDS[$mode];
         $local = null;
         foreach ($this->overview()['runs'] as $run) {
             if ($run['mode'] === $mode && $run['local'] && $run['download'] === 'ready' && $run['created_at'] > ($local['created_at'] ?? 0)) { $local = $run; }
@@ -269,7 +274,7 @@ trait BuildsPageContent
         $next = $this->scheduleFor($mode)['next_at'] ?? null;
         $repeats = $this->repeats($mode);
         return ['type' => Messages::type($mode), 'server' => $copy($local),
-            's3' => $copy($this->run($this->overview()['last_good']['s3_' . $kind] ?? null), $this->s3Unreachable() ? ', S3 copy unchecked' : ''),
+            's3' => $copy($this->lastGood($mode, 's3_'), $this->s3Unreachable() ? ', S3 copy unchecked' : ''),
             'next' => match (true) {
                 !$this->scheduled($mode) => self::twoLines('Off'),
                 $this->spaceFull() => self::twoLines('Waits for space', $repeats),
@@ -317,8 +322,11 @@ trait BuildsPageContent
         return $this->configuration()['schedules'][self::KINDS[$mode]] ?? ['frequency' => 'off', 'next_at' => null];
     }
 
-    /** Newest backup of a mode with a proven copy. The engine decides. */
-    private function lastGood(string $mode): ?array { return $this->run($this->overview()['last_good'][self::KINDS[$mode]] ?? null); }
+    /** Newest backup of a mode with a proven copy, or with one in S3 for 's3_'. The engine decides. */
+    private function lastGood(string $mode, string $where = ''): ?array { return $this->run($this->overview()['last_good'][$where . self::KINDS[$mode]] ?? null); }
+
+    /** Twice its interval and an hour: long enough for a retry, too long to call the shop backed up. */
+    private function overdue(array $run, string $mode): bool { return time() - $run['created_at'] > 2 * $this->interval($mode) + 3600; }
 
     // ---------------------------------------------------------------- Storage
 
@@ -330,7 +338,7 @@ trait BuildsPageContent
             $here = (bool) ($this->storage()['keep_local'] ?? true);
             $bucket = $this->storage()['s3_bucket'] ?? null;
             $s3 = $this->uploadsToS3();
-            [$word, $color] = Messages::STORAGE_TEST[$this->storageTestState()] ?? Messages::STORAGE_TEST['none'];
+            [$word, $color] = Messages::STORAGE_TEST[$this->storageTestWaiting() ? 'waiting' : $this->storageTestState()] ?? Messages::STORAGE_TEST['none'];
             $tested = $this->configuration()['installation']['storage_test']['at'] ?? null;
             $pending = $this->retentionPending();
             $skipped = count($this->skippedRuns());
@@ -344,7 +352,7 @@ trait BuildsPageContent
                     ->belowContent($below($s3 ? $this->keeps(true) : null)),
                     [$this->link('storageS3', $s3 ? 'Change' : 'Set up S3', $this->settingsUrl('s3'))]),
                 Sheet::row(Sheet::state(TextEntry::make('store_test')->label('Storage test'), $word, $color)
-                    ->belowContent($tested === null || $this->storageTestState() === 'waiting' ? [] : [Text::make(new HtmlString($this->moment($tested) . ', ' . ($s3 ? Messages::IN_S3 : Messages::ON_SERVER)))]),
+                    ->belowContent($tested === null || $this->storageTestWaiting() ? [] : [Text::make(new HtmlString($this->moment($tested) . ', ' . ($s3 ? Messages::IN_S3 : Messages::ON_SERVER)))]),
                     [$this->testStorageAction()]),
                 Sheet::row(TextEntry::make('store_cleanup')->label('Cleanup')->afterLabel($this->keepHint() === '' ? [] : [Sheet::tip('cleanupTip', $this->keepHint())])
                     ->state(match (true) { in_array(null, $pending, true) => 'Can\'t count old backups while another task runs', array_sum($pending) === 0 => 'Nothing to delete now',

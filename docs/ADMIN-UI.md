@@ -8,7 +8,7 @@ What the Backups page must say and must never do. The engine rules it relies on 
 Download is for staff with the `admin.extensions.update` permission. It saves a
 plain, unencrypted `.tar.gz`. A full backup includes `.env`, with APP_KEY and
 database credentials, plus Passport keys and customer data. S3 encryption applies
-only to S3 copies when **Encrypt backups in S3** is on; it does not encrypt staff
+only to S3 copies when **Encrypt uploads** is on; it does not encrypt staff
 downloads, including copies retrieved from S3.
 
 Save downloads in a private folder outside web roots. Encrypt them before keeping
@@ -30,7 +30,8 @@ plain copies after use. Never attach them to tickets or commit them to a reposit
 One page with three native tabs: Backups, Settings and Help. **Create backup** is the
 only header action. Backups shows Needs attention (only while something is wrong), the
 newest verified backups, the history, Storage and Server checks. Settings is one form with
-one Save. Help is collapsible sections that Needs attention links into.
+one Save: Schedule, This server, S3, How many to keep and Advanced. Help starts with what
+to keep outside this server and how to restore; the rest is closed until someone needs it.
 
 The status under the title never claims more than the engine has proven. It says "Backed
 up" only when every scheduled type has a verified backup that isn't overdue and is in S3,

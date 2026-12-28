@@ -6,9 +6,6 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Pages\PageConfiguration;
 use Filament\Panel;
-use Filament\Schemas\Components\Group;
-use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
-use Filament\Schemas\Components\Text;
 use Filament\Support\Facades\FilamentView;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Concerns\InteractsWithTable;
@@ -87,7 +84,7 @@ class Backups extends Page implements HasTable
         JS . ' || ' . self::TYPED_SECRET_JS;
     /** What automatic cleanup deletes with the storage switches as they stand in the form. */
     private const CLEANUP_SENTENCE_JS = <<<'JS'
-        'Each run can delete older backups ' + (! $get('upload_s3') ? 'beyond the limits here' : $get('keep_local') ? 'beyond the limits here and in S3' : 'under your S3 rules') + ', starting with the first run.'
+        $get('automatic_retention') ? 'Each run deletes backups beyond ' + ($get('upload_s3') && ! $get('keep_local') ? 'the S3 limits' : 'these limits') + ', starting with the first run. The newest one in each place always stays.' : 'Off. Backups beyond these limits stay until you run cleanup.'
         JS;
     /** Codes about Paymenter's cron job itself, shown as one item. */
     private const CRON_CODES = ['scheduler-missing', 'billing-guard-stale'];
@@ -222,103 +219,10 @@ class Backups extends Page implements HasTable
         }
     }
 
-    // ---------------------------------------------------------------- Readiness
-
     /** A shell function defined once, so each Help command stays one short line. */
     private function terminalFunction(): string
     {
         $words = [$this->binary('python', '/usr/bin/python3'), '-I', dirname(__DIR__, 2) . '/runtime/cli.py', '--app', base_path(), '--private-root', $this->safePrivateRoot() ?? '/path/to/private', '--php', $this->binary('php', PHP_BINDIR . '/php')];
         return 'paymenter_backups() { ' . implode(' ', array_map([self::class, 'shell'], $words)) . ' "$@"; }';
     }
-
-    // ---------------------------------------------------------------- Page content
-
-    private function helpSections(): array
-    {
-        $bullets = fn (array $lines) => $this->bullets($lines);
-        return [
-            Sheet::section('What\'s in a backup')->id('backup-contents')->collapsible()->collapsed()->schema(Sheet::contentRows([
-                $bullets([
-                    'Full backup: the database and Paymenter\'s folder, including .env, APP_KEY, uploads and extensions, without logs, caches, sessions, compiled views or debugbar data. The site stays online. Cron jobs are paused for the database and file copy; page requests can still change live data.',
-                    'Database backup: the database only. The site stays online. To restore, you also need Paymenter\'s files, from a full backup or your own copy.',
-                    'Backups contain customer data and secrets (.env, APP_KEY). Keep downloads private. Saved S3 keys and recovery keys are never included.',
-                ]),
-            ])),
-            Sheet::section('How backups run')->id('how-backups-run')->collapsible()->schema(Sheet::contentRows([
-                Text::make('Backups runs from Paymenter\'s cron job, once a minute. If the cron job isn\'t running, nothing happens.'),
-                Text::make(fn () => 'Add this line to the crontab of ' . ($this->checks()['jobs']['crontab_user'] ?? 'the user that owns Paymenter') . ' with crontab -e. If a scheduler entry is already there, replace it:'),
-                $this->command(fn () => $this->schedulerLine()),
-                Text::make('flock lets a full backup pause this job while it copies. Database backups work without it.'),
-                Text::make('Copying needs HTTPS. Over HTTP, select the text to copy it.')->visible(fn () => !request()->isSecure()),
-            ])),
-            Sheet::section('What full backups need')->id('full-backups')->collapsible()->schema(Sheet::contentRows([
-                Text::make('If extension files change during a scheduled copy, the backup retries at the next full backup time.'),
-                Text::make('A cron job without the required lock can keep writing during the backup. The database and files in the backup could then be from different times.'),
-                $bullets([
-                    'Every Paymenter cron job uses a lock file. For the scheduler, use the line above.',
-                    'No always-on queue worker. A worker started by systemd or Supervisor never stops, so it can\'t be paused. Run queue jobs from cron with their own lock, then stop the service:',
-                ]),
-                $this->command(fn () => $this->queueLine()),
-                $bullets([
-                    'No Redis or other outside storage for cache, sessions, queue or files. Data held there isn\'t in the backup. If one is in use, the Backups tab names the .env keys to change.',
-                    'Nothing else writes to Paymenter\'s database or files, such as another app, a sync script or manual SQL.',
-                ]),
-            ])),
-            Sheet::section('Encrypted backups in S3')->id('encryption')->collapsible()->collapsed()->schema(Sheet::contentRows([
-                Text::make('Backups uploaded to S3 are encrypted on this server with GnuPG (AES-256) before upload. Copies on this server and downloads from this page aren\'t encrypted.'),
-                Text::make('The recovery key decrypts them. Keep it in a password manager or another safe place outside this server. If this server is lost, APP_KEY and your S3 keys can\'t replace it.'),
-                Text::make('A new recovery key applies to new uploads only. Earlier backups keep needing the key they were encrypted with, so keep every key you\'ve saved.'),
-                Text::make('If you turn encryption off, turn on server-side encryption in the bucket if you need it.'),
-            ])),
-            Sheet::section('Schedules and missed backups')->id('schedules')->collapsible()->collapsed()->schema(Sheet::contentRows([
-                $bullets([
-                    'A new or changed schedule starts at its next time.',
-                    'If the cron job was down and a backup was missed in the last 8 days, one backup of that type runs once it\'s back. Missed backups don\'t pile up.',
-                    'When a full and a database backup are due together, the full backup runs first. If it succeeds, it also counts as the database backup.',
-                    'Full backups never start close to Paymenter\'s daily billing run.',
-                    'A failed upload retries the same backup, without taking a new copy. Keep its original S3 destination and recovery key available.',
-                    'With a time zone other than UTC, a time skipped by a daylight-saving change doesn\'t run that day, and a repeated time runs once.',
-                ]),
-            ])),
-            Sheet::section('Cleanup')->id('cleanup')->collapsible()->collapsed()->schema(Sheet::contentRows([
-                $bullets(Messages::CLEANUP_HELP),
-            ])),
-            Sheet::section('Restoring')->id('restoring')->collapsible()->collapsed()->schema(Sheet::contentRows([
-                Text::make('Restore into a new folder and a new database, never over the running site.'),
-                Group::make([
-                    Text::make('1. Download the backup or export it.'),
-                    Text::make('Find the backup ID under More actions → Details.'),
-                    Text::make('Export needs the live database.'),
-                    $this->command('paymenter_backups export BACKUP-ID --output /new/folder'),
-                    Text::make('If the database is down, copy the backup from the backup folder, as the full guide shows.'),
-                    Text::make('If this server is lost, download the backup\'s files from your bucket and decrypt them with your recovery key, as the full guide shows.'),
-                    Text::make('2. Check the file against its manifest: the SHA-256 and size must match.'),
-                    Text::make('3. Extract it into a private folder. It holds database.sql and, for a full backup, app.tar. Extract app.tar into a new application folder.'),
-                    Text::make('4. Create an empty database and import database.sql.'),
-                    Text::make(Messages::RESTORE_SETTINGS),
-                    Text::make('6. Test the restored site, then switch the web server over.'),
-                ]),
-                Text::make('Full guide on this server:'),
-                $this->command(dirname(__DIR__, 2) . '/docs/RECOVERY.md'),
-                Text::make(fn () => 'Installation ID: ' . ($this->overview()['installation_uuid'] ?? 'not created yet') . '.'),
-            ])),
-            Sheet::section('Command line')->id('command-line')->collapsible()->collapsed()
-                ->description('Run these as the user that owns Paymenter. They work even when Paymenter won\'t start.')
-                ->schema(Sheet::contentRows([
-                    Text::make('Define this once per shell:'),
-                    $this->command(fn () => $this->terminalFunction()),
-                    Text::make('See backups and queued tasks:'),
-                    $this->command('paymenter_backups overview --offline'),
-                    Text::make('After an interrupted full backup, see what needs fixing (changes nothing):'),
-                    $this->command('paymenter_backups recover'),
-                    Text::make('Take the site out of the backup\'s maintenance mode, after reading the output above:'),
-                    $this->command('paymenter_backups recover --execute'),
-                    Text::make('If you fixed the site by hand, let new backups start:'),
-                    $this->command('paymenter_backups recover acknowledge --run BACKUP-ID'),
-                    Text::make('Verify a local backup and show its manifest.'),
-                    $this->command('paymenter_backups verify BACKUP-ID --show'),
-                ])),
-        ];
-    }
-
 }

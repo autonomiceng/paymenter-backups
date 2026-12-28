@@ -26,7 +26,7 @@ server.** Keep another copy beyond the server key’s reach.
    allowed to create buckets and IAM users.
 2. In **Backups → Settings → S3**, choose **Set up in AWS**, copy the script and paste it
    into CloudShell. To use the copy below, replace `INSTALLATION_ID` with the ID from
-   **Backups → Help → Restoring**.
+   **Backups → Help → Command line**.
 
 ```sh
 bash -euo pipefail <<'EOF'
@@ -186,7 +186,7 @@ If your administrator can’t allow them, choose another provider.
 
 ## Test storage
 
-1. Keep **Encrypt backups in S3** on and save. Choose **Show recovery key**, then
+1. Keep **Encrypt uploads** on and save. Choose **Show recovery key**, then
    download or copy it. Store it outside the server and bucket. Keep older keys for
    older backups. Then choose **I saved it**.
 2. On the **Backups** tab, choose **Storage → Test storage**. Wait for the latest
