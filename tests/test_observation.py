@@ -92,7 +92,7 @@ class IncidentMailTests(PrivateFixture):
         self.assertEqual([row['code'] for row in result['needs']], ['backup-failed'])
         again = self.invoke([late])
         self.assertEqual([row['code'] for row in again['needs']], ['backup-overdue'])
-        self.assertEqual(again['sent'], 0)
+        self.assertEqual(again['sent'], 1)  # Still the first one.
 
     def test_other_extensions_read_open_incidents_until_they_end(self):
         late = {'key': 'full:offsite', 'reason': 'backup-overdue'}
