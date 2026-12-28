@@ -324,7 +324,7 @@ try {
     });
     await check('help commands use HTTP manual selection or actual secure clipboard', async () => {
       await load(page, 'Help');
-      for (const name of ['Command line', 'Restoring']) await page.getByRole('heading', {name, exact:true}).click();
+      for (const name of ['Command line', 'Cron job and queue worker']) await page.getByRole('heading', {name, exact:true}).click();
       const commands = page.locator('[data-backups-command]:visible');
       const commandText = (await commands.allTextContents()).join('\n');
       assert.match(commandText, /schedule:run|\/usr\/local\/bin\/php \/opt\/paymenter\/scheduler\.php/, 'Missing scheduler command workflow');
@@ -455,7 +455,7 @@ try {
   if (phase === 'secrets' || phase === 'all') {
     await check('secret canaries clear after validation and unrelated Livewire response; one Save stores keys', async () => {
       await load(page, 'Settings'); await uploadToS3(page);
-      if (await page.getByText('Keys saved.', {exact: true}).isVisible()) {
+      if (await page.getByRole('button', {name: 'Remove saved keys', exact: true}).isVisible()) {
         // Only this explicitly disposable fixture is accepted above. Reconcile fake
         // keys left by an interrupted earlier secret check through the real UI.
         await livewire(page, () => page.getByRole('button', {name: 'Remove saved keys', exact: true}).click());
@@ -482,7 +482,7 @@ try {
       response = await save(page);
       assert(!response.includes(canary), 'Saved secret echoed in response');
       await load(page, 'Settings');
-      assert.equal(await page.getByText('Keys saved.', {exact: true}).isVisible(), true, 'Saved keys were not acknowledged by native UI');
+      assert.equal(await page.getByRole('button', {name: 'Remove saved keys', exact: true}).isVisible(), true, 'Saved keys were not acknowledged by native UI');
       assert.equal(await access.getAttribute('placeholder'), 'Saved. Leave empty to keep.');
       assert.equal(await access.inputValue(), ''); assert.equal(await secret.inputValue(), '');
       const credentialNames = (await readdir(metadata.private_root)).filter(name => /credential|secret/i.test(name));
@@ -497,7 +497,7 @@ try {
       await livewire(page, () => page.getByRole('button', {name: 'Remove saved keys', exact: true}).click());
       let removal = page.locator('.fi-modal.fi-modal-open');
       await removal.getByRole('heading', {name: 'Remove saved S3 keys?', exact: true}).waitFor();
-      assert.match(await removal.innerText(), /Backups already in S3 are kept/); await shot(page, 'remove-keys-confirmation');
+      assert.match(await removal.innerText(), /Backups already in S3 stay/); await shot(page, 'remove-keys-confirmation');
       const beforeCancel = await snapshot(); await closeDialog(page); await unchanged(beforeCancel);
       await livewire(page, () => page.getByRole('button', {name: 'Remove saved keys', exact: true}).click());
       removal = page.locator('.fi-modal.fi-modal-open'); await removal.getByRole('heading', {name: 'Remove saved S3 keys?', exact: true}).waitFor();
@@ -505,7 +505,7 @@ try {
       await livewire(page, () => removal.getByRole('button', {name: 'Remove keys', exact: true}).click());
       assert.equal((await snapshot()).rows, rowsBeforeRemoval, 'Removing keys changed native settings');
       await load(page, 'Settings'); await uploadToS3(page);
-      assert.equal(await page.getByText('Keys saved.', {exact: true}).isVisible(), false, 'Keys remain configured after removal');
+      assert.equal(await page.getByRole('button', {name: 'Remove saved keys', exact: true}).isVisible(), false, 'Keys remain configured after removal');
       // Turn uploads off again so later phases start from local storage.
       await load(page, 'Settings'); await checked(page, field(page, 'upload_s3'), false); await visible(field(page, 's3_bucket'), false); await save(page);
     });
@@ -525,7 +525,7 @@ try {
       await save(page);
       const activeBefore = existingKey ? (await nativeOverview()).configuration.encryption.key : {};
       if (existingKey) {
-        const rotate = page.getByRole('button', {name:'Create a new recovery key',exact:true});
+        const rotate = page.getByRole('button', {name:'Create new key',exact:true});
         if (await rotate.count()) {
           await livewire(page, () => rotate.click());
           await livewire(page, () => page.locator('.fi-modal.fi-modal-open').getByRole('button', {name:'Create key',exact:true}).click());
@@ -537,10 +537,10 @@ try {
       await dialog.getByRole('heading', {name: 'Show the recovery key?', exact:true}).waitFor();
       if (!existingKey) assert.equal(await page.getByRole('button', {name:'I saved it',exact:true}).count(), 0, 'A key nobody has seen can be confirmed');
       await livewire(page, () => dialog.getByRole('button', {name:'Show key', exact:true}).click());
-      dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name:'Recovery key',exact:true}).waitFor();
+      dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name:'Save your recovery key',exact:true}).waitFor();
       const secret = await dialog.locator('[data-backups-command] span').first().textContent(); assert.match(secret, /^[a-f0-9]{64}$/);
       const downloading = page.waitForEvent('download'); void downloading.catch(() => {});
-      await livewire(page, () => dialog.getByRole('button', {name:'Download recovery key',exact:true}).click());
+      await livewire(page, () => dialog.getByRole('button', {name:'Download',exact:true}).click());
       const download = await downloading; assert.equal(await download.failure(), null);
       const file = path.join(output, 'recovery-key.json'); await download.saveAs(file);
       assert((await readFile(file, 'utf8')).includes(secret), 'Recovery download omitted the displayed key');

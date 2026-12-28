@@ -455,7 +455,7 @@ namespace App\Models {
         private array $keys = [];
         public static function __callStatic($name, $args) { return new self; }
         public function __call($name, $args) { if ($name === 'whereIn') { $this->keys = $args[1]; } return $this; }
-        public function all() { return array_intersect_key(['private_root' => $GLOBALS['private'], 'extra_docroots' => '[]', 'php' => PHP_BINARY], array_flip($this->keys)); }
+        public function all() { return array_intersect_key(['private_root' => $GLOBALS['private'], 'extra_docroots' => '[]', 'php' => PHP_BINARY, 's3_bucket' => 'fixture-bucket'], array_flip($this->keys)); }
     }
 }
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages {
@@ -530,6 +530,7 @@ namespace {
     }
     function app($name) { return new FixtureConfig; }
     function base_path() { return $GLOBALS['app']; }
+    function filled($value) { return trim((string) $value) !== ''; }
     function abort_unless($condition, $code) { if (!$condition) { throw new \RuntimeException('denied-' . $code); } }
     function now() { return new class { public function addMinutes($minutes) { return $minutes * 60; } }; }
     $GLOBALS['app'] = $argv[2]; $GLOBALS['private'] = $argv[3];
@@ -575,7 +576,8 @@ namespace {
         'installation_uuid'=>'11111111-2222-4333-8444-555555555555'];
     $response = $controller(new \Illuminate\Http\Request(true,$fp));
     $result['attachment'] = ['status'=>$response->status,'headers'=>$response->headers->values,'has-secret'=>str_contains($response->content,'fixture secret'),
-        'has-params'=>str_contains($response->content,'600000'),'has-instructions'=>str_contains($response->content,'restore.py')];
+        'has-params'=>str_contains($response->content,'600000'),'has-instructions'=>str_contains($response->content,'restore.py'),
+        'has-location'=>str_contains($response->content,'fixture-bucket')];
     \Symfony\Component\Process\Process::$success = false;
     $failed = $controller(new \Illuminate\Http\Request(true,$fp));
     $result['failed'] = ['status'=>$failed->status,'body'=>$failed->content,'headers'=>$failed->headers->values];
@@ -623,6 +625,7 @@ class RecoveryKeyHttpTests(unittest.TestCase):
         self.assertTrue(attachment['has-secret'])
         self.assertTrue(attachment['has-params'])
         self.assertTrue(attachment['has-instructions'])
+        self.assertTrue(attachment['has-location'])
         self.assertIn('paymenter-backups-recovery-key-11111111-2222-4333-8444-555555555555-aaaaaaaaaaaaaaaa.txt', attachment['headers']['Content-Disposition'])
         for response in (attachment, result['failed']):
             self.assertIn('no-store', response['headers']['Cache-Control'])

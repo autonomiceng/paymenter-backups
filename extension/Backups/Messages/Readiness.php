@@ -86,7 +86,7 @@ final class Readiness
             case 'job-lock-override-mismatch':
                 return $item('Lock files (override) don\'t match', 'The lock files under Advanced must be exactly the ones your cron jobs use. Clear the field to use the detected ones.', [], $settings('Go to Advanced', 'advanced'));
             case 'tool-capability-unsupported':
-                return $item('A binary lacks a needed feature', Codes::error($code), [], $settings('Go to Binary paths', 'advanced'));
+                return $item('A binary lacks a needed feature', Codes::error($code), [], $settings('Go to Programs', 'advanced'));
             case 'discovery-stale':
                 return $item('The cron job check is out of date', 'It refreshes every few minutes while Paymenter\'s cron job runs.', $scheduler, null, 'info');
             case 'app-key-not-in-backup':
@@ -123,14 +123,14 @@ final class Readiness
             case 'archive-encryption-tool-missing':
             case 'archive-encryption-tool-unusable':
                 $path = $detail['path'] ?? ($context['tools']['gpg']['resolved'] ?? null) ?? ($context['tools']['gpg']['configured'] ?? null);
-                return $item('Install GnuPG', 'Backups use gpg with gpg-agent and gpgconf to encrypt uploads to S3' . (is_string($path) && $path !== '' ? '. It wasn\'t usable at ' . $path : ', and it wasn\'t found') . '. Install the complete gnupg package, or set its path under Binary paths.', [], $settings('Go to Binary paths', 'advanced'));
+                return $item('Install GnuPG', 'Backups use gpg with gpg-agent and gpgconf to encrypt uploads to S3' . (is_string($path) && $path !== '' ? '. It wasn\'t usable at ' . $path : ', and it wasn\'t found') . '. Install the complete gnupg package, or set its path under Programs.', [], $settings('Go to Programs', 'advanced'));
             case 'tool-unavailable':
                 $tool = is_string($detail['tool'] ?? null) ? $detail['tool'] : null;
                 $name = Settings::LABELS[$tool][0] ?? 'A required binary';
                 $path = is_string($detail['path'] ?? null) && $detail['path'] !== '' ? $detail['path'] : null;
-                return $item($name . ' not found', ($path ? 'Nothing usable at ' . $path . '. ' : '') . 'Fix the path under Binary paths, or leave it empty to detect it.', [], $settings('Go to Binary paths', 'advanced'));
+                return $item($name . ' not found', ($path ? 'Nothing usable at ' . $path . '. ' : '') . 'Fix the path under Programs, or leave it empty to detect it.', [], $settings('Go to Programs', 'advanced'));
             case 'gzip-busybox':
-                return $item('Install GNU gzip', Codes::error($code), [], $settings('Go to Binary paths', 'advanced'));
+                return $item('Install GNU gzip', Codes::error($code), [], $settings('Go to Programs', 'advanced'));
             case 'timezone-data-unavailable':
                 return $item('Install time zone data', Codes::error($code), [], $settings('Go to Settings', 'settings'));
             case 'billing-settings-unreadable':

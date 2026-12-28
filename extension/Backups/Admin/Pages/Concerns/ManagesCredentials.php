@@ -5,13 +5,11 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
-use Filament\Schemas\Components\Actions;
-use Filament\Schemas\Components\Grid;
-use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
+use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\Runtime;
 
 trait ManagesCredentials
@@ -23,25 +21,20 @@ trait ManagesCredentials
             ->placeholder(fn () => $saved() ? 'Saved. Leave empty to keep.' : null)
             ->required(fn () => $this->s3KeysRequired())
             ->validationMessages(['required' => $key === 'access_key' ? 'Enter your access key ID.' : 'Enter your secret access key.']);
-        return $schema->components([
-            Grid::make(['default' => 1, 'md' => 2])->schema([
-                $secret('access_key', 'Access key ID'),
-                $secret('secret_key', 'Secret access key'),
-                TextInput::make('session_token')->label('Session token (optional)')->password()->revealable()->autocomplete('one-time-code')->maxLength(8192)
-                    ->helperText('Only for temporary credentials. Saving new keys clears a saved token unless you enter it again.'),
-                Group::make([
-                    Text::make('Keys saved.')->visible($saved),
-                    Actions::make([$this->removeS3KeysAction()]),
-                ]),
-                Text::make('Enter the keys again. They were cleared for security when the form updated.')->color('warning')->columnSpanFull()
-                    ->visible(fn () => $this->secretsCleared['s3'] ?? false),
-            ]),
-        ])->statePath('s3Keys');
+        return $schema->inlineLabel()->components(Sheet::contentRows([
+            $secret('access_key', 'Access key ID'),
+            $secret('secret_key', 'Secret access key')->belowContent([$this->removeS3KeysAction()]),
+            TextInput::make('session_token')->label('Session token')->password()->revealable()->autocomplete('one-time-code')->maxLength(8192)
+                ->helperText('Only for temporary keys.')
+                ->afterLabel(Sheet::tip('sessionTokenTip', 'Saving new keys clears a saved token unless you enter it again.')),
+            Text::make('Enter the keys again. They were cleared for security when the form updated.')->color('warning')
+                ->visible(fn () => $this->secretsCleared['s3'] ?? false),
+        ]))->statePath('s3Keys');
     }
 
     public function encryptionForm(Schema $schema): Schema
     {
-        return $schema->components([
+        return $schema->inlineLabel()->components([
             // Shown and hidden in the browser: a server round trip would clear a typed passphrase.
             Radio::make('source')->label('Recovery key')->required()
                 ->options(['generate' => 'Generate a recovery key (recommended)', 'passphrase' => 'Use my own passphrase'])
@@ -67,7 +60,7 @@ trait ManagesCredentials
         return Action::make('removeS3Keys')->label('Remove saved keys')->color('danger')->link()
             ->visible(fn () => $this->savedS3Keys())
             ->requiresConfirmation()->modalHeading('Remove saved S3 keys?')
-            ->modalDescription('Uploads to S3 stop until you add keys again. Backups already in S3 are kept. The keys stay valid at your provider; revoke them there if needed.')
+            ->modalDescription('Uploads and Get from S3 stop until you add keys again. Backups already in S3 stay. The keys still work at your provider: revoke them there too if they leaked.')
             ->modalSubmitActionLabel('Remove keys')
             ->action(function () {
                 $this->authorizeAction();

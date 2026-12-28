@@ -45,7 +45,7 @@ final class Settings
 
     public const EVERY_HOURS = [1, 2, 3, 4, 6, 8, 12];
 
-    private const S3_POLICIES = ['local-count' => 'Same number as on this server', 'count' => 'Last N backups', 'age' => 'For N days', 'keep-all' => 'All'];
+    private const S3_POLICIES = ['local-count' => 'Same as on this server', 'count' => 'Newest', 'age' => 'For', 'keep-all' => 'All'];
 
     public const SELECTS = [
         'full_schedule' => ['off' => 'Off', 'daily' => 'Daily', 'weekly' => 'Weekly'],
@@ -67,13 +67,13 @@ final class Settings
         'retention_keep_full' => ['Full backups to keep'], 'retention_keep_database' => ['Database backups to keep'],
         'upload_s3' => ['Upload to S3'],
         's3_endpoint' => ['Endpoint', 'S3'], 's3_region' => ['Region', 'S3'], 's3_bucket' => ['Bucket', 'S3'], 's3_prefix' => ['Folder in bucket', 'S3'],
-        's3_path_style' => ['Path-style addressing', 'S3'],
-        's3_encryption' => ['Encrypt backups in S3'], 'plaintext_offsite_acknowledged' => ['I understand backups in S3 won\'t be encrypted'],
-        's3_retention_policy_full' => ['Full backups', 'Keep in S3'], 's3_retention_policy_database' => ['Database backups', 'Keep in S3'],
-        's3_retention_keep_full' => ['Backups to keep in S3', 'Full backups'], 's3_retention_keep_database' => ['Backups to keep in S3', 'Database backups'],
-        's3_retention_days_full' => ['Days to keep in S3', 'Full backups'], 's3_retention_days_database' => ['Days to keep in S3', 'Database backups'],
-        'full_host_assumptions_acknowledged' => ['During full backups, only Paymenter writes to its database or files'],
-        'no_concurrent_ddl_acknowledged' => ['No updates, extension installs or migrations during either type of backup'],
+        's3_path_style' => ['Path-style address', 'S3'],
+        's3_encryption' => ['Encrypt uploads'], 'plaintext_offsite_acknowledged' => ['I understand backups in S3 won\'t be encrypted'],
+        's3_retention_policy_full' => ['Full in S3'], 's3_retention_policy_database' => ['Database in S3'],
+        's3_retention_keep_full' => ['Backups to keep', 'Full in S3'], 's3_retention_keep_database' => ['Backups to keep', 'Database in S3'],
+        's3_retention_days_full' => ['Days to keep', 'Full in S3'], 's3_retention_days_database' => ['Days to keep', 'Database in S3'],
+        'full_host_assumptions_acknowledged' => ['Only Paymenter writes to its database and files while a full backup runs'],
+        'no_concurrent_ddl_acknowledged' => ['Nobody updates Paymenter, installs extensions or runs migrations during a backup'],
         'python' => ['Python 3'], 'php' => ['PHP'], 'dump' => ['mysqldump or mariadb-dump'], 'mysql' => ['mysql or mariadb client'],
         'tar' => ['tar'], 'gzip' => ['gzip'], 'gpg' => ['GnuPG (gpg)'],
         'capture_timeout' => ['Backup time limit'], 'lock_timeout' => ['Wait for running cron jobs'],

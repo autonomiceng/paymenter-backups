@@ -166,9 +166,8 @@ Generate a recovery key (32 random bytes encoded as 64 lowercase hexadecimal
 characters) or import an exact passphrase of at least 20 characters and at most
 1024 UTF-8 bytes, without control characters. No trimming or normalization is
 performed. On the Backups page, Save creates the first pending key when encrypted
-S3 uploads are enabled. Use **Show recovery key** or **Download recovery key**,
-save it outside this server, then confirm **I saved this recovery key outside
-this server**. Acknowledgement binds the exact fingerprint shown; a changed key
+S3 uploads are enabled. Use **Show recovery key** or its **Download**,
+save it outside this server, then choose **I saved it**. Acknowledgement binds the exact fingerprint shown; a changed key
 refuses confirmation. A pending first key cannot authorize uploads. Rotation
 prepares a new pending key while the acknowledged active key remains in use;
 acknowledgement activates the replacement under the short run lock and retains

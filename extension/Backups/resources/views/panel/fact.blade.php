@@ -1,4 +1,0 @@
-{{-- MIT, Copyright (c) 2026 Autonomic Engineering. One Fact. A skin sets host and code in mono and numbers in tabular figures from data-domains-fact.
-     An instant goes through the moment partial, so the browser shows the viewer's zone; a calendar date stays as written. --}}
-@props(['fact'])
-@if ($fact->instant)<span class="domains-panel-fact" data-piece="fact" data-domains-fact="date" title="{{ $fact->title }}">@include('backups::panel.moment', ['at' => $fact->datetime])</span>@elseif ($fact->kind === 'date')<time class="domains-panel-fact" data-piece="fact" data-domains-fact="date" datetime="{{ $fact->datetime }}" @if ($fact->title !== null) title="{{ $fact->title }}" @endif>{{ $fact->text }}</time>@else<span class="domains-panel-fact" data-piece="fact" data-domains-fact="{{ $fact->kind }}">{{ $fact->text }}</span>@endif

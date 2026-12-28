@@ -211,7 +211,7 @@ trait SavesSettings
             // Opens a collapsed section and scrolls to the field, as for form validation.
             $this->dispatch('form-validation-error', livewireId: $this->getId());
         }
-        $body = $environment ? $message . ' Fix Binary paths under Advanced, save, then save your other changes.' : $message;
+        $body = $environment ? $message . ' Fix Programs under Advanced, save, then save your other changes.' : $message;
         $body = Codes::withWriterCause($body, $cause, $code);
         Notification::make()->title('Settings not saved')->danger()->body($body)->send();
     }

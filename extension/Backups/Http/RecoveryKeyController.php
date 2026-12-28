@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Paymenter\Extensions\Others\Backups\Admin\Pages\Backups as BackupsPage;
 use Paymenter\Extensions\Others\Backups\Runtime;
+use Paymenter\Extensions\Others\Backups\Settings;
 use Symfony\Component\HttpFoundation\Response;
 
 /** Dedicated, signed admin response. Its secret never enters Livewire snapshots. */
@@ -37,6 +38,9 @@ final class RecoveryKeyController
             return new Response('Could not load the recovery key. Open Backups and try again.', 409, self::headers());
         }
         $parameters = $record['parameters'];
+        $s3 = Settings::saved(['s3_bucket', 's3_prefix', 's3_endpoint']);
+        $location = filled($s3['s3_bucket']) ? 'Backups are in bucket ' . $s3['s3_bucket'] . ', folder ' . trim($s3['s3_prefix'] ?: Settings::DEFAULTS['s3_prefix'], '/') . '/' . $uuid
+            . (filled($s3['s3_endpoint']) ? ', at ' . $s3['s3_endpoint'] : '') . ", when this file was made.\n" : '';
         $body = "Paymenter Backups recovery key\n\n"
             . "Save this file in a password manager or another secure place outside this server.\n"
             . "Keep every earlier key: earlier S3 copies still require their own key.\n\n"
@@ -49,6 +53,7 @@ final class RecoveryKeyController
             . "Fingerprint domain: paymenter-backups-key-fingerprint-v1 followed by NUL, then the 32-byte salt\n"
             . "Fingerprint output: 32 bytes (64 lowercase hex characters)\n\n"
             . "Restore without the original server, APP_KEY or S3 access keys:\n"
+            . $location
             . "1. Download RUN.tar.gz.gpg, RUN.recovery.json.gpg and RUN.manifest.json from your provider.\n"
             . "2. Follow the restore guide. Its command, restore.py, asks for this secret, checks the three files\n"
             . "   and makes a closed copy of the site:\n"

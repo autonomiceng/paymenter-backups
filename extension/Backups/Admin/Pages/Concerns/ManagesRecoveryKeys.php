@@ -3,6 +3,7 @@ namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Text;
 use Filament\Support\Enums\FontFamily;
@@ -10,13 +11,14 @@ use Filament\Support\Enums\Size;
 use Filament\Support\Facades\FilamentView;
 use Illuminate\Support\Facades\Auth;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
+use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\Runtime;
 
 trait ManagesRecoveryKeys
 {
     public function showRecoveryKeyAction(): Action
     {
-        return Action::make('showRecoveryKey')->label('Show recovery key')->icon('ri-eye-line')->color('gray')->button()->size(Size::Small)
+        return Action::make('showRecoveryKey')->label('Show recovery key')->color('gray')->button()->outlined()->size(Size::Small)
             ->visible(fn () => $this->keyState() !== 'none')
             ->requiresConfirmation()->modalIcon('ri-key-2-line')->modalHeading('Show the recovery key?')
             ->modalDescription('Make sure no one else can see your screen.')
@@ -71,7 +73,7 @@ trait ManagesRecoveryKeys
      */
     public function recoveryKeyAction(): Action
     {
-        return Action::make('recoveryKey')->modalHeading('Recovery key')->modalWidth('2xl')
+        return Action::make('recoveryKey')->modalHeading(fn () => $this->pendingKeyShort() !== null ? 'Save your recovery key' : 'Recovery key')->modalWidth('2xl')
             ->mountUsing(function (Action $action) {
                 $this->authorizeAction();
                 if (!$this->revealAllowed()) {
@@ -82,7 +84,6 @@ trait ManagesRecoveryKeys
             ->schema(fn () => $this->recoveryKeySchema())
             ->modalSubmitAction(fn (Action $action) => $this->pendingKeyShort() !== null && isset($this->revealKey()['secret']) ? $action : false)
             ->modalSubmitActionLabel('I saved it')->modalCancelActionLabel('Close')
-            ->extraModalFooterActions(fn () => [$this->downloadRecoveryKeyAction()])
             ->action(function (Action $action, array $arguments) {
                 $this->authorizeAction();
                 $this->overviewCache = null;
@@ -127,16 +128,18 @@ trait ManagesRecoveryKeys
             return [Callout::make('The recovery key can\'t be shown')->danger()->description(Codes::error($key['error']))];
         }
         return [
-            Text::make('Save this recovery key in your password manager or another safe place outside this server. You need it to restore backups from S3 if this server is lost. APP_KEY and your S3 keys can\'t replace it.'),
+            Text::make('Without it, backups in S3 can\'t be restored if this server is lost. Keep it outside this server, for example in a password manager.')->color('neutral'),
             $this->command($key['secret'])->size('lg'),
-            Text::make('Fingerprint (not secret; it identifies the key on your backups):'),
-            Text::make($key['fingerprint'])->fontFamily(FontFamily::Mono)->extraAttributes(['style' => 'overflow-wrap: anywhere']),
+            Sheet::plainRow(Text::make('The file also says where your backups are and how to restore them without this server.'), [$this->downloadRecoveryKeyAction()]),
+            Text::make('Keep your login to the S3 provider there too. The S3 keys saved here are lost with the server.')->color('neutral'),
+            Sheet::row(TextEntry::make('key_fingerprint')->label('Fingerprint')->state($key['fingerprint'])->fontFamily(FontFamily::Mono)
+                ->extraAttributes(['style' => 'overflow-wrap: anywhere'])->belowContent([Text::make('Not secret. It names the key on your backups.')])),
         ];
     }
 
     public function downloadRecoveryKeyAction(): Action
     {
-        return Action::make('downloadRecoveryKey')->label('Download recovery key')->icon('ri-download-2-line')->color('gray')->button()->size(Size::Small)
+        return Action::make('downloadRecoveryKey')->label('Download')->icon('ri-download-2-line')->color('gray')->button()->outlined()->size(Size::Small)
             ->visible(fn () => $this->keyState() !== 'none')
             ->action(function () {
                 $this->authorizeAction();
@@ -153,7 +156,7 @@ trait ManagesRecoveryKeys
 
     public function rotateRecoveryKeyAction(): Action
     {
-        return Action::make('rotateRecoveryKey')->label('Create a new recovery key')->color('gray')->link()
+        return Action::make('rotateRecoveryKey')->label('Create new key')->color('gray')->button()->outlined()->size(Size::Small)
             ->visible(fn () => $this->keyState() === 'active' && $this->pendingKeyShort() === null)
             ->requiresConfirmation()->modalHeading('Create a new recovery key?')
             ->modalDescription('Keep every recovery key you\'ve saved: earlier backups still need them. New uploads switch to the new key after you save it and confirm.')
