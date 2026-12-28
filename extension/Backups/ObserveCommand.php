@@ -74,7 +74,7 @@ final class ObserveCommand extends Command
                     throw new \RuntimeException('staff-mail-not-configured');
                 }
                 $message = Messages::incidentMail($key, $incident['reason']);
-                $body = $message['body'] . "\n\nIncident: " . $incident['id'];
+                $body = $message['body'] . "\n\nOpen Backups: " . url('/admin/backups') . "\nReference: " . substr($incident['id'], 0, 12);
                 // Native system notifications queue mail. Synchronous transport
                 // is essential here: the failed worker may be that very queue.
                 $sent = Mail::raw($body, function ($mail) use ($email, $message) {

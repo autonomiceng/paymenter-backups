@@ -44,6 +44,7 @@ namespace {
             default => throw new \RuntimeException('unexpected config'),
         };
     }
+    function url($path) { return 'https://shop.example.invalid' . $path; }
     $extension = dirname(__DIR__, 2) . '/extension/Backups/';
     require $extension . 'PrivateStore.php';
     require $extension . 'Messages.php';

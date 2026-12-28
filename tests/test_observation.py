@@ -73,6 +73,7 @@ class IncidentMailTests(PrivateFixture):
         mail = read_json(self.base / 'outbox.json')[0]
         self.assertEqual(mail['to'], 'staff@example.invalid')
         self.assertIn('cron job', mail['body'])
+        self.assertIn('https://shop.example.invalid/admin/backups', mail['body'])
         self.assertNotIn('fake-canary', mail['body'])
 
     def test_failed_transport_leaves_the_incident_pending_for_the_next_run(self):
