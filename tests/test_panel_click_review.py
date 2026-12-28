@@ -55,6 +55,11 @@ echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
     'cron' => $call('serverChecks')[0]['color'],
+    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'guide' => ($item['action']['kind'] ?? null) === 'guide'], $call('setupGroups')['all']),
+    'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
+    'blocked' => $call('nothingCanStart'),
+    'attention' => count($call('attentionItems')),
+    'unreadable' => $call('historyRows', false)[0]['status_tone'],
     's3' => [$call('s3Unreachable'), $call('uploadsWaitForKey'), $call('goesTo'),
         array_column($call('setupGroups')['all'], 'text', 'code')['archive-key-save-required'] ?? null],
 });
@@ -145,7 +150,7 @@ class ClickReview(unittest.TestCase):
         self.assertEqual(head('fixture-uploading', 'fixture-day'), 'success')
         self.assertEqual(head('fixture-new', None), 'info')
         self.assertEqual(head('fixture-uploading', None), 'info')
-        self.assertEqual(head('fixture-uploading', 'fixture-old'), 'info')
+        self.assertEqual(head('fixture-uploading', 'fixture-old'), 'warning')
         stopped = [dict(item, remote='failed') if item['run_id'] == 'fixture-uploading' else item for item in runs]
         self.assertEqual(head('fixture-uploading', 'fixture-day', stopped), 'danger')
 
@@ -155,3 +160,51 @@ class ClickReview(unittest.TestCase):
         self.assertTrue(empty())
         self.assertTrue(empty('requests'))
         self.assertFalse(empty('requests', 'runs'))
+
+    def items(self, *problems):
+        return self.page('items', overview={'configuration': {'available': True, 'valid': True, 'readiness': {
+            mode: {'state': 'needs-setup', 'items': [{'code': code, 'detail': detail, 'field': None} for code, detail in problems]}
+            for mode in ('database-online', 'full-quiesced')}}})
+
+    def test_every_unreadable_record_names_its_file_and_stops_backups(self):
+        ready = {mode: {'state': 'ready', 'items': []} for mode in ('database-online', 'full-quiesced')}
+        def unreadable(case, *records, readiness=ready):
+            return self.page(case, overview={'unreadable': [{'id': id, 'code': code, 'family': family} for family, id, code in records],
+                                             'configuration': {'available': True, 'valid': True, 'readiness': readiness, 'admission': {mode: [] for mode in ready}}})
+        # The engine's readiness reads no task records, so it stays ready here.
+        records = [('requests', 'fixture-task', 'state-unreadable'), ('runs', 'fixture-run', 'history-identity-mismatch'), ('runs', 'fixture-owner', 'private-state-permissions')]
+        items = unreadable('items', *records)
+        self.assertEqual([item['named'] for item in items], [True] * 3)
+        for item, file in zip(items, ('requests/fixture-task.json', 'runs/fixture-run/journal.json', 'runs/fixture-owner/journal.json')):
+            path, = item['fixes']
+            self.assertRegex(path, '^/.+/' + file + '$')
+        # Wrong permissions need no copy of the file.
+        self.assertEqual([item['guide'] for item in items], [True, True, False])
+        self.assertEqual(unreadable('blocked'), False)
+        self.assertEqual(unreadable('blocked', records[0]), True)
+        self.assertEqual(unreadable('unreadable', records[0]), 'err')
+        # Readiness names the first backup record too. It is still one item.
+        named = {mode: {'state': 'needs-setup', 'items': [{'code': 'state-unreadable', 'detail': {'record': 'runs/fixture-run'}, 'field': None}]} for mode in ready}
+        self.assertEqual(len(unreadable('items', ('runs', 'fixture-run', 'state-unreadable'), readiness=named)), 1)
+
+    def test_problems_without_a_title_are_all_shown(self):
+        items = self.items(('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}))
+        self.assertEqual([item['named'] for item in items], [False, False])
+        self.assertEqual(len({item['text'] for item in items}), 2)
+
+    def test_full_backup_space_is_shown_once(self):
+        full = [{'code': 'local-byte-budget-exceeded', 'detail': {}, 'field': None}]
+        def attention(state, items):
+            return self.page('attention', overview={'configuration': {'space': {'state': state, 'budget': 1}, 'readiness': {
+                mode: {'state': 'needs-setup', 'items': items} for mode in ('database-online', 'full-quiesced')}}})
+        self.assertEqual(attention('full', full), attention('full', []))
+        self.assertEqual(attention('ok', full), attention('ok', []) + 1)
+
+    def test_an_empty_path_names_the_program_in_use(self):
+        def program(saved='', **found):
+            return self.page('program', settings={'tar': saved}, checks={'tools': {'tar': {'resolved': '/opt/fixture/tar', 'ok': True, **found}}})
+        text, color = program()
+        self.assertIn('/opt/fixture/tar', text)
+        self.assertNotEqual(color, 'danger')
+        self.assertEqual(program(ok=False, code='tool-capability-unsupported')[1], 'danger')
+        self.assertIsNone(program(saved='/usr/bin/tar'))

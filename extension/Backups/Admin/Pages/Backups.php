@@ -84,7 +84,7 @@ class Backups extends Page implements HasTable
         JS . ' || ' . self::TYPED_SECRET_JS;
     /** What automatic cleanup deletes with the storage switches as they stand in the form. */
     private const CLEANUP_SENTENCE_JS = <<<'JS'
-        $get('automatic_retention') ? 'Each run deletes backups beyond ' + ($get('upload_s3') && ! $get('keep_local') ? 'the S3 limits' : 'these limits') + ', starting with the first run. The newest one in each place always stays.' : 'Off. Backups beyond these limits stay until you run cleanup.'
+        $get('automatic_retention') ? 'Each run deletes backups beyond ' + ($get('upload_s3') && ! $get('keep_local') ? 'the S3 limits' : 'these limits') + ', starting with the first run. The newest of each type always stays.' : 'Off. Backups beyond these limits stay until you run cleanup.'
         JS;
     /** Codes about Paymenter's cron job itself, shown as one item. */
     private const CRON_CODES = ['scheduler-missing', 'billing-guard-stale'];

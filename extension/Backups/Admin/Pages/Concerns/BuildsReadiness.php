@@ -28,6 +28,7 @@ trait BuildsReadiness
             'tools' => $this->checks()['tools'] ?? [],
             'unsupported_stores' => array_values(array_filter($this->checks()['stores'] ?? [], static fn ($store) => is_array($store) && ($store['supported'] ?? null) === false && ($store['kind'] ?? null) !== 'maintenance')),
             'env_path' => base_path('.env'),
+            'data_folder' => $this->dataFolder(),
             'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
             'cron_fresh' => $this->schedulerFresh(),
             'uploads_wait_for_key' => $this->uploadsWaitForKey(),
@@ -96,6 +97,11 @@ trait BuildsReadiness
         foreach ($byMode as $mode => $items) {
             foreach ($items as $id => $rendered) { if (!isset($shared[$id])) { $groups[$mode][$id] = $rendered; } }
         }
+        // One record that can't be read stops every task, and readiness names only the first backup record.
+        foreach ($this->overview()['unreadable'] ?? [] as $record) {
+            $rendered = $render(['code' => $record['code'], 'detail' => ['record' => $record['family'] . '/' . $record['id']], 'page' => true]);
+            $groups['all'][$rendered['id']] = $rendered;
+        }
         // Saving the recovery key affects uploads of both types.
         if ($this->encryptsUploads() && $this->pendingKeyShort() !== null && !$this->hasItem($groups, 'archive-key-save-required')) {
             $groups['all'][] = $render(['code' => 'archive-key-save-required', 'advisory' => true]);
@@ -117,13 +123,13 @@ trait BuildsReadiness
             uasort($items, static fn ($a, $b) => ($a['tone'] === 'info') <=> ($b['tone'] === 'info'));
             $groups[$group] = $items;
         }
-        // Items with the same title and fixes are shown once. A fix line (such as the cron line) is shown once per
+        // Items with the same title and fixes are shown once, and without a title only the same text. A fix line (such as the cron line) is shown once per
         // group, under its first item.
         foreach ($groups as $group => $items) {
             $seen = [];
             $kept = [];
             foreach ($items as $id => $item) {
-                $key = $item['title'] . "\0" . json_encode(array_column($item['fixes'], 'code'));
+                $key = ($item['title'] ?? $item['text']) . "\0" . json_encode(array_column($item['fixes'], 'code'));
                 if (isset($kept[$key])) {
                     $groups[$group][$kept[$key]]['scheduler'] = ($groups[$group][$kept[$key]]['scheduler'] ?? false) || ($item['scheduler'] ?? false);
                     unset($groups[$group][$id]);

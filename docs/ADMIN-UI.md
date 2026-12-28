@@ -34,7 +34,7 @@ one Save: Schedule, This server, S3, How many to keep and Advanced. Help starts 
 to keep outside this server and how to restore; the rest is closed until someone needs it.
 
 The status under the title never claims more than the engine has proven. It says "Backed
-up" only when every scheduled type has a verified backup that isn't overdue and is in S3,
+up" only when every scheduled type has a verified backup and an S3 copy, neither is overdue,
 and nothing needs attention. When S3 couldn't be reached at the last test, copies there
 are marked "S3 copy unchecked". When the engine can't start, the page says so and names the
 folder that holds the backup files instead of showing an empty list.
@@ -66,8 +66,8 @@ status line. Don't describe the interface ("click X to Y"). Errors say what happ
 what to do, and never apologise. A failed backup's Details separate the two: "What went
 wrong" and "What to do". Name what the person sees ("the site stays online"),
 not internals. Details may show a safe error code labelled "Error code"; stderr and JSON
-never appear. The only private paths shown are the data folder, the backup folder and, in
-Restore steps, the backup file itself. An empty path setting names what is in use in the text
+never appear. The only private paths shown are the data folder, a record there that can't be read, the
+backup folder and, in Restore steps, the backup file itself. An empty path setting names what is in use in the text
 under it; a gray placeholder reads as a saved value. Keep every page word in the
 extension's message classes.
 
@@ -166,7 +166,7 @@ least four minutes after it began.
 
 - A run or task record that can't be read is the first row, with its ID, and the other
   backups stay listed. Backups, cleanup and queued tasks wait until it is fixed, because
-  it may hold unfinished work.
+  it may hold unfinished work. Needs attention names its file and what to do with it.
 - Every destructive action asks first, with a danger button that repeats its name.
 - Restore steps, the output of `restore.py` and the restore guide give one rule for opening a copy: account
   for what came later first. None of them says how to enter it, because that can bill or email a customer.

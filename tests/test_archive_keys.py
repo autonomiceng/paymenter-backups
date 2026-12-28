@@ -455,7 +455,7 @@ namespace App\Models {
         private array $keys = [];
         public static function __callStatic($name, $args) { return new self; }
         public function __call($name, $args) { if ($name === 'whereIn') { $this->keys = $args[1]; } return $this; }
-        public function all() { return array_intersect_key(['private_root' => $GLOBALS['private'], 'extra_docroots' => '[]', 'php' => PHP_BINARY, 's3_bucket' => 'fixture-bucket'], array_flip($this->keys)); }
+        public function all() { return array_intersect_key(['private_root' => $GLOBALS['private'], 'extra_docroots' => '[]', 'php' => PHP_BINARY, 's3_bucket' => 'fixture-bucket', 's3_prefix' => '0'], array_flip($this->keys)); }
     }
 }
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages {
@@ -577,7 +577,7 @@ namespace {
     $response = $controller(new \Illuminate\Http\Request(true,$fp));
     $result['attachment'] = ['status'=>$response->status,'headers'=>$response->headers->values,'has-secret'=>str_contains($response->content,'fixture secret'),
         'has-params'=>str_contains($response->content,'600000'),'has-instructions'=>str_contains($response->content,'restore.py'),
-        'has-location'=>str_contains($response->content,'fixture-bucket')];
+        'has-location'=>str_contains($response->content,'fixture-bucket') && str_contains($response->content,' 0/11111111-')];
     \Symfony\Component\Process\Process::$success = false;
     $failed = $controller(new \Illuminate\Http\Request(true,$fp));
     $result['failed'] = ['status'=>$failed->status,'body'=>$failed->content,'headers'=>$failed->headers->values];

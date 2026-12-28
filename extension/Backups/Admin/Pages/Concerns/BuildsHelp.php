@@ -75,7 +75,7 @@ trait BuildsHelp
                 'If extension files change during a full backup, it tries again at the next full backup time.',
                 'A failed upload sends the same backup again. It needs the same S3 destination and recovery key.',
                 'When the clocks change, a skipped time doesn\'t run that day and a repeated time runs once.',
-                'Cleanup always keeps the newest verified backup of each type in each place. It also keeps backups waiting for upload, backups that failed verification, backups in an old S3 folder, and copies fetched from S3 in the last 24 hours.',
+                'Cleanup always keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also keeps backups waiting for upload, backups that failed verification, backups in an old S3 folder, and copies fetched from S3 in the last 24 hours.',
             ])]),
             $more('how-backups-run', 'Cron job and queue worker', [
                 $text(fn () => new HtmlString('<strong>Cron job.</strong> Every backup starts from Paymenter\'s cron job. Add this line with crontab -e as ' . e($this->siteUser()) . ', in place of any Paymenter scheduler line already there:')),

@@ -12,6 +12,7 @@ use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\Size;
 use Illuminate\Support\Facades\Auth;
 use Paymenter\Extensions\Others\Backups\Messages;
+use Paymenter\Extensions\Others\Backups\Messages\Readiness;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\Runtime;
@@ -67,7 +68,7 @@ trait QueuesBackupActions
 
     public function createBackupAction(): Action
     {
-        $why = fn (string $mode) => implode('. ', array_unique(array_column($this->blockers($mode), 'title'))) . '.';
+        $why = fn (string $mode) => implode(' ', array_unique(array_map(Readiness::brief(...), $this->blockers($mode))));
         return Action::make('createBackup')->label('Create backup')->icon('ri-add-line')
             ->modalHeading('Create backup')->modalWidth('lg')->modalFooterActionsAlignment(Alignment::End)
             ->fillForm(fn () => ['mode' => $this->preferredMode()])
@@ -91,7 +92,7 @@ trait QueuesBackupActions
             ->action(function (array $data, Action $action) {
                 $mode = in_array($data['mode'] ?? null, array_keys(self::KINDS), true) ? $data['mode'] : null;
                 if ($mode === null || ($items = $this->blockers($mode)) !== []) {
-                    $reason = isset($items) && $items ? implode('. ', array_map(static fn ($item) => $item['title'], $items)) . '.' : 'Choose a backup type that\'s ready.';
+                    $reason = isset($items) && $items ? implode(' ', array_map(Readiness::brief(...), $items)) : 'Choose a backup type that\'s ready.';
                     Notification::make()->title('Backup not queued')->danger()->body($reason)->send();
                     $action->halt();
                 }

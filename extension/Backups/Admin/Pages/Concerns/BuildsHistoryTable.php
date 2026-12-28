@@ -105,8 +105,7 @@ trait BuildsHistoryTable
                 'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
         foreach ($this->overview()['unreadable'] ?? [] as $record) {
-            $rows[] = self::unreadableHistoryRow($record['id'], null, $record['code'], $record['family'] === 'runs' ? 'Backup ID' : 'Task ID',
-                $this->hasItem($this->setupGroups(), $record['code']) ? '#setup' : null);
+            $rows[] = self::unreadableHistoryRow($record['id'], null, $record['code'], $record['family'] === 'runs' ? 'Backup ID' : 'Task ID', '#setup');
         }
         usort($rows, static fn ($a, $b) => ($b['created_at'] ?? INF) <=> ($a['created_at'] ?? INF));
         return $rows;
@@ -181,7 +180,7 @@ trait BuildsHistoryTable
     {
         return ['__key' => $id, 'kind' => 'history-error', 'run_id' => null, 'run' => null,
             'request_id' => null, 'created_at' => $createdAt, 'type' => 'Unknown', 'origin' => null,
-            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_tone' => null, 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Codes::error($code)) . '<br>') . $name . ': ' . e($id)),
+            'status_label' => 'Unreadable', 'status_color' => 'danger', 'status_tone' => Sheet::tone('danger'), 'status_url' => $fix, 'detail' => new HtmlString(($fix ? '' : e(Codes::error($code)) . '<br>') . $name . ': ' . e($id)),
             'size' => null, 'size_label' => '—', 'location' => '—', 'cancel_request' => null];
     }
 
