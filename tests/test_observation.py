@@ -81,3 +81,18 @@ class IncidentMailTests(PrivateFixture):
         self.assertEqual(self.invoke(checks, fail=True)['status'], 1)
         self.assertIsNone(read_json(self.state.root / 'incidents.json')['active']['database:local']['sent_at'])
         self.assertEqual(self.invoke(checks)['sent'], 1)
+
+    def test_other_extensions_read_open_incidents_until_they_end(self):
+        late = {'key': 'full:offsite', 'reason': 'backup-overdue'}
+        first = self.invoke([late, {'key': 'observer', 'reason': 'observer-unavailable'}])
+        self.assertEqual(first['before'], [])
+        self.assertEqual([(row['code'], row['kind'], row['place']) for row in first['needs']], [('backup-overdue', 'full', 'offsite')])
+        self.assertEqual(self.invoke([{**late, 'reason': None}])['needs'], [])
+
+    def test_a_health_check_that_stopped_is_itself_the_problem(self):
+        self.invoke([{'key': 'database:local', 'reason': 'backup-failed'}])
+        path = self.state.root / 'incidents.json'
+        ledger = read_json(path)
+        ledger['checked_at'] -= 3600
+        atomic_json(path, ledger)
+        self.assertEqual([row['code'] for row in self.invoke([])['before']], ['observer-stopped'])

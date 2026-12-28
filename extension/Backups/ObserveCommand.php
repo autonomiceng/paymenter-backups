@@ -7,6 +7,9 @@ use Illuminate\Support\Facades\Mail;
 /** Host cron invokes this directly, outside scheduler locks and queue workers. */
 final class ObserveCommand extends Command
 {
+    /** Seconds before a health check that can't read the state counts as a problem: longer than a settings save, shorter than two checks. */
+    public const OBSERVER_GRACE = 240;
+
     protected $signature = 'backups:observe';
     protected $description = 'Check backup incidents and send staff mail without using the queue';
 
@@ -68,7 +71,7 @@ final class ObserveCommand extends Command
             // failure remains pending for the next invocation, never forgotten.
             PrivateStore::atomic($path, $ledger);
             foreach ($active as $key => $incident) {
-                if ($incident['sent_at'] !== null || ($key === 'observer' && time() - $incident['opened_at'] < 240)) { continue; }
+                if ($incident['sent_at'] !== null || ($key === 'observer' && time() - $incident['opened_at'] < self::OBSERVER_GRACE)) { continue; }
                 $email = config('settings.system_email_address');
                 if (config('settings.mail_disable') || !is_string($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                     throw new \RuntimeException('staff-mail-not-configured');
