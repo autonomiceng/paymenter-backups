@@ -18,19 +18,23 @@ from test_recovery_verifier import encoded, hashed
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 COMMAND = ROOT / "extension/Backups/runtime/restore.py"
 ADDRESS = "https://shop.example.com"
-# Records every statement. `answer-tables`, `fail`, `wait` and `no-count` in its folder change what it does.
+# Records every statement. `answer-tables`, `fail`, `wait`, `no-count` and `no-status` in its folder change what it does.
 CLIENT = """#!{python}
 import pathlib, sys, time
 here = pathlib.Path(__file__).parent
 sql = sys.stdin.read()
 with (here / 'log').open('a') as log:
     log.write(repr(sys.argv) + sql + '\\n')
-if 'information_schema' in sql:
+if 'information_schema.columns' in sql:
+    print(0 if (here / 'no-status').exists() else 1)
+elif 'information_schema' in sql:
     print((here / 'answer-tables').read_text() if (here / 'answer-tables').exists() else 0)
 if 'HEX(value)' in sql:
     print({address!r}.encode().hex())
 if 'FROM services' in sql:
     print('41\\t52')
+if 'COUNT(DISTINCT invoice_id)' in sql:
+    print(0 if 'NOT (TRUE)' in sql else 73)
 if 'FROM jobs' in sql:
     if (here / 'no-count').exists():
         sys.exit('ERROR 1142: denied')
@@ -173,7 +177,7 @@ class RestoreCommandTests(unittest.TestCase):
 
     def test_what_runs_next_is_read_again_without_changing_the_copy(self):
         output = self.run_command(self.full)[1]
-        for number in ("41", "52", "63", "2 CreateJob", "61 Mail"):
+        for number in ("41", "52", "73", "63", "2 CreateJob", "61 Mail"):
             self.assertIn(number, output)
         (self.parent / "app.env").rename(self.target / ".env")
         (self.tools / "log").unlink()
@@ -184,6 +188,14 @@ class RestoreCommandTests(unittest.TestCase):
         self.assertIn("63", said.stdout)
         self.assertEqual(sorted(self.parent.rglob("*")), before)
         self.assertNotRegex(self.statements(), "UPDATE|INSERT|DELETE|CREATE|DROP|LOCK")
+
+    def test_a_copy_from_before_payments_had_a_state_can_be_read(self):
+        (self.tools / "no-status").touch()
+        code, output, _ = self.run_command(self.full)
+        self.assertEqual(code, 0)
+        self.assertIn("52", output)
+        self.assertNotIn("73", output)
+        self.assertNotIn("status='succeeded'", self.statements())
 
     def test_work_that_cannot_be_counted_is_never_reported_as_none(self):
         (self.tools / "no-count").touch()

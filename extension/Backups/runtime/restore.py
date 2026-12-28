@@ -64,17 +64,18 @@ To make it the shop, in this order:
    Remove database and app settings that the web server or PHP sets itself: they win over the copy's.
 4. This private link gets you past maintenance mode. Sign in:
    {address}/{secret}
-   In Backups, Settings, under Folders, the data folder must be {private}
+   In Backups, Settings, the data folder must be {private}
    If it's another one, the shop still uses the old database. Stop here.
 5. Account for what came later. The copy ends at {end}.
    Keep the shop closed, with no cron job or queue worker, until you have accounted for every order,
    payment, refund, cancellation and renewal since shortly before then. Compare each with the copy
    first, and add only what is missing. If you can't, leave it closed and ask for help.
    What to compare, and where to look: {guide}
-   To see again what would run next:  {next}
+   To see again what is newest and open in it:  {next}
 6. Only then open it:  cd {folder} && {php} artisan up
    Then start one cron job and one queue worker there. Write both new: the old ones run the old shop.
-7. In the admin area, check that the cron job ran. Then set the backup schedules again: they're off.
+7. In the admin area, check that the cron job ran. Then set up Backups again: its schedules and
+   S3 uploads are off.
 """
 GUIDE = "https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md#account-for-what-came-later"
 
@@ -330,25 +331,31 @@ def import_database(database, archive, private):
 
 
 def contents(database):
-    """The newest records, to compare with what happened since, and what would run once the copy is open. Only reads."""
-    def newest(table, name="NULL"):
-        return database.run(f"SELECT CONCAT(IFNULL(NULLIF({name},''),CONCAT('#',id)),', ',DATE_FORMAT(created_at,'%b %d, %Y')) FROM {table} ORDER BY id DESC LIMIT 1;") or "none"
+    """The newest records, to compare with what happened since, and what is open for the cron job and queue. Only reads."""
+    def newest(table, name="NULL", only="TRUE"):
+        return database.run(f"SELECT CONCAT(IFNULL(NULLIF({name},''),CONCAT('#',id)),', ',DATE_FORMAT(created_at,'%b %d, %Y')) FROM {table} WHERE {only} ORDER BY id DESC LIMIT 1;") or "none"
+    def completed():
+        # Paymenter also keeps payments that failed or are still processing. Before it had this column, it kept only completed ones.
+        known = database.run("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='invoice_transactions' AND column_name='status';")
+        return "TRUE" if known == "0" else "status='succeeded'"
     lines = []
     try:
         lines += [f"  Newest order: {newest('orders')}", f"  Newest invoice: {newest('invoices', 'number')}",
-                  f"  Newest payment: {newest('invoice_transactions', 'transaction_id')}", f"  Newest cancellation: {newest('service_cancellations')}"]
+                  f"  Newest completed payment: {newest('invoice_transactions', 'transaction_id', completed())}", f"  Newest cancellation: {newest('service_cancellations')}"]
     except Stop as stop:
         lines = [f"  The newest records can't be read. {stop}"]
-    lines.append("What would run next in it, besides work that extensions keep themselves, such as domains:")
+    lines.append("Open in it, besides what extensions keep themselves, such as domains. The cron job and queue worker go through\nthese. They may act on one or pass it over:")
     try:
         days = database.run("SELECT value FROM settings WHERE `key`='cronjob_invoice' AND settingable_type IS NULL;")
         days = int(days) if days.isdigit() else 7
         due, unpaid = database.run("SELECT (SELECT COUNT(*) FROM services WHERE status IN ('active','suspended') AND "
                                    f"expires_at < NOW() + INTERVAL {days} DAY), (SELECT COUNT(*) FROM invoices WHERE status='pending');").split("\t")
+        waiting = database.run(f"SELECT COUNT(DISTINCT invoice_id) FROM invoice_transactions WHERE NOT ({completed()}) AND invoice_id IN (SELECT id FROM invoices WHERE status='pending');")
         tasks = [line.split("\t") for line in database.run(
             "SELECT IFNULL(SUBSTRING_INDEX(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')),CHAR(92),-1),'without a name') AS task, COUNT(*) FROM jobs GROUP BY task ORDER BY task;").splitlines()]
         total = sum(int(count) for _, count in tasks)
-        lines += [f"  Services due within {days} days or overdue, to bill, suspend or end: {due}", f"  Unpaid invoices: {unpaid}",
+        lines += [f"  Active or suspended services due within {days} days or overdue: {due}", f"  Unpaid invoices: {unpaid}"
+                  + (f", {waiting} with a payment that is processing or failed here. Your payment provider may say it was paid" if waiting != "0" else ""),
                   f"  Queued tasks: {total}" + (f" ({', '.join(f'{count} {task}' for task, count in tasks)})" if tasks else "")]
     except (Stop, ValueError) as error:
         lines.append(f"  It can't be counted, so there may be work waiting. {error if isinstance(error, Stop) else ''}".rstrip())
@@ -475,7 +482,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("backup", metavar="BACKUP", nargs="?")
     parser.add_argument("--to", metavar="FOLDER", help="a new folder for the copy, outside every website")
-    parser.add_argument("--next", metavar="FOLDER", help="only say what a restored copy would do next")
+    parser.add_argument("--next", metavar="FOLDER", help="only show what is newest and open in a restored copy")
     parser.add_argument("--database", metavar="BACKUP", help="take the database from this newer backup")
     parser.add_argument("--php", default="php", help="the PHP the shop runs on")
     args = parser.parse_args(argv)

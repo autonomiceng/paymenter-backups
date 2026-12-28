@@ -5,7 +5,7 @@
 
 Keep these outside the server, because this page can't help without them: the link to this
 page, the recovery key, and your own login to the S3 provider. The S3 keys saved in
-Paymenter are lost with the server. Also note your installation ID (in Help, under Command line)
+Paymenter are lost with the server. Also note your installation ID (in Help)
 and now and then the ID of your newest full backup (under its Details). Names in the bucket are a
 time in UTC and don't say which backups are full.
 
@@ -71,7 +71,7 @@ belong together. It refuses a used folder, a folder inside a website, and a data
 empty. If it stops, run it again. Use another empty database if the import had begun. Only if it's
 killed does a private folder, `.app.restoring`, stay beside the copy until the next run.
 
-At the end it shows the newest order, invoice, payment and cancellation in the copy. Check there that
+At the end it shows the newest order, invoice, completed payment and cancellation in the copy. Check there that
 it's the right backup. There is no preview, because a sign-in already queues an email. To see the
 pages, make a second copy with its own database for that, and delete it afterwards.
 
@@ -89,8 +89,8 @@ The command prints these steps with your paths.
    this file, so PHP must run as that user.
 3. **Point the shop's web address** at `/srv/paymenter-copy/app/public`.
 4. **Sign in with the private link** the command printed. It gets only you past maintenance
-   mode. In Backups, Settings, under Folders, the data folder must be
-   `/srv/paymenter-copy/app-backups-private`. Once Backups is set up, Folders is inside Advanced. If
+   mode. In Backups, Settings, the data folder must be
+   `/srv/paymenter-copy/app-backups-private`. Once Backups is set up, it's inside Advanced. If
    it's another folder, the web server still gives the shop its old database: stop.
 5. **[Account for what came later](#account-for-what-came-later).**
 6. **End maintenance mode:** `php artisan up` in the new folder. Then start one cron job and one
@@ -111,11 +111,12 @@ copy first, and add only what is missing. If you can't, leave it closed and ask 
 The copy doesn't know what happened after it ends. Once it runs, it can charge a customer again, bill a
 service they cancelled, or suspend one they paid for.
 
-If the old shop's database still opens, it's the best place to look. Otherwise:
+If the old shop's database still opens, look there first. Check these too, because it can miss what
+happened once the shop broke:
 
 | Compare | Where the truth is |
 |---|---|
-| Payments and refunds | Your payment provider. Match the transaction ID and the amount: one from just before the copy ends may be in it already. |
+| Payments and refunds | Your payment provider. In the copy's Invoice Transactions, match the transaction ID, the amount and the status, and check the invoice's balance: one from just before the copy ends may be in it already. Paid at the provider but not Succeeded in the copy isn't accounted for yet. Don't add it a second time: the shop stays closed until that is settled. |
 | Domains: registrations, renewals and transfers | Your registrar |
 | Services set up, suspended or ended | The servers they run on |
 | Orders, new customers and invoices | The emails the shop sent. Compare the newest invoice number too: the copy counts on from its own, and can give a new invoice a number a customer already has. |
@@ -127,7 +128,8 @@ don't enter anything unless you know what it sets off, and don't press a button 
 registers. The payment provider or registrar can tell you what happened. For how to add it, ask the
 extension's maker or the Paymenter community.
 
-Look once more before you open the shop. This only reads the copy, and lists what runs next:
+Look once more before you open the shop. This only reads the copy. It counts the services due
+soon or overdue, the unpaid invoices and the queued tasks. The cron job may act on one or pass it over:
 
 ```sh
 python3 -I restore.py --next /srv/paymenter-copy/app

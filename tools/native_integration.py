@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import selectors
 import shutil
 import signal
@@ -817,7 +818,7 @@ class NativeDrill:
             return execute(sql + ["SELECT IFNULL(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')),'') FROM paymenter_restore.jobs ORDER BY id"]).decode().splitlines()
         def said_next():
             return execute([sys.executable, '-I', tool / 'restore.py', '--next', restored, '--php', self.php]).decode()
-        if queued() != [''] or 'Queued tasks: 1 (1 without a name)' not in said_next() or 'to bill, suspend or end: 1' not in said_next():
+        if queued() != [''] or 'Queued tasks: 1 (1 without a name)' not in said_next() or 'due within 7 days or overdue: 1' not in said_next():
             raise RuntimeError('restore.py --next does not say what is due: ' + said_next())
         signed_in = run(sign_in)
         waiting = queued()
@@ -831,8 +832,16 @@ class NativeDrill:
         run(['artisan', 'app:cron-job'])
         if charges() != 2:
             raise RuntimeError('a forgotten renewal was not charged again, so the next check proves nothing')
-        if 'Newest invoice: none' in said_next() or 'Newest payment: none' in said_next():
+        if 'Newest invoice: none' in said_next():
             raise RuntimeError('restore.py --next does not see the newest records: ' + said_next())
+        # A payment the backup caught halfway matches the provider's by ID and amount, and its invoice is still unpaid.
+        def unpaid(status):
+            execute(sql + [f"UPDATE paymenter_restore.invoice_transactions SET transaction_id='drill-payment', status='{status}'; UPDATE paymenter_restore.invoices SET status='pending'"])
+            said = said_next()
+            return 'drill-payment' in said, re.findall(r'\d+', next(line for line in said.splitlines() if 'Unpaid invoices' in line))
+        invoices, paid = execute(sql + ['SELECT (SELECT COUNT(*) FROM paymenter_restore.invoices), (SELECT COUNT(DISTINCT invoice_id) FROM paymenter_restore.invoice_transactions)']).decode().split()
+        if paid == '0' or unpaid('succeeded') != (True, [invoices]) or unpaid('processing') != (False, [invoices, paid]):
+            raise RuntimeError('restore.py --next takes an unfinished payment for a completed one: ' + said_next())
         self.ledger.write_text('charged 10\n')
         execute(sql[:-2] + ['paymenter_restore'], input=closed)
         # Once the renewal is accounted for, the opened shop does its other work and never charges it again.
