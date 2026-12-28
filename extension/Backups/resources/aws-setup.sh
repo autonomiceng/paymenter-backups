@@ -41,12 +41,15 @@ else
   false
 fi
 
-if aws iam get-user --user-name "$NAME" >/dev/null 2>&1; then
+if ANSWER=$(aws iam get-user --user-name "$NAME" 2>&1); then
   echo "User already exists."
-else
+elif [[ $ANSWER == *"(NoSuchEntity)"* ]]; then
   aws iam create-user --user-name "$NAME" >/dev/null
   aws iam wait user-exists --user-name "$NAME"
   echo "User created."
+else
+  echo "$ANSWER"
+  false
 fi
 aws iam put-user-policy --user-name "$NAME" --policy-name Backups --policy-document '{
   "Version": "2012-10-17",
