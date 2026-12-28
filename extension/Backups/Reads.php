@@ -11,7 +11,7 @@ final class Reads
      * What staff must do now, a row while it lasts: `backup-failed` or `backup-overdue` for a `kind` of copy (`full`,
      * `database`) at a `place` (`local`, `offsite`), `scheduler-stopped`, `observer-unavailable`, or `observer-stopped`
      * once the health check itself no longer runs. `key` names the problem. Empty before the first health check.
-     * A store that can't be read is `observer-unavailable` too, with no `since`. Show it only to staff.
+     * A store that can't be read, or a data folder that is gone, is `observer-unavailable` too, with no `since`. Show it only to staff.
      * @return list<array{code: string, key: string, kind: ?string, place: ?string, since: ?int, url: string}>
      */
     public static function needsStaff(): array
@@ -21,8 +21,12 @@ final class Reads
             return ['code' => $code, 'key' => $key, 'kind' => $kind, 'place' => $place, 'since' => $since, 'url' => url('/admin/backups')];
         };
         try {
-            $path = Runtime::privateRoot() . '/incidents.json';
-            if (!file_exists($path) && !is_link($path)) { return []; }
+            $root = Runtime::privateRoot();
+            $path = $root . '/incidents.json';
+            if (!file_exists($path) && !is_link($path)) {
+                // No check yet, or a volume that wasn't mounted: the health check then has no folder to keep its answer in.
+                return PrivateStore::hasInstallationMarker($root) || !Settings::setUp() ? [] : [$row('observer-unavailable', 'observer', null)];
+            }
             $ledger = PrivateStore::read($path);
         } catch (\Throwable) {
             return [$row('observer-unavailable', 'observer', null)];

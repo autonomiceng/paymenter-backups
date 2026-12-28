@@ -322,6 +322,19 @@ try {
             testCheck(rowValues($record) === $before, 'Refused relocation partially changed native settings');
         }
         $results['root_transition_preserves_identity_and_secrets'] = true;
+        // A volume that wasn't mounted is told to staff. A shop that never set Backups up has nothing to hear.
+        $needs = static fn (): array => array_column(Paymenter\Extensions\Others\Backups\Reads::needsStaff(), 'code');
+        testCheck(rename($root, $root . '-away'), 'The data folder could not be moved away');
+        try {
+            testCheck($needs() === ['observer-unavailable'], 'A data folder that is gone is not reported');
+            Illuminate\Support\Facades\DB::beginTransaction();
+            $record->settings()->delete();
+            testCheck($needs() === [], 'A shop that never set Backups up is told its data folder is gone');
+        } finally {
+            if (Illuminate\Support\Facades\DB::transactionLevel()) { Illuminate\Support\Facades\DB::rollBack(); }
+            rename($root . '-away', $root);
+        }
+        $results['missing_root_needs_staff'] = true;
         }
 
         if (testPhase('repair')) {

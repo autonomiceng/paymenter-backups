@@ -126,7 +126,8 @@ rotation.
 
 An incident ledger it can't read is started again, so an open incident can be mailed once more.
 
-It cannot notice a stopped host, cron service, database, PHP or data folder: watch the
+It cannot mail about a stopped host, cron service, database, PHP or missing data folder
+(`Reads::needsStaff()` does tell the last one): watch the
 job's exit status and output with the host's own monitoring. A crash between the mail
 server accepting a message and the ledger recording it can repeat that message.
 

@@ -1,8 +1,10 @@
 """Staff hear of a dead scheduler or worker and of a missing archive or upload, and incident mail is never lost, even
 when sending fails."""
 import json
+import os
 import subprocess
 import unittest
+import unittest.mock
 
 from paymenter_backups import config, observation, requests
 from paymenter_backups.common import atomic_json, read_json
@@ -96,6 +98,17 @@ class IncidentMailTests(PrivateFixture):
         ledger['checked_at'] -= 3600
         atomic_json(path, ledger)
         self.assertEqual([row['code'] for row in self.invoke([])['before']], ['observer-stopped'])
+
+    def test_a_data_folder_that_is_gone_is_told_once_backups_was_set_up(self):
+        self.invoke([])
+        away = self.state.root.with_name('away')
+        self.state.root.rename(away)
+        try:
+            self.assertEqual([row['code'] for row in self.invoke([])['before']], ['observer-unavailable'])
+            with unittest.mock.patch.dict(os.environ, NEVER_SET_UP='1'):
+                self.assertEqual(self.invoke([])['before'], [])
+        finally:
+            away.rename(self.state.root)
 
     def test_an_unreadable_ledger_is_told_and_silences_nothing(self):
         failed = [{'key': 'database:local', 'reason': 'backup-failed'}]
