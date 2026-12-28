@@ -301,14 +301,49 @@ Failed payloads and journals remain for investigation and quota accounting.
 
 ### A record that can't be read
 
-Such a record stops backups, cleanup and queued tasks, because it may hold
-unfinished work. The Backups page names its file in the data folder. Put that file back from
-a backup of the server, with the site user as owner and permissions 600. Without one, make sure no
-backup is running and the site isn't in maintenance mode, then move the file out of the data
-folder. Other backups and tasks then run again.
+Backups, cleanup and queued tasks wait until this is solved. The Backups page shows the path of the
+file. Work as the site user.
 
-- A backup's record (`runs/`): the backup's own files stay where they are, but Backups no longer
-  lists them or cleans them up.
-- A task's record (`requests/`): the task leaves the queue and won't run or continue. It may already
-  have done part of its work, such as a backup, an upload or a deletion. Check that before you start
-  it again.
+First see whether a task is still running:
+
+```sh
+pgrep -af request-worker
+```
+
+If this prints a line, wait until it no longer does. It doesn't show a Backups command that somebody
+started in a terminal, so wait for that too. Both write their record again when they end.
+
+Then reload the Backups page. If the problem is still there, continue with the kind of file it shows.
+
+**A backup's record, `runs/ID/journal.json`**
+
+1. Put the file back from a backup of the server, with permissions 600. Backups then run again, and
+   you are done.
+2. Without a copy, look at the site first. If it's in maintenance mode, don't move the
+   file yet: it may be the only record of why. Bring the site back with
+   [Recover a stopped backup](#recover-a-stopped-backup), then go on here.
+3. Move the file out of the data folder. The backup's own files stay where they are, but Backups no
+   longer lists them or cleans them up.
+4. If you use S3, an upload of this backup may still be waiting. It can't finish now, and the page
+   doesn't show it. Find it and cancel it:
+
+   ```sh
+   python3 -I /path/to/Backups/runtime/cli.py --app /srv/paymenter \
+     --private-root /srv/paymenter-backups-private requests list
+   python3 -I /path/to/Backups/runtime/cli.py --app /srv/paymenter \
+     --private-root /srv/paymenter-backups-private requests cancel REQUEST-ID
+   ```
+
+   It is the entry with `"action": "deliver"` and this backup's ID as `run_id`. Use its `request_id`.
+5. Create a new backup. If you use S3, check on the Backups page that it arrived there.
+
+**A task's record, `requests/ID.json`**
+
+Don't put back an older copy. It could start a task that was cancelled or finished since, such as a
+deletion.
+
+1. A scheduled backup can be queued again by itself until the next one is due. If it must not run,
+   turn off its schedule first.
+2. Move the file out of the data folder.
+3. Look at the list on the Backups page to see what the task already did. Start it again if you still
+   need it.

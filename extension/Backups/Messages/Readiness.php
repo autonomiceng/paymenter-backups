@@ -36,9 +36,12 @@ final class Readiness
             $run = str_starts_with($record, 'runs/');
             $file = ($context['data_folder'] ?? '') . '/' . $record . ($run ? '/journal.json' : '.json');
             $permissions = $code === 'private-state-permissions';
+            // A backup's record can be put back. An older copy of a task could run again what was cancelled or done since.
+            $fix = $permissions ? 'Check the owner and permissions of this file and its folder:'
+                : ($run ? 'Restore this file from a backup of the server:' : 'When no task is running, move this file out of the data folder:');
             return $item('A ' . ($run ? 'backup' : 'task') . ' record can\'t be read', 'Backups, cleanup and queued tasks wait, because it may hold unfinished work.',
-                [['lead' => $permissions ? 'Check the owner and permissions of this file and its folder:' : 'Restore this file from a backup of the server:', 'code' => $file]],
-                $permissions ? null : ['kind' => 'guide', 'label' => 'No copy of this file?', 'target' => '#a-record-that-cant-be-read']);
+                [['lead' => $fix, 'code' => $file]],
+                $permissions ? null : ['kind' => 'guide', 'label' => $run ? 'No copy of this file?' : 'Read the steps first', 'target' => '#a-record-that-cant-be-read']);
         }
         $job = is_string($detail['job'] ?? null) ? ($context['jobs'][$detail['job']] ?? null) : null;
         if ($job === null && $code === 'worker-continuous') {
