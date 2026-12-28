@@ -110,11 +110,11 @@ final class Settings
         return array_replace(array_fill_keys($keys, null), $rows);
     }
 
-    /** Whether setup was ever finished, told from the database alone. Before that only the folder and program settings can have rows. */
-    public static function setUp(): bool
+    /** Whether setup got as far as allowing backups, told from the database alone. Installing the extension leaves this off. */
+    public static function backupsAllowed(): bool
     {
-        return self::recordQuery()->firstOrFail()->settings()
-            ->whereIn('key', array_diff(array_keys(self::DEFAULTS), ['private_root', 'extra_docroots', 'python', 'php']))->exists();
+        $key = 'no_concurrent_ddl_acknowledged'; // Neither type of backup runs without this confirmation.
+        return self::parse($key, self::saved([$key])[$key]) === true;
     }
 
     /** The saved list of other public web folders. Anything but a JSON list refuses, because PHP guards the private root with it. */

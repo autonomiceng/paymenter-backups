@@ -326,10 +326,13 @@ try {
         $needs = static fn (): array => array_column(Paymenter\Extensions\Others\Backups\Reads::needsStaff(), 'code');
         testCheck(rename($root, $root . '-away'), 'The data folder could not be moved away');
         try {
-            testCheck($needs() === ['observer-unavailable'], 'A data folder that is gone is not reported');
             Illuminate\Support\Facades\DB::beginTransaction();
+            Paymenter\Extensions\Others\Backups\SettingsWriter::write($record, ['no_concurrent_ddl_acknowledged' => true]);
+            testCheck($needs() === ['observer-unavailable'], 'A data folder that is gone is not reported');
+            // What installing the extension leaves: every setting, at its default.
             $record->settings()->delete();
-            testCheck($needs() === [], 'A shop that never set Backups up is told its data folder is gone');
+            (new Paymenter\Extensions\Others\Backups\Backups)->installed();
+            testCheck($record->settings()->count() > 0 && $needs() === [], 'A shop that never set Backups up is told its data folder is gone');
         } finally {
             if (Illuminate\Support\Facades\DB::transactionLevel()) { Illuminate\Support\Facades\DB::rollBack(); }
             rename($root . '-away', $root);

@@ -37,7 +37,7 @@ namespace Paymenter\Extensions\Others\Backups {
     }
 }
 namespace Paymenter\Extensions\Others\Backups {
-    final class Settings { public static function setUp(): bool { return getenv('NEVER_SET_UP') === false; } }
+    final class Settings { public static function backupsAllowed(): bool { return getenv('NEVER_SET_UP') === false; } }
 }
 namespace {
     function config($key) {

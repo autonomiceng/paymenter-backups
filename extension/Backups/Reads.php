@@ -25,19 +25,19 @@ final class Reads
             $path = $root . '/incidents.json';
             if (!file_exists($path) && !is_link($path)) {
                 // No check yet, or a volume that wasn't mounted: the health check then has no folder to keep its answer in.
-                return PrivateStore::hasInstallationMarker($root) || !Settings::setUp() ? [] : [$row('observer-unavailable', 'observer', null)];
+                return PrivateStore::hasInstallationMarker($root) || !Settings::backupsAllowed() ? [] : [$row('observer-unavailable', 'observer', null)];
             }
-            $ledger = PrivateStore::read($path);
+            $ledger = ObserveCommand::ledger($path, PrivateStore::read($root . '/installation.json')['installation_uuid']);
         } catch (\Throwable) {
             return [$row('observer-unavailable', 'observer', null)];
         }
-        $checked = (int) ($ledger['checked_at'] ?? 0);
+        $checked = $ledger['checked_at'];
         if (time() - $checked > self::CHECK_GRACE) { return [$row('observer-stopped', 'observer', $checked)]; }
         $rows = [];
-        foreach ($ledger['active'] ?? [] as $key => $incident) {
+        foreach ($ledger['active'] as $key => $incident) {
             // One failed health check can be a settings save; its mail waits for the second one too.
             if ($key === 'observer' && time() - $incident['opened_at'] < ObserveCommand::OBSERVER_GRACE) { continue; }
-            $rows[] = $row((string) $incident['reason'], (string) $key, (int) $incident['opened_at']);
+            $rows[] = $row($incident['reason'], $key, $incident['opened_at']);
         }
         return $rows;
     }

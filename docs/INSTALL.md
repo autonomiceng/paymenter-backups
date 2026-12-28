@@ -124,7 +124,8 @@ an alert: a healthy check closes it. Another extension can read the open inciden
 `Reads::needsStaff()`. Rotate `observer.log` with the host's log
 rotation.
 
-An incident ledger it can't read is started again, so an open incident can be mailed once more.
+An incident ledger it can't read is started again, so an open incident can be mailed once more. If
+`incidents.json` in the data folder is a link or a folder, remove that by hand.
 
 It cannot mail about a stopped host, cron service, database, PHP or missing data folder
 (`Reads::needsStaff()` does tell the last one): watch the
