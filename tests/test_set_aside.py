@@ -76,12 +76,33 @@ class SetAsideTests(PrivateFixture):
 
     def test_a_record_of_another_task_or_with_a_strange_name_is_moved(self):
         record = 'requests/' + self.task('retention')
-        for name in ('requests/copy', 'requests/a copy (1)'):
+        for name in ('requests/copy', 'requests/a copy (1)', 'requests/' + '\u754c' * 80):
             self.file(name).write_bytes(self.file(record).read_bytes())
             self.file(name).chmod(0o600)
             self.assertIn(name, [item['family'] + '/' + item['id'] for item in overview(self.state)['unreadable']])
             history.set_aside(self.state, name)
         self.assertEqual(overview(self.state)['unreadable'], [])
+
+    def test_a_record_that_only_a_lenient_reader_accepts_is_moved(self):
+        record = 'requests/' + self.task('retention')
+        data = b'\xef\xbb\xbf' + self.file(record).read_bytes()
+        self.file(record).write_bytes(data)
+        with self.assertRaisesRegex(BackupError, 'state-unreadable'):
+            self.tick(time.time())
+        self.assertEqual(pathlib.Path(history.set_aside(self.state, record)['set_aside']).read_bytes(), data)
+
+    def test_a_failed_flush_of_the_new_folder_leaves_the_record_in_place(self):
+        self.backup('bad')
+        damaged = self.damage('runs/bad')
+
+        def fail_root_sync(fd):
+            if os.path.samestat(os.fstat(fd), self.state.root.stat()):
+                self.assertTrue((self.state.root / 'set-aside').is_dir())
+                raise OSError('disk error')
+
+        with patch.object(os, 'fsync', fail_root_sync), self.assertRaises(OSError):
+            history.set_aside(self.state, 'runs/bad')
+        self.assertEqual(self.file('runs/bad').read_bytes(), damaged)
 
     def test_a_running_task_or_command_refuses_it(self):
         self.backup('good')
