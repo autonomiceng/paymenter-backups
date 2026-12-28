@@ -1,4 +1,4 @@
-"""Encrypted recovery proof confined to an already captured disposable fixture.
+"""Upload an already captured disposable backup encrypted, and download its three files.
 
 Run as a child so all engine and SDK imports come from the installed ZIP.
 The HTTP service is a loopback protocol fixture, does not test live providers or TLS.
@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 import threading
@@ -22,7 +21,6 @@ def main():
     parser.add_argument('--php', required=True)
     parser.add_argument('--run', required=True)
     parser.add_argument('--gpg-writer', default='/usr/bin/gpg')
-    parser.add_argument('--gpg-reader', default='/usr/bin/gpg')
     args = parser.parse_args()
     os.umask(0o077)
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -49,7 +47,6 @@ def main():
     scratch = work / 'encrypted-recovery'
     scratch.mkdir(mode=0o700)
     command(['recovery-key', 'export', '--output', str(scratch / 'key.json')])
-    exported = json.loads((scratch / 'key.json').read_text())
     objects, parts, trace = {}, {}, []
 
     class Handler(BaseHTTPRequestHandler):
@@ -142,10 +139,10 @@ def main():
         item = next(item for item in state.journals() if item['run_id'] == args.run)
         remote = item['remote']
         provider = fixture_client(envelope)
-        for field, name in [('archive_key', 'archive.gpg'), ('recovery_key', 'recovery.gpg'), ('manifest_key', 'descriptor.json')]:
+        for field in ('archive_key', 'recovery_key', 'manifest_key'):
             response = provider.get_object(Bucket='fixture', Key=remote[field])
             try:
-                (scratch / name).write_bytes(response['Body'].read())
+                (scratch / remote[field].rsplit('/', 1)[1]).write_bytes(response['Body'].read())
             finally:
                 response['Body'].close()
         provider.close()
@@ -154,60 +151,12 @@ def main():
         server.shutdown()
         server.server_close()
         thread.join()
-    # Fresh-machine verifier and GnuPG receive only downloaded objects and the
-    # separately exported secret. They never read the original private store.
-    shutil.copyfile(runtime / 'verify_recovery.py', scratch / 'verify_recovery.py')
-    home = scratch / 'gpg-home'
-    home.mkdir(mode=0o700)
-    statuses = {}
-    try:
-        for name in ('archive', 'recovery'):
-            with (scratch / (name + '.status')).open('wb') as status:
-                command_line = [args.gpg_reader, '--no-options', '--homedir', str(home), '--batch',
-                                '--pinentry-mode', 'loopback', '--no-symkey-cache', '--rfc4880',
-                                '--passphrase-fd', '0', '--status-fd', str(status.fileno()),
-                                '--output', str(scratch / (name + '.partial')), '--decrypt', str(scratch / (name + '.gpg'))]
-                result = subprocess.run(command_line, input=(exported['secret'] + '\n').encode(),
-                                        pass_fds=(status.fileno(),), capture_output=True, timeout=180,
-                                        env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'})
-            tokens = [line.split()[1:] for line in (scratch / (name + '.status')).read_bytes().splitlines()
-                      if line.startswith(b'[GNUPG:] ')]
-            names = {token[0] for token in tokens if token}
-            infos = [token[1:] for token in tokens if token and token[0] == b'DECRYPTION_INFO']
-            if (result.returncode or not {b'DECRYPTION_OKAY', b'END_DECRYPTION'} <= names
-                    or {b'BADMDC', b'ERRMDC', b'NODATA'} & names or not infos
-                    or any(info[:2] != [b'2', b'9'] or len(info) > 2 and info[2] != b'0' for info in infos)):
-                raise RuntimeError('encrypted restore GnuPG profile/completion refused')
-            target = scratch / ('backup.tar.gz' if name == 'archive' else 'recovery.json')
-            (scratch / (name + '.partial')).rename(target)
-            statuses[name] = {'pinned_profile': True, 'mdc_completed': True, 'exit_code': result.returncode}
-    finally:
-        gpgconf = str(pathlib.Path(args.gpg_reader).resolve().with_name('gpgconf'))
-        subprocess.run([gpgconf, '--homedir', str(home), '--kill', 'gpg-agent'], capture_output=True, timeout=10, check=True)
-        subprocess.run([gpgconf, '--homedir', str(home), '--remove-socketdir'], capture_output=True, timeout=10, check=True)
-    verification = subprocess.run([sys.executable, '-I', str(scratch / 'verify_recovery.py'),
-                                  '--descriptor', str(scratch / 'descriptor.json'),
-                                  '--archive-ciphertext', str(scratch / 'archive.gpg'),
-                                  '--recovery-ciphertext', str(scratch / 'recovery.gpg'),
-                                  '--recovery', str(scratch / 'recovery.json'), '--archive', str(scratch / 'backup.tar.gz')],
-                                 cwd=scratch, capture_output=True, timeout=180, env={'PATH': '/usr/bin:/bin'})
-    if verification.returncode:
-        raise RuntimeError('shipped standalone recovery verifier refused: '
-                           + verification.stdout.decode('utf-8', errors='replace')[:4096].strip())
-    verified = json.loads(verification.stdout)
-    if verified['mode'] != 'full-quiesced' or verified['verification'] != 'plaintext-content-verified':
-        raise RuntimeError('full encrypted restore proof required')
-    original_digest = hashlib.sha256(pathlib.Path(item['archive_path']).read_bytes()).hexdigest()
-    if hashlib.sha256((scratch / 'backup.tar.gz').read_bytes()).hexdigest() != original_digest:
-        raise RuntimeError('encrypted full checkpoint changed')
     print(json.dumps({'installed_zip_runtime_and_sdk': True, 'loopback_s3_sdk_delivery': delivered['remote_delivered'],
-                      'independent_downloads': True, 'gpg': statuses, 'standalone_verifier': verified,
                       'gpg_writer': subprocess.check_output([args.gpg_writer, '--version']).decode().splitlines()[0],
-                      'gpg_reader': subprocess.check_output([args.gpg_reader, '--version']).decode().splitlines()[0],
                       'historical_journals': 5000, 'capture_timeout_independent': True,
-                      'plaintext_archive_bytes': (scratch / 'backup.tar.gz').stat().st_size,
-                      'original_checkpoint_sha256': original_digest,
-                      'restore_archive': str(scratch / 'backup.tar.gz'), 'real_provider_or_tls': False}))
+                      'original_checkpoint_sha256': hashlib.sha256(pathlib.Path(item['archive_path']).read_bytes()).hexdigest(),
+                      'encrypted_backup': str(scratch / remote['archive_key'].rsplit('/', 1)[1]),
+                      'recovery_key': str(scratch / 'key.json'), 'real_provider_or_tls': False}))
 
 
 if __name__ == '__main__':

@@ -45,7 +45,7 @@ and check [readiness](#installation-readiness-and-installer-handoff). A backup t
 waited too long expires, and a newer scheduled one replaces it. Look in History and
 start one by hand if you still need it. Before going
 back to an older release, read the [credential warning](#credentials). For a lost
-site or database follow [recovery](RECOVERY.md#full-restore-into-an-isolated-new-hostpath).
+site or database follow [recovery](RECOVERY.md#restore-a-backup).
 
 ## Data folder and first save
 

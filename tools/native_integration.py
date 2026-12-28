@@ -12,10 +12,10 @@ import os
 import pathlib
 import selectors
 import shutil
+import signal
 import socket
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.request
@@ -82,6 +82,38 @@ def guarded_write(cli, arguments, **kwargs):
     return execute(cli + arguments, **kwargs)
 
 
+def fixture_launcher(folder, app, php, bridge):
+    """A private crontab that runs this app's schedule under a lock, and the bridge and environment that see only it."""
+    folder.mkdir(mode=0o700)
+    lock, cron, systemctl, seen = (folder / name for name in ('scheduler.lock', 'crontab', 'systemctl', 'bridge.php'))
+    lock.touch(mode=0o600)
+    cron.write_text('#!/bin/sh\ncat <<\'CRON\'\n* * * * * flock -n ' + str(lock) + ' ' + php + ' ' + str(app / 'artisan') + ' schedule:run\nCRON\n')
+    systemctl.write_text('#!/bin/sh\nprintf \'[]\\n\'\n')
+    for program in (cron, systemctl):
+        program.chmod(0o700)
+    # Adapter envelope instrumentation is confined to this fixture. The
+    # production bridge has no configurable crontab override.
+    seen.write_text(launcher_bridge_source(bridge, cron, systemctl))
+    return lock, seen, child_environment({'PATH': str(folder) + ':' + child_environment()['PATH']})
+
+
+# Writes down each charge, so a second one can't go unnoticed.
+DRILL_GATEWAY = """<?php
+namespace Paymenter\\Extensions\\Gateways\\DrillPay;
+class DrillPay extends \\App\\Classes\\Extension\\Gateway
+{
+    public function pay(\\App\\Models\\Invoice $invoice, $total) { return ''; }
+    public function supportsBillingAgreements(): bool { return true; }
+    public function charge(\\App\\Models\\Invoice $invoice, $total, \\App\\Models\\BillingAgreement $billingAgreement)
+    {
+        file_put_contents(%s, 'charged ' . $total . "\\n", FILE_APPEND);
+        \\App\\Helpers\\ExtensionHelper::addPayment($invoice, 'DrillPay', $total, transactionId: uniqid('drill-'));
+        return true;
+    }
+}
+"""
+
+
 def port():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
@@ -141,7 +173,7 @@ def maria(work):
 
 
 @contextlib.contextmanager
-def http_server(app, php, http_port, work):
+def http_server(app, php, http_port, work, closed=False):
     log = (work / ('http-' + str(http_port) + '.log')).open('wb')
     process = subprocess.Popen([php, '-S', '127.0.0.1:' + str(http_port), '-t', str(app / 'public'), str(app / 'public/index.php')], cwd=app, stdout=log, stderr=log, start_new_session=True, env=child_environment())
     try:
@@ -149,7 +181,9 @@ def http_server(app, php, http_port, work):
             try:
                 fixture_http().open('http://127.0.0.1:' + str(http_port) + '/login', timeout=1).read()
                 break
-            except Exception:
+            except Exception as error:
+                if closed and getattr(error, 'code', None) == 503:
+                    break
                 if process.poll() is not None:
                     raise RuntimeError('fixture HTTP process stopped')
                 time.sleep(.1)
@@ -391,6 +425,7 @@ class NativeDrill:
         self.bridge = app / 'extensions/Others/Backups/bridge.php'
         self.cli = [sys.executable, '-I', '-B', app / 'extensions/Others/Backups/runtime/cli.py',
                     '--app', app, '--private-root', self.private, '--bridge', self.bridge, '--php', self.php]
+        self.ledger = work / 'charges.txt'
         self.app_url = 'http://127.0.0.1:1'
         self.http_port = port()
         self.native_url = 'http://127.0.0.1:' + str(self.http_port)
@@ -400,7 +435,7 @@ class NativeDrill:
 
     def install(self, sock):
         sock = require_maria_socket_path(sock)
-        execute(['mariadb', '--no-defaults', '--socket=' + sock, '-uroot', '-e', "CREATE DATABASE paymenter_fixture; CREATE DATABASE paymenter_restore; CREATE USER 'paymenter_fixture_user'@'localhost' IDENTIFIED BY 'paymenter-fixture-password'; CREATE USER 'paymenter_fixture_user'@'127.0.0.1' IDENTIFIED BY 'paymenter-fixture-password'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'127.0.0.1'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_restore.* TO 'paymenter_fixture_user'@'localhost';"])
+        execute(['mariadb', '--no-defaults', '--socket=' + sock, '-uroot', '-e', "CREATE DATABASE paymenter_fixture; CREATE DATABASE paymenter_restore; CREATE DATABASE paymenter_again; CREATE USER 'paymenter_fixture_user'@'localhost' IDENTIFIED BY 'paymenter-fixture-password'; CREATE USER 'paymenter_fixture_user'@'127.0.0.1' IDENTIFIED BY 'paymenter-fixture-password'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON paymenter_fixture.* TO 'paymenter_fixture_user'@'127.0.0.1'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES,LOCK TABLES ON paymenter_restore.* TO 'paymenter_fixture_user'@'localhost'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES,LOCK TABLES ON paymenter_again.* TO 'paymenter_fixture_user'@'localhost';"])
         sys.path.insert(0, str(ROOT / 'tests/integration'))
         from database_visibility import check_visibility
         visibility = check_visibility(self.work, sock)
@@ -629,25 +664,11 @@ class NativeDrill:
         return results
 
     def check_schedules(self):
-        lock = self.work / 'scheduler.lock'
-        lock.touch(mode=0o600)
-        fakebin = self.work / 'fixture-bin'
-        fakebin.mkdir(mode=0o700)
-        cron = fakebin / 'crontab'
-        cron.write_text('#!/bin/sh\ncat <<\'CRON\'\n* * * * * flock -n ' + str(lock) + ' ' + self.php + ' ' + str(self.app / 'artisan') + ' schedule:run\nCRON\n')
-        cron.chmod(0o700)
-        systemctl = fakebin / 'systemctl'
-        systemctl.write_text('#!/bin/sh\nprintf \'[]\\n\'\n')
-        systemctl.chmod(0o700)
+        lock, fixture_bridge, execution_env = fixture_launcher(self.work / 'fixture-bin', self.app, self.php, self.bridge)
         execute([self.php, 'artisan', 'backups:guard'], cwd=self.app)
         execute([self.php, 'artisan', 'backups:config-set'], cwd=self.app, input=json.dumps({'job_lock_paths': json.dumps([str(lock)])}).encode())
-        # Adapter envelope instrumentation is confined to this fixture. The
-        # production bridge has no configurable crontab override.
-        fixture_bridge = self.work / 'fixture-bridge.php'
-        fixture_bridge.write_text(launcher_bridge_source(self.bridge, cron, systemctl))
         capture_cli = self.cli[:]
         capture_cli[capture_cli.index('--bridge') + 1] = fixture_bridge
-        execution_env = child_environment({'PATH': str(fakebin) + ':' + child_environment()['PATH']})
         if self.args.slow_step_delay:
             print('Fixture slow step: delaying schedule writes for ' + str(self.args.slow_step_delay) + ' seconds', file=sys.stderr, flush=True)
             time.sleep(self.args.slow_step_delay)
@@ -708,6 +729,10 @@ class NativeDrill:
             for _ in range(24):
                 output.write(os.urandom(1024**2))
         large_payload.chmod(0o600)
+        gateway = self.app / 'extensions/Gateways/DrillPay/DrillPay.php'
+        gateway.parent.mkdir()
+        gateway.write_text(DRILL_GATEWAY % json.dumps(str(self.ledger)))
+        execute([self.php, CHECKER, self.app, 'due-service'])
         large_payload_sha256 = hashlib.sha256(large_payload.read_bytes()).hexdigest()
         guarded_write(capture_cli, ['run', '--execute', '--mode', 'full-quiesced'], env=execution_env, timeout=300)
         runs = list((self.private / 'runs').glob('*/journal.json'))
@@ -728,52 +753,131 @@ class NativeDrill:
             raise RuntimeError('native manifest leaks SHOW GRANTS authentication hash')
 
     def encrypted_restore(self, run, sock, large_payload_sha256):
-        encrypted_restore = json.loads(execute([sys.executable, '-I', ROOT / 'tools/native_encrypted_restore.py',
-            '--work', self.work, '--php', self.php, '--run', run['run_id'],
-            '--gpg-writer', self.args.gpg_writer, '--gpg-reader', self.args.gpg_reader], timeout=600))
-        archive = pathlib.Path(encrypted_restore['restore_archive'])
-        payload = self.work / 'restored-payload'
-        payload.mkdir()
-        with tarfile.open(archive) as backup:
-            backup.extractall(payload)
-        restored = self.work / 'restored-app'
-        restored.mkdir()
-        with tarfile.open(payload / 'app.tar') as files:
-            files.extractall(restored)
-        if not (restored / 'artisan').exists():
-            # Preserve the artifact's documented root name when present.
-            candidates = list(restored.glob('*/artisan'))
-            if len(candidates) != 1:
-                raise RuntimeError('unexpected full app archive layout')
-            restored = candidates[0].parent
-        # Runtime contents are deliberately excluded from online captures.
-        # The archive must supply empty directories before Laravel can boot.
-        for relative in ('storage/logs', 'storage/framework/cache', 'storage/framework/cache/data',
-                         'storage/framework/sessions', 'storage/framework/views', 'storage/debugbar'):
-            directory = restored / relative
-            if not directory.is_dir() or any(path.is_file() for path in directory.rglob('*')):
-                raise RuntimeError('restored runtime directory is missing or not empty: ' + relative)
+        """Restore from only the three uploaded files and the recovery key, with the shipped command."""
+        uploaded = json.loads(execute([sys.executable, '-I', ROOT / 'tools/native_encrypted_restore.py',
+            '--work', self.work, '--php', self.php, '--run', run['run_id'], '--gpg-writer', self.args.gpg_writer], timeout=600))
+        tool = self.work / 'downloaded-tool'
+        tool.mkdir()
+        for name in ('restore.py', 'verify_recovery.py'):
+            shutil.copyfile(self.app / 'extensions/Others/Backups/runtime' / name, tool / name)
+        parent = self.work / 'restored'
+        parent.mkdir()
+        restored = parent / 'app'
+        sql = ['mariadb', '--no-defaults', '--socket=' + require_maria_socket_path(sock), '-uroot', '-N', '-e']
+        dump = ['mariadb-dump', '--no-defaults', '--socket=' + sock, '-uroot', '--skip-dump-date', '--skip-extended-insert']
+        environment = {'PATH': str(pathlib.Path(self.args.gpg_reader).resolve().parent) + ':' + child_environment()['PATH']}
+        def charges():
+            return self.ledger.read_text().count('charged') if self.ledger.exists() else 0
+        # The old shop charges the renewal after the backup, so the backup still has it as due.
+        # Its last step looks for updates, which fails without a network.
+        subprocess.run([self.php, 'artisan', 'app:cron-job'], cwd=self.app, capture_output=True, timeout=120, env=child_environment())
+        if charges() != 1:
+            raise RuntimeError('the live shop did not charge the due service once')
+        live = execute(dump + ['paymenter_fixture']), (self.app / '.env').read_bytes()
+        # The live shop's own database is refused, and the command asks again.
+        account = ['paymenter_fixture_user', 'paymenter-fixture-password']
+        answers = [json.loads(pathlib.Path(uploaded['recovery_key']).read_text())['secret'],
+                   sock, 'paymenter_fixture', *account, sock, 'paymenter_restore', *account]
+        said = subprocess.run([sys.executable, '-I', str(tool / 'restore.py'), uploaded['encrypted_backup'], '--to', str(restored), '--php', self.php],
+                              input='\n'.join(answers).encode() + b'\n', capture_output=True, timeout=300, env=child_environment(environment))
+        if said.returncode or b"paymenter_fixture isn't empty" not in said.stderr:
+            raise RuntimeError('restore command: ' + said.stdout.decode()[-2000:] + said.stderr.decode()[-2000:])
+        if live != (execute(dump + ['paymenter_fixture']), (self.app / '.env').read_bytes()):
+            raise RuntimeError('the restore changed the live shop')
         if hashlib.sha256((restored / 'isolated-restore-payload.bin').read_bytes()).hexdigest() != large_payload_sha256:
             raise RuntimeError('large encrypted restore payload differs')
-        execute(['mariadb', '--no-defaults', '--socket=' + require_maria_socket_path(sock), '-uroot', 'paymenter_restore'], input=(payload / 'database.sql').read_bytes())
-        restored_env = (restored / '.env').read_text().replace('DB_DATABASE=deliberately_unused_database', 'DB_DATABASE=paymenter_restore').replace('/paymenter_fixture?', '/paymenter_restore?')
-        if 'APP_KEY=' + self.app_key not in restored_env:
-            raise RuntimeError('APP_KEY not preserved in archive')
-        restored_port = port()
-        restored_env = restored_env.replace(self.app_url, 'http://127.0.0.1:' + str(restored_port))
-        (restored / '.env').write_text(restored_env)
-        restored_private = self.work / 'restored-private'
-        restored_private.mkdir(mode=0o700)
-        execute([self.php, CHECKER, restored, 'restore-prepare', 'http://127.0.0.1:' + str(restored_port), restored_private])
+        settings = parent / 'app.env'
+        if 'APP_KEY=' + self.app_key not in settings.read_text() or self.app_key in (restored / '.env').read_text():
+            raise RuntimeError('APP_KEY must be kept, and out of reach while the copy is closed')
+
+        # Work that is due: a waiting task, a renewal and Paymenter's daily run.
+        execute(sql + ["INSERT INTO paymenter_restore.jobs (queue,payload,attempts,available_at,created_at) VALUES ('default','{}',0,0,0)"])
+        contents, artisan = lambda: execute(dump + ['paymenter_restore']), [self.php, 'artisan']
+        def run(*commands):
+            for command in commands:
+                subprocess.run([self.php, *command], cwd=restored, capture_output=True, timeout=120, env=child_environment())
+            return contents()
+        sign_in = [CHECKER, restored, 'sign-in']
+        everything = ['artisan', 'app:cron-job'], ['artisan', 'schedule:run'], ['artisan', 'queue:work', '--force', '--stop-when-empty']
+        ordinary = ['artisan', 'schedule:run'], ['artisan', 'queue:work', '--once', '--sleep=0']
+        closed = contents()
+        if run(sign_in, *everything) != closed or charges() != 1:
+            raise RuntimeError('a closed copy did work')
+
+        # With its settings, the copy is still in maintenance mode: its cron job, worker and visitors wait.
+        settings.rename(restored / '.env')
         restored_results = json.loads(execute([self.php, CHECKER, restored, 'restore']))
-        status = execute([self.php, 'artisan', 'migrate:status'], cwd=restored)
-        if b'Pending' in status:
+        if b'Pending' in execute([*artisan, 'migrate:status'], cwd=restored):
             raise RuntimeError('restored native migration pending')
-        with http_server(restored, self.php, restored_port, self.work):
-            login = fixture_http().open('http://127.0.0.1:' + str(restored_port) + '/login', timeout=10).read()
-            if b'password' not in login.lower():
-                raise RuntimeError('restored native login missing')
-        return encrypted_restore, restored_results, archive
+        if run(*ordinary) != closed:
+            raise RuntimeError('an unopened copy did work')
+        self.check_private_link(restored, said.stdout.decode())
+        # Signing in queues a real email. Nothing sends it until the copy is open, and --next counts it.
+        def queued():
+            return execute(sql + ["SELECT IFNULL(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')),'') FROM paymenter_restore.jobs ORDER BY id"]).decode().splitlines()
+        def said_next():
+            return execute([sys.executable, '-I', tool / 'restore.py', '--next', restored, '--php', self.php]).decode()
+        if queued() != [''] or 'Queued tasks: 1 (1 without a name)' not in said_next() or 'to bill, suspend or end: 1' not in said_next():
+            raise RuntimeError('restore.py --next does not say what is due: ' + said_next())
+        signed_in = run(sign_in)
+        waiting = queued()
+        if not any(name.endswith('Mail') for name in waiting):
+            raise RuntimeError('signing in queued no email, so the next check proves nothing: ' + str(waiting))
+        if run(*ordinary) != signed_in or queued() != waiting:
+            raise RuntimeError('the unopened copy did work after a sign-in')
+        if f'Queued tasks: {len(waiting)} (' not in said_next() or contents() != signed_in:
+            raise RuntimeError('restore.py --next missed the email or changed the copy: ' + said_next())
+        # The danger is real: Paymenter's daily run would charge the renewal again.
+        run(['artisan', 'app:cron-job'])
+        if charges() != 2:
+            raise RuntimeError('a forgotten renewal was not charged again, so the next check proves nothing')
+        if 'Newest invoice: none' in said_next() or 'Newest payment: none' in said_next():
+            raise RuntimeError('restore.py --next does not see the newest records: ' + said_next())
+        self.ledger.write_text('charged 10\n')
+        execute(sql[:-2] + ['paymenter_restore'], input=closed)
+        # Once the renewal is accounted for, the opened shop does its other work and never charges it again.
+        execute([self.php, CHECKER, restored, 'account-for-renewal'])
+        execute([*artisan, 'up'], cwd=restored)
+        before = contents()
+        if run(*everything) == before or execute(sql + ['SELECT COUNT(*) FROM paymenter_restore.jobs']).strip() != b'0':
+            raise RuntimeError('the opened shop did no work')
+        if charges() != 1:
+            raise RuntimeError('a renewal that was accounted for was charged again')
+        self.second_restore(tool / 'restore.py', restored, account, sock)
+        return uploaded, restored_results, uploaded['original_checkpoint_sha256']
+
+    def check_private_link(self, restored, said):
+        """Maintenance mode turns everyone away, except whoever has the link the command printed."""
+        link = next(line for line in said.splitlines() if line.startswith('   ' + self.native_url + '/')).strip()
+        local = 'http://127.0.0.1:' + str(port())
+        jar = urllib.request.HTTPCookieProcessor()
+        owner = urllib.request.build_opener(urllib.request.ProxyHandler({}), jar, NoRedirect())
+        def status(opener, address, **options):
+            try:
+                return opener.open(urllib.request.Request(address, **options), timeout=20).status
+            except urllib.error.HTTPError as error:
+                return error.code
+        with http_server(restored, self.php, int(local.rsplit(':', 1)[1]), self.work, closed=True):
+            if [status(fixture_http(), local + '/login'), status(fixture_http(), local + '/webhook', data=b'{}')] != [503, 503]:
+                raise RuntimeError('the unopened copy answered visitors')
+            if status(owner, link.replace(self.native_url, local)) != 302 or status(owner, local + '/login') != 200:
+                raise RuntimeError('the private link does not get past maintenance mode')
+
+    def second_restore(self, tool, shop, account, sock):
+        """The restored shop backs itself up like any other, and that backup restores too."""
+        private, bridge = shop.with_name('app-backups-private'), shop / 'extensions/Others/Backups/bridge.php'
+        _, seen, environment = fixture_launcher(self.work / 'second-bin', shop, self.php, bridge)
+        cli = [sys.executable, '-I', '-B', shop / 'extensions/Others/Backups/runtime/cli.py',
+               '--app', shop, '--private-root', private, '--bridge', seen, '--php', self.php]
+        execute([self.php, 'artisan', 'backups:guard'], cwd=shop)
+        execute(cli + ['tick', '--execute', '--scheduled'], env=environment)
+        guarded_write(cli, ['run', '--execute', '--mode', 'full-quiesced'], env=environment, timeout=300)
+        backup, = (private / 'backups').glob('*.tar.gz')
+        again = shop.with_name('again')
+        execute([sys.executable, '-I', tool, backup, '--to', again, '--php', self.php],
+                input='\n'.join([sock, 'paymenter_again', *account]).encode() + b'\n', timeout=300)
+        again.with_name('again.env').rename(again / '.env')
+        execute([self.php, CHECKER, again, 'restore'])
 
 
 def main():
@@ -856,7 +960,7 @@ def main():
             with step('Export and manifest checks'):
                 drill.check_export(run)
             with step('Encrypted restore'):
-                encrypted_restore, restored_results, archive = drill.encrypted_restore(run, sock, payload_digest)
+                encrypted_restore, restored_results, archive_sha256 = drill.encrypted_restore(run, sock, payload_digest)
                 if hashes(app) != original:
                     raise RuntimeError('native source changed during capture')
                 if (work / 'forbidden-config-cache.php').exists() or (work / 'forbidden-routes-cache.php').exists():
@@ -864,7 +968,7 @@ def main():
             result = {
                 'hostile_parent_environment_ignored': True, 'database_visibility': visibility,
                 'adapter_checks': results, 'open_basedir': open_basedir_results, 'restore': restored_results,
-                'encrypted_restore': encrypted_restore, 'full_artifact_sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+                'encrypted_restore': encrypted_restore, 'full_artifact_sha256': archive_sha256,
                 'release_sha256': release_sha256, 'native_login': True, 'native_migrations': 'no pending',
                 'native_source_unchanged': True, 'admin_contracts': contracts,
             }

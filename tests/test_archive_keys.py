@@ -575,7 +575,7 @@ namespace {
         'installation_uuid'=>'11111111-2222-4333-8444-555555555555'];
     $response = $controller(new \Illuminate\Http\Request(true,$fp));
     $result['attachment'] = ['status'=>$response->status,'headers'=>$response->headers->values,'has-secret'=>str_contains($response->content,'fixture secret'),
-        'has-params'=>str_contains($response->content,'600000'),'has-instructions'=>str_contains($response->content,'verify_recovery.py')];
+        'has-params'=>str_contains($response->content,'600000'),'has-instructions'=>str_contains($response->content,'restore.py')];
     \Symfony\Component\Process\Process::$success = false;
     $failed = $controller(new \Illuminate\Http\Request(true,$fp));
     $result['failed'] = ['status'=>$failed->status,'body'=>$failed->content,'headers'=>$failed->headers->values];

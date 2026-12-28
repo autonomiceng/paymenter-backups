@@ -152,7 +152,7 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 
 - The S3 format is `openpgp-symmetric-aes256-seipd-v1`: GnuPG symmetric AES256 with
   MDC, salted iterated S2K (mode 3, SHA256, count 65011712), no compression.
-  [RECOVERY.md](RECOVERY.md) has the decryption steps.
+  `runtime/restore.py` decrypts it without the old server; see [RECOVERY.md](RECOVERY.md).
 - GnuPG runs with its own private home and gets secrets over pipes. It never touches
   personal GnuPG state and stops only the agent it started.
 - Decryption succeeds only with exit 0, `DECRYPTION_INFO` for AES256 with MDC,

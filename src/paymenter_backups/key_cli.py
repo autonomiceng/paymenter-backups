@@ -13,10 +13,8 @@ COMMANDS = frozenset(('encryption-key', 'recovery-key', 'credentials-rewrap'))
 INSTRUCTIONS = (
     'Save this key outside this server. Keep earlier keys for earlier S3 copies. '
     'Download RUN.tar.gz.gpg, RUN.recovery.json.gpg and RUN.manifest.json. '
-    'In a private scratch directory, check ciphertext sizes and hashes, decrypt both '
-    'encrypted objects using GnuPG into .partial files, and require successful completion. '
-    'Use the shipped verify_recovery.py to verify the complete plaintext archive before '
-    'extraction, then follow docs/RECOVERY.md for the isolated database/application restore. '
+    'Then follow https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md: '
+    'restore.py asks for this key, checks the three files and makes a closed copy of the site. '
     'The original server, APP_KEY and credential file are not needed to decrypt these S3 copies.'
 )
 

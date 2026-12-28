@@ -715,5 +715,5 @@ def export(state, run_id, target):
             raise BackupError("archive-changed-during-export")
     os.chmod(target / "backup.tar.gz", 0o600)
     atomic_json(target / "manifest.json", manifest)
-    (target / "RESTORE.txt").write_text("Verify SHA256 in manifest.json. Extract outer backup.tar.gz, then app.tar into a new private application path. Import database.sql with matching MariaDB client. Preserve APP_KEY and Passport keys. Consult project docs/RECOVERY.md before starting cron, queues, webhooks or providers. Re-enter S3 credentials; this kit excludes them. New host needs a new installation UUID.\n")
+    (target / "RESTORE.txt").write_text("Follow https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md\nIts command, restore.py, checks backup.tar.gz and makes a closed copy of the site. S3 keys and recovery keys are not in this kit.\n")
     return {"run_id": run_id, "export_path": str(target), "verified": True}

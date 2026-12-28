@@ -1,13 +1,156 @@
-# Recovery and restore
+# Restore and recovery
 
-These archives contain private customer data, `.env` with DB credentials and
-APP_KEY, and Passport signing keys. Keep artifacts owner-private. Local archives,
-admin downloads and ordinary recovery exports remain plaintext. New encrypted S3
-copies protect both the archive and the full recovery manifest; their public
-descriptor exposes transport metadata only. S3 credential
-files live outside the app and are excluded from every archive and recovery kit.
-APP_KEY encryption protects a separately leaked credential file; a compromised
-application UID can read APP_KEY and has access to the credentials.
+- [Restore a backup](#restore-a-backup): get the shop back, on this server or a new one.
+- [Recovery keys](#recovery-keys-and-encrypted-s3-copies) and [stopped backups](#recover-a-stopped-backup).
+
+Keep these outside the server, because this page can't help without them: the link to this
+page, the recovery key, and your own login to the S3 provider. The S3 keys saved in
+Paymenter are lost with the server. Also note your installation ID (in Help, under Command line)
+and now and then the ID of your newest full backup (under its Details). Names in the bucket are a
+time in UTC and don't say which backups are full.
+
+A backup holds customer data, `.env` with its passwords and APP_KEY, and the Passport keys.
+Backups on the server, downloads and exports aren't encrypted. Keep them private.
+
+## Restore a backup
+
+`restore.py` turns a backup into a **closed copy** in a new folder and an empty database. It
+never changes the old shop and doesn't need it. The copy's `.env` has no database, app key or
+passwords, so nothing that runs in the copy can charge, renew or email anyone. You open it
+yourself, once you have accounted for everything that happened after the backup.
+
+### 1. Get the files
+
+| | Where the backup is |
+|---|---|
+| The admin area works | **Download** on the backup. Or use the file in the backup folder, as below. |
+| The shop is down | The backup folder, by default `/srv/paymenter-backups-private/backups` for a shop in `/srv/paymenter`: `RUN.tar.gz` and `RUN.manifest.json`. |
+| The server is lost | Your bucket, under `FOLDER/INSTALLATION-ID/`. Get all three files of one backup: `RUN.tar.gz.gpg`, `RUN.recovery.json.gpg` and `RUN.manifest.json`. |
+
+You need a **full** backup: a database backup has no Paymenter files. If a newer database
+backup exists, get it too. Keep each `.manifest.json` beside its backup, so the command can
+check the whole file. A backup uploaded without encryption is a plain `.tar.gz`.
+
+The command is in the extension, at `extensions/Others/Backups/runtime/restore.py`. Without the
+old server, download it with its helper into one folder:
+
+```sh
+curl -fL --remote-name-all https://raw.githubusercontent.com/autonomiceng/paymenter-backups/main/extension/Backups/runtime/{restore,verify_recovery}.py
+```
+
+The server needs Python 3.10 or newer, the PHP version the shop ran on, GNU tar, the MariaDB
+client, and GnuPG for encrypted backups. Use a database server of the same kind and version
+or newer.
+
+### 2. Make the copy
+
+1. If this server sets `DB_` values, APP_KEY, or the cache, session or queue driver outside
+   `.env`, for PHP-FPM, a service or a container, remove them for the copy. They win over the
+   copy's `.env`, even while it's closed.
+2. As root, make a folder for the site's user, outside every website. For a user `paymenter`:
+   `install -d -o paymenter -g paymenter /srv/paymenter-copy`
+3. Create an empty database, and a user with all rights on that database and no other.
+4. If a cron job or queue worker already uses the new folder, stop it.
+5. As the site's user, run:
+
+```sh
+python3 -I restore.py RUN.tar.gz --to /srv/paymenter-copy/app
+```
+
+Add `--database NEWER.tar.gz` to take the database from a newer database backup. The command
+compares the database updates in the two, and refuses if Paymenter or an extension was updated in
+between: old files don't fit a newer database. It says what to use instead. It can't notice an update
+that changed no database table, or a new APP_KEY. And files uploaded after the full backup aren't in
+the copy, even when the newer database lists them.
+
+Name the `.tar.gz.gpg` file for a backup from S3; the command asks for its recovery key. Add
+`--php /path/to/php` if `php` isn't the shop's version.
+
+The command checks every byte first and stops if anything is damaged, incomplete or doesn't
+belong together. It refuses a used folder, a folder inside a website, and a database that isn't
+empty. If it stops, run it again. Use another empty database if the import had begun. Only if it's
+killed does a private folder, `.app.restoring`, stay beside the copy until the next run.
+
+At the end it shows the newest order, invoice, payment and cancellation in the copy. Check there that
+it's the right backup. There is no preview, because a sign-in already queues an email. To see the
+pages, make a second copy with its own database for that, and delete it afterwards.
+
+### 3. Make it the shop
+
+The copy starts in Paymenter's own maintenance mode, and only you end it. That holds visitors,
+payment notifications, the usual cron job and queue worker, and backups. It doesn't hold a cron
+job that calls `app:cron-job`, or a worker started with `--force`, so start neither before step 6.
+The command prints these steps with your paths.
+
+1. **Stop the old shop everywhere:** its cron job, its queue worker and its website
+   (`php artisan down`).
+2. **Give the copy its settings:**
+   `mv /srv/paymenter-copy/app.env /srv/paymenter-copy/app/.env`. Only the site's user can read
+   this file, so PHP must run as that user.
+3. **Point the shop's web address** at `/srv/paymenter-copy/app/public`.
+4. **Sign in with the private link** the command printed. It gets only you past maintenance
+   mode. In Backups, Settings, under Folders, the data folder must be
+   `/srv/paymenter-copy/app-backups-private`. Once Backups is set up, Folders is inside Advanced. If
+   it's another folder, the web server still gives the shop its old database: stop.
+5. **[Account for what came later](#account-for-what-came-later).**
+6. **End maintenance mode:** `php artisan up` in the new folder. Then start one cron job and one
+   queue worker there, as in
+   [Paymenter's installation guide](https://paymenter.org/docs/installation/install). Write both new. The
+   old lines and services run the old shop, or load its settings. The Backups page later suggests
+   lines with its [lock files](INSTALL.md#scheduler-and-job-locks).
+7. **Check** in the admin area that the cron job ran. Then set up Backups again: its schedules
+   and S3 uploads are off and it has a new data folder and installation ID. For encrypted
+   uploads, create a new recovery key and save it. Keep the old one for the old backups.
+
+### Account for what came later
+
+**Keep the shop closed, with no cron job or queue worker, until you have accounted for every order,
+payment, refund, cancellation and renewal since shortly before the copy ends. Compare each with the
+copy first, and add only what is missing. If you can't, leave it closed and ask for help.**
+
+The copy doesn't know what happened after it ends. Once it runs, it can charge a customer again, bill a
+service they cancelled, or suspend one they paid for.
+
+If the old shop's database still opens, it's the best place to look. Otherwise:
+
+| Compare | Where the truth is |
+|---|---|
+| Payments and refunds | Your payment provider. Match the transaction ID and the amount: one from just before the copy ends may be in it already. |
+| Domains: registrations, renewals and transfers | Your registrar |
+| Services set up, suspended or ended | The servers they run on |
+| Orders, new customers and invoices | The emails the shop sent. Compare the newest invoice number too: the copy counts on from its own, and can give a new invoice a number a customer already has. |
+| Cancellations, automatic payment turned off, account credit | No provider knows about these. Look in your emails, including those about tickets. If you have no record, ask the customer before their service is due. |
+
+**Adding what is missing can bill or email someone too.** In Paymenter, a new order makes an invoice, and
+a payment can renew a service or make an extension send its request, such as a domain registration. So
+don't enter anything unless you know what it sets off, and don't press a button that charges, refunds or
+registers. The payment provider or registrar can tell you what happened. For how to add it, ask the
+extension's maker or the Paymenter community.
+
+Look once more before you open the shop. This only reads the copy, and lists what runs next:
+
+```sh
+python3 -I restore.py --next /srv/paymenter-copy/app
+```
+
+Emails from your own sign-in and changes are in that list too. A task's name doesn't say which customer
+it's for, or whether the old shop already did it. If you can't tell, leave the worker off and ask.
+Extensions can keep more work of their own: look at their pages in the admin area.
+
+### What a restore leaves out
+
+- Logs, cache and sessions. Everyone signs in again.
+- Uploads and invoice PDFs that changed during the backup. The command lists them.
+- Redis. The copy keeps cache, sessions and the queue in files and the database. A worker
+  started as `queue:work redis` would still take the old shop's tasks.
+- Cron jobs, web server settings and anything else outside Paymenter's folder and database.
+- Database routines, events, views and triggers. A backup refuses to run when it sees any.
+
+Restore only backups your own shop made. The command finds damage, not bad intent: a backup is
+your site's code, and it runs.
+
+Practise once before you need it: follow parts 1 and 2. Then delete the copy, `app.env`,
+`app-backups-private` and the database.
 
 ## Recovery keys and encrypted S3 copies
 
@@ -51,7 +194,7 @@ and refuses overwrite. The admin download uses a five-minute signed link, checks
 extension-edit permission and records secret-free audit evidence before release;
 the attachment uses no-store and no-referrer headers.
 Both `export` and `recovery-key export` need the live Paymenter database.
-If the database is down, follow [step 2 under Full restore](#full-restore-into-an-isolated-new-hostpath) in RECOVERY.md.
+If the database is down, copy the backup from the backup folder.
 Both commands check current native document
 roots through the cold PHP/PDO bridge and refuse if those boundaries cannot be
 read or validated, even when a cached private policy exists. They need no dump
@@ -77,83 +220,13 @@ format does not change when current settings change. Unknown formats refuse.
 Missing retired keys preserve the affected copy and never imply that S3 objects
 are missing. Encryption failures never fall back to plaintext uploads.
 
-## Encrypted recovery on a fresh machine
+`restore.py` checks the public descriptor and both encrypted files, accepts a decryption only
+with `DECRYPTION_INFO` for AES256 with MDC, `DECRYPTION_OKAY` and a complete end, and then checks
+the archive against the decrypted recovery document. GnuPG can write most of a file before it
+finds damage, so never use output from a decryption that failed. `verify_recovery.py --help`
+shows the same checks for files you decrypt yourself.
 
-This procedure needs only the three downloaded objects, the separately saved
-recovery-key attachment, GnuPG, Python 3.10+ and the standalone
-`Backups/runtime/verify_recovery.py` from the extension ZIP. It needs no running
-Paymenter, original private root, APP_KEY, installation adoption or S3 SDK.
-Use your provider's ordinary download tools to obtain all three objects.
-
-Create scratch storage outside every served directory and keep the recovery
-secret in your password manager, separate from the downloaded ciphertext:
-
-```sh
-umask 077
-mkdir restore-private
-cd restore-private
-mkdir gpg-home
-```
-
-Copy the three objects and verifier here. First check bounded descriptor schema,
-exact object names and ciphertext sizes/hashes. This transport check treats the
-descriptor as untrusted:
-
-```sh
-python3 -I verify_recovery.py \
-  --descriptor RUN.manifest.json \
-  --archive-ciphertext RUN.tar.gz.gpg \
-  --recovery-ciphertext RUN.recovery.json.gpg
-```
-
-Enter the separately saved secret at GnuPG's prompt. Never put it in a command
-argument or environment variable. Decrypt to partial files, checking each
-command's successful exit before renaming:
-
-```sh
-gpg --no-options --homedir "$PWD/gpg-home" --rfc4880 \
-  --no-symkey-cache --pinentry-mode loopback --status-fd 3 \
-  --output recovery.json.partial --decrypt RUN.recovery.json.gpg \
-  3>recovery.status && mv -n recovery.json.partial recovery.json
-
-gpg --no-options --homedir "$PWD/gpg-home" --rfc4880 \
-  --no-symkey-cache --pinentry-mode loopback --status-fd 3 \
-  --output backup.tar.gz.partial --decrypt RUN.tar.gz.gpg \
-  3>archive.status && mv -n backup.tar.gz.partial backup.tar.gz
-```
-
-Require `DECRYPTION_INFO 2 9 0` (or the GnuPG version's equivalent omission of
-the zero AEAD field), `DECRYPTION_OKAY` and completed decryption in both status
-files, with no integrity/decryption failure. Reject AEAD, missing MDC or other
-algorithms. Never use `--ignore-mdc-error`. GnuPG can emit most plaintext before
-detecting a damaged final MDC: do not extract partial output or pipe decryption
-directly into tar. Delete failed partial outputs before retrying.
-
-After the recovery-document command succeeds, you can check its bindings before
-decrypting the larger archive by adding `--recovery recovery.json` to the
-transport-check command. This checks the recorded installation, run, key and
-provider scope against the descriptor and archive ciphertext.
-
-Then cross-check the decrypted recovery bindings and fully verify the plaintext
-archive SHA256/size, gzip trailer, tar layout, embedded manifest and every
-payload hash:
-
-```sh
-python3 -I verify_recovery.py \
-  --descriptor RUN.manifest.json \
-  --archive-ciphertext RUN.tar.gz.gpg \
-  --recovery-ciphertext RUN.recovery.json.gpg \
-  --recovery recovery.json --archive backup.tar.gz
-```
-
-The verifier checks content; successful GnuPG completion and the pinned-profile
-status checks establish the preceding decryption proof. Proceed with the
-isolated restore steps below only after both succeed. Preserve the original
-APP_KEY and Passport keys within a full archive, disable copied schedules, and
-assign the restored installation a new UUID. A database-only artifact supplies
-SQL, not application files. Remove private scratch plaintext when finished;
-terminate only the scratch home's agent if cleanup is needed:
-`gpgconf --homedir "$PWD/gpg-home" --kill gpg-agent`.
+## Local and S3 copies
 
 Each backup tracks its local and S3 copies independently. Expiring a local copy
 does not expire its S3 copy. Use **Get from S3** on the page, or `retrieve ID
@@ -174,6 +247,8 @@ copies rather than treating them as deleted or blocking unrelated retention.
 
 Fully deleted historical records remain unchanged and do not cause provider
 calls.
+
+## Recover a stopped backup
 
 The engine records capture, service recovery, local completion and remote
 delivery independently. A delivery error does not imply the site is down.
@@ -219,143 +294,3 @@ python3 -I /path/to/Backups/runtime/cli.py --app /srv/paymenter \
 Acknowledgement records operator UID/time, touches no app files and unblocks
 future admission for that journal. It does not claim artifact completion.
 Failed payloads and journals remain for investigation and quota accounting.
-
-## Full restore into an isolated new host/path
-
-1. Isolate the destination before importing data or booting the application.
-   Block outbound network access, capture or disable mail, omit scheduler
-   entries, stop queue workers and prevent webhook delivery independently.
-   Keep these controls in place throughout the drill.
-   Preserve the destination's pre-restore files and DB. Do not overwrite the
-   only working copy. Confirm this is a full-quiesced artifact; database-online
-   artifacts contain only SQL and cannot supply an atomic app/files restore.
-2. Verify a local backup and show its manifest.
-   Find the backup ID under More actions → Details. If the site is down,
-   use `overview --offline` to find the ID.
-   If the database is down, copy `RUN-ID.tar.gz` and `RUN-ID.manifest.json`
-   from the backup folder to private storage. With the original private
-   state, run `verify RUN-ID --show` offline. Keep that output with any browser
-   download as well. For a recovery kit, independently validate the archive
-   SHA256 and size from manifest.json.
-   The manifest inside the archive lacks the outer archive checksum.
-   An archive downloaded from the admin page arrives only when its streamed
-   bytes matched the recorded SHA-256; an interrupted download is incomplete
-   and must not be used. Check its size and SHA-256 against the backup's
-   manifest before restoring.
-   Verification reads all gzip bytes including CRC/trailer and every payload
-   hash. For a recognized plaintext remote copy fetch its full manifest and
-   archive; for an encrypted copy complete the fresh-machine decryption and
-   verifier procedure above first. Do not use ETag as SHA256.
-3. Extract outer tar.gz into a private scratch directory. It contains
-   `database.sql`, `app.tar` for full mode, and embedded `manifest.json`. Extract
-   app.tar into a new application path with GNU tar ACL/xattr/numeric-owner
-   support. Preserve symlinks, `.env`, APP_KEY, Passport keys, native storage,
-   extensions and the complete upstream release. Set ownership to the new
-   application UID; never serve raw outer extraction directories over HTTP.
-   New online full backups omit the contents of `storage/logs`,
-   `storage/framework/cache`, `storage/framework/sessions`,
-   `storage/framework/views` and `storage/debugbar`, as listed in the manifest.
-   Empty writable directories (also `storage/framework/cache/data`) are already
-   in app.tar. Laravel rebuilds runtime data; users sign in again. Durable files
-   under `storage/app`, keys, configuration and extension code remain included.
-   Included uploads and invoice PDFs are copied live. Directory changes from
-   new uploads do not discard the backup. A file change or removal gets one
-   extra app-copy pass without another SQL dump. Check manifest `unstable_paths`:
-   these files were still changing or disappearing in the last pass, so their
-   copies may be incomplete or absent. New uploads may also be absent. Regenerate
-   invoice PDFs from the restored database and recover needed attachments from
-   another copy. Code, configuration, keys, extensions and tar read errors remain
-   strict; this allowance only covers exact change/removal warnings under
-   `storage/app`.
-4. Create an isolated database and import database.sql using a matching MariaDB
-   client. Recent MariaDB sandbox-mode comment lines can fail with older MariaDB
-   or MySQL clients. This engine refuses visible routines, events, views,
-   triggers and non-InnoDB tables. Visible-zero under limited current-user
-   grants does not establish that hidden objects do not exist. Routines/events
-   are not exported. Definer migration is outside this supported restore.
-   Native database TLS configuration is presently unsupported and refuses
-   capture explicitly; use a supported host/socket fixture for this restore
-   drill, and configure any restored host TLS deliberately.
-5. Before first boot, record invoice balances, provider references, job rows,
-   mail counts and each installed extension's pending work. Use the deployment
-   runbook to identify the records. Keep the restored APP_KEY for encrypted
-   settings and user MFA values, and retain Passport keys. Set the isolated
-   database, APP_URL and local mail, queue and cache endpoints. Use only TEST
-   provider identities and detach the copied webhook identity. Update the
-   native global `app_url`, which overrides the environment value.
-6. Prepare the document-root symlink to app/public and the PHP runtime.
-   Separately record the original values of every
-   setting you change below. Keep this record apart from the step 5 checks.
-   Set `full_schedule` and `database_schedule` to `off`, `keep_local` to true
-   and `upload_s3` to false.
-   Point `private_root` and `local_path` at
-   new private directories outside web roots. Correct any copied lock path
-   overrides. The archive excludes host configuration, cron, Redis, remote
-   object storage and provider state.
-   Before starting the site, list absolute links from the restored app folder
-   with `find . -type l -lname '/*' -printf '%p -> %l\n'`. Replace links to the
-   old location with links to their restored targets. For Laravel's
-   `public/storage`, remove the old symlink, run `php artisan config:clear`
-   to drop the configuration cache copied from the old host, then run
-   `php artisan storage:link` in the isolated app.
-7. Boot in isolation, clear application, configuration and route caches, and
-   check database contents, decryption, key loading, pending migrations and
-   native login. Run the Backups CLI `init` for a new installation UUID.
-   Sharing the old UUID would share the retention prefix. Adopt the old
-   identity only after fully decommissioning its former installation.
-8. Leave the restored database in place. Do not move, delete or edit queued
-   jobs or any extension's work records. Paymenter and its extensions can keep
-   pending work outside the job queue, such as payment attempts, renewals,
-   refunds, notices and registrar requests, and a scheduler or worker can act
-   on those records even while the related feature is turned off. The backup
-   cannot tell whether a provider already completed an action, and a restored
-   record of a pending send never authorizes a resend.
-9. Confirm that both schedules are off and backups will stay local.
-   Complete launcher discovery and confirm no jobs or schema
-   changes can run. Only then set `no_concurrent_ddl_acknowledged=true`.
-   Run `run --execute --mode database-online` and `verify RUN-ID` locally.
-   The default full capture requires a discoverable scheduler. Keep the
-   scheduler absent during this check. Compare the recorded values from
-   step 5. Any unexpected change or send fails the drill.
-   The drill ends here. Keep the test host isolated.
-
-Returning a restored installation to service
-
-1. Keep workers, the scheduler and provider traffic stopped. Record the
-   provider outcome for each pending action from step 5. Use the owning
-   application's recovery procedure to reconcile completed actions and verify
-   they cannot run again. If an outcome is unknown or a replay cannot be
-   prevented, keep jobs stopped and stop here.
-2. Hand off, keeping workers and the scheduler stopped until the end of this
-   step:
-   - Restore production identities and settings, including the cache
-     endpoint, keeping the restored, reconciled database as the production
-     database connection. Leave production routing pointed away for now.
-   - Clear cached configuration (`php artisan config:clear`, or rebuild it
-     with `config:cache`) and restart PHP-FPM, so every process reads the
-     production settings, not the drill's.
-   - Put the site in maintenance mode (`php artisan down`), so the marker
-     lands in the production maintenance store, then restore production
-     routing.
-   - Ask the server the app actually reaches which one it is, whatever mix of
-     `DB_URL`, socket and host settings is in place:
-     `php artisan tinker --execute="dump(DB::selectOne('select @@hostname h, @@port p, @@socket s, database() d'))"`.
-     The values must be the restored instance's, not the original's.
-   - Only then leave maintenance mode (`php artisan up`) and confirm a
-     normal page loads. While maintenance persists the scheduler
-     dispatches no Backups work, so step 3 cannot complete.
-   - Allow provider traffic and start the workers and the scheduler.
-3. Commission Backups as in
-   [installation readiness](INSTALL.md#installation-readiness-and-installer-handoff),
-   using the settings recorded in step 6. An encrypted S3 installation first
-   imports and acknowledges its
-   [recovery key](#recovery-keys-and-encrypted-s3-copies).
-
-Resuming restored work or live billing was not proved.
-
-Full mode preserves safe pre-existing maintenance files in the archive; restore
-may therefore remain in maintenance intentionally. New full captures keep the site online and create no maintenance markers.
-Historical full runs excluded only their newly created markers and declared those paths. No automatic restore
-command mutates a destination app or database. The documented restore drill
-and CI fixture use disposable applications; real hosts and S3 providers
-remain deployment work.
