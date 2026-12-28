@@ -192,20 +192,4 @@ trait BuildsReadiness
     {
         return $this->blockers('full-quiesced') !== [] && $this->blockers('database-online') !== [];
     }
-
-    /**
-     * A backup type's display state, and why it waits: the engine's first
-     * wait item, worded once for Checks and Create backup.
-     */
-    private function typeState(string $mode): array
-    {
-        $readiness = $this->readiness($mode);
-        $wait = array_values(array_filter($readiness['items'], static fn ($item) => in_array($item['code'], self::TRANSIENT, true)))[0]['code'] ?? null;
-        $state = match (true) {
-            $this->blockers($mode) === [] => $readiness['state'] === 'waiting' ? 'waiting' : 'ready',
-            $readiness['state'] === 'needs-recovery' && $this->initialized() => 'needs-recovery',
-            default => 'needs-setup',
-        };
-        return ['state' => $state, 'wait' => $wait === null ? null : Codes::error($wait)];
-    }
 }

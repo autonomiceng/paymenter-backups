@@ -408,14 +408,17 @@ def set_aside(state, record, wait=5):
             except OSError:
                 refuse('record-read-failed', 'The server could not read the file. Check its disk, then run this again.')
             try:
-                item = json.loads(payload)
+                item = json.loads(payload.decode())  # As read_json does: loads() would accept more than UTF-8.
             except (ValueError, RecursionError):
                 item = None
             if belongs(state, item, family, identifier) and IDENTIFIER.fullmatch(identifier):
                 refuse('record-readable', 'Nothing was moved, because this record can be read. Reload the Backups page.')
             folder = state.root / 'set-aside'
             directory(folder, create=True)
-            target = folder / f'{family}-{identifier[:100]}-{time.time_ns()}.json'
+            sync(state.root)
+            # File systems limit a name by its bytes.
+            name = os.fsencode(identifier)[:100].decode(errors='ignore')
+            target = folder / f'{family}-{name}-{time.time_ns()}.json'
             move(path, target)
     except BackupError as error:
         if error.code == 'private-state-permissions':

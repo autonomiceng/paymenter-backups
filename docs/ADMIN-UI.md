@@ -44,6 +44,11 @@ engine's readiness items and never rebuilds policy. Waiting states (the billing 
 busy job lock, another task) and missing S3 key or encryption setup never block a backup
 on this server; uploads wait instead. Server checks stay closed while everything passes.
 
+Create backup opens on a type that can run when possible. Both types can be selected.
+The choice shows either the contents, destination, start time and any copies cleanup may
+delete, or one warning with the reason and a link to setup. A blocked type has no submit
+button. Submission checks readiness again.
+
 A row offers Restore steps and at most one button for what the backup needs now: Get from
 S3, Upload to S3 or Verify. Everything else, Download included, is in its menu.
 

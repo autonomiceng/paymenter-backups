@@ -541,30 +541,37 @@ if ($mode === 'upload') {
         $record->settings()->where('key', 'python')->update(['value' => $configuredPython]);
     }
 
-    // Create backup dialog: a type that can't run is off and says why.
-    $dialogState = function () use ($page) {
-        $dialog = Livewire\Livewire::test($page);
-        $dialog->call('mountAction', 'createBackup');
+    // Only the chosen type can explain a refusal or offer to queue a backup.
+    $dialogState = function ($dialog) {
         $instance = $dialog->instance();
         $schema = (new ReflectionMethod($instance, 'getMountedActionSchema'))->invoke($instance);
-        $state = ['submit' => (bool) $instance->getMountedAction()->getModalSubmitAction()];
+        $state = ['submit' => (bool) $instance->getMountedAction()->getModalSubmitAction(), 'warnings' => [], 'facts' => []];
         foreach ($schema->getFlatComponents() as $component) {
-            if (!$component instanceof Filament\Forms\Components\Radio) { continue; }
-            $state['why'] = array_map(static fn ($why) => html_entity_decode(strip_tags((string) $why), ENT_QUOTES), $component->getDescriptions());
-            $state['selected'] = $component->getState();
-            $state['disabled'] = array_values(array_filter(array_keys($component->getOptions()), static fn ($value) => $component->isOptionDisabled($value, '')));
+            if ($component instanceof Filament\Forms\Components\Radio) { $state['selected'] = $component->getState(); }
+            if ($component instanceof Filament\Schemas\Components\Callout) { $state['warnings'][] = $component->getDescription(); }
+            if ($component instanceof Filament\Infolists\Components\TextEntry) { $state['facts'][$component->getName()] = $component->getState(); }
         }
         return $state;
     };
     $ddl = $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->value('value');
     try {
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => '0']);
-        $blocked = $dialogState();
-        check(!$blocked['submit'] && $blocked['disabled'] === ['full-quiesced', 'database-online']
-            && str_contains($blocked['why']['database-online'], 'Confirm updates don\'t run during backups'), 'blocked dialog offers submit or hides why: ' . json_encode($blocked));
+        $blocked = $dialogState(Livewire\Livewire::test($page)->call('mountAction', 'createBackup'));
+        check(!$blocked['submit'] && count($blocked['warnings']) === 1 && !$blocked['facts']
+            && str_contains($blocked['warnings'][0], 'Confirm updates don\'t run during backups'), 'blocked dialog offers submit or hides why');
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => '1']);
-        $partial = $dialogState();
-        check($partial['submit'] && $partial['disabled'] === ['full-quiesced'] && $partial['selected'] === 'database-online', 'partially blocked dialog not guided: ' . json_encode($partial));
+        $dialog = Livewire\Livewire::test($page)->call('mountAction', 'createBackup');
+        $database = $dialogState($dialog);
+        check($database['submit'] && $database['selected'] === 'database-online' && !$database['warnings']
+            && $database['facts']['create_includes'] === Paymenter\Extensions\Others\Backups\Messages::RESTORES['database-online']
+            && !empty($database['facts']['create_to']) && !empty($database['facts']['create_starts']), 'database backup got the wrong facts or a full backup warning');
+        $full = $dialogState($dialog->set('mountedActions.0.data.mode', 'full-quiesced'));
+        check(!$full['submit'] && count($full['warnings']) === 1 && $full['warnings'][0] && !$full['facts'], 'blocked full backup offered or unexplained');
+        $requests = glob($root . '/requests/*.json');
+        $dialog->call('callMountedAction');
+        check(glob($root . '/requests/*.json') === $requests, 'blocked backup was queued by direct submit');
+        $again = $dialogState($dialog->set('mountedActions.0.data.mode', 'database-online'));
+        check($again['submit'] && !$again['warnings'], 'full backup warning stayed after switching back');
     } finally {
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => $ddl]);
     }

@@ -329,5 +329,7 @@ shows the command below for it, ready to copy.
 4. Do what it prints as `next`. The Backups page hides deleted backups. **Show deleted** above the list
    shows what a deletion already removed.
 
-The command moves the file into `set-aside/` in the data folder and deletes nothing. It refuses while a
-backup task runs, while the site is in maintenance mode or if the record can be read, and says why.
+The command moves the file into `set-aside/` in the data folder. A long name may be shortened.
+The file keeps its exact bytes, including any byte order mark that prevented the normal reader
+from opening it. The command refuses while a backup task runs, while the site is in maintenance
+mode or if the record can be read, and says why.

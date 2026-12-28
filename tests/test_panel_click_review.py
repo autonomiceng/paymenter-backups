@@ -54,9 +54,14 @@ $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($p
 echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
+    'first' => collect(Filament\Schemas\Schema::make($page)->components([$call('noBackupsSection')])->getFlatComponents())
+        ->first(fn ($component) => $component instanceof Filament\Schemas\Components\Text)->getContent(),
+    'create-links' => collect($page->createBackupAction()->getSchema(Filament\Schemas\Schema::make($page))->getFlatComponents())
+        ->filter(fn ($component) => $component instanceof Filament\Actions\Action)->map(fn ($action) => $action->getUrl())->values(),
     'cron' => $call('serverChecks')[0]['color'],
     'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
+    'create' => [$call('startLine', 'database-online'), $call('startLine', 'full-quiesced'), $call('cleanupWarning')],
     'blocked' => $call('nothingCanStart'),
     'attention' => count($call('attentionItems')),
     'unreadable' => $call('historyRows', false)[0]['status_tone'],
@@ -92,6 +97,29 @@ def pages(test, inputs):
 class ClickReview(unittest.TestCase):
     def page(self, case, **input):
         return pages(self, [{'case': case, **input}])[0]
+
+    def test_create_uses_the_selected_wait_and_only_warns_about_possible_deletions(self):
+        # A busy job lock delays only the full backup in this overview.
+        database, full, cleanup = self.page('create', settings={'retention_keep_full': 17, 'retention_keep_database': 23})
+        self.assertNotEqual(full, database)
+        self.assertIn('17', cleanup)
+        self.assertIn('23', cleanup)
+        stale = self.page('create', overview={'scheduler': {'scheduled_tick_at': None}}, settings={'automatic_retention': False})
+        self.assertEqual(stale[0], stale[1])
+        self.assertNotIn(stale[0], (database, full))
+        self.assertIsNone(stale[2])
+
+    def test_the_first_full_backup_needs_both_a_working_cron_job_and_clear_checks(self):
+        fresh = self.page('first')
+        blocked = self.page('first', overview={'configuration': {'admission': {'full-quiesced': ['app-key-not-in-backup']}}})
+        self.assertNotEqual(fresh, blocked)
+        for tick in (None, time.time() - 3600):
+            self.assertEqual(self.page('first', overview={'scheduler': {'scheduled_tick_at': tick}}), blocked)
+
+    def test_create_links_to_setup_only_while_cron_is_missing_or_stale(self):
+        self.assertEqual(self.page('create-links'), [])
+        for tick in (None, time.time() - 3600):
+            self.assertEqual(self.page('create-links', overview={'scheduler': {'scheduled_tick_at': tick}}), ['/admin/backups?tab=backups#setup'])
 
     def test_a_running_backup_does_not_hide_the_latest_finished_failure(self):
         now = time.time()

@@ -166,8 +166,12 @@ final class Readiness
         return $item(Codes::known($code) ? null : 'Backups can\'t start', Codes::error($code), [], $field ? $settings('Go to Settings', 'settings') : null);
     }
 
-    /** An item in one line, for a dialog that says why something can't start. */
-    public static function brief(array $item): string { return $item['title'] === null ? $item['text'] : $item['title'] . '.'; }
+    /** Give each reason once, both before submission and if readiness changes while the dialog is open. */
+    public static function reasons(array $items): string
+    {
+        $brief = static fn (array $item) => $item['title'] === null ? $item['text'] : $item['title'] . '.';
+        return implode(' ', array_unique(array_map($brief, $items)));
+    }
 
     private static function shellWord(string $word): string
     {

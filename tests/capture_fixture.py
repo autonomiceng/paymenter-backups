@@ -17,6 +17,9 @@ from paymenter_backups.config import DEFAULTS, billing_fingerprint, normalize
 from paymenter_backups.maintenance import MARKERS
 
 
+EMPTY_SYSTEMCTL = str(pathlib.Path(__file__).resolve().parent / 'fixtures' / 'empty-systemctl')
+
+
 def fixed_reply(path, output):
     """A tool that only prints. A shell starts far sooner than Python."""
     path.write_text("#!/bin/sh\nprintf '%s\\n' " + shlex.quote(output) + "\n")
@@ -75,7 +78,7 @@ payload={'status':503,'except':[],'secret':None,'redirect':None,'template':'fixt
         self.settings["job_lock_paths"] = [str(lock)]
         cron = f"* * * * * /usr/bin/flock {lock} /usr/bin/php {self.app}/artisan schedule:run"
         self.envelope["tools"]["crontab"] = fixed_reply(self.base / "crontab", cron)
-        self.envelope["tools"]["systemctl"] = fixed_reply(self.base / "systemctl", "[]")
+        self.envelope["tools"]["systemctl"] = EMPTY_SYSTEMCTL
         now = time.time()
         atomic_json(self.state.root / "billing-guard.json", {"generated_at": now,
             "fingerprint": billing_fingerprint(self.envelope["billing"]),

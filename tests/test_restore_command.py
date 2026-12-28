@@ -182,7 +182,8 @@ class RestoreCommandTests(unittest.TestCase):
 
     def test_what_runs_next_is_read_again_without_changing_the_copy(self):
         output = self.run_command(self.full)[1]
-        for number in ("41", "52", "73", "63", "2 CreateJob", "61 Mail"):
+        # Match the counts, since the random sign-in link can contain the same digits.
+        for number in (": 41", ": 52", ", 73 ", ": 63", "2 CreateJob", "61 Mail"):
             self.assertIn(number, output)
         (self.parent / "app.env").rename(self.target / ".env")
         (self.tools / "log").unlink()
@@ -190,7 +191,7 @@ class RestoreCommandTests(unittest.TestCase):
         said = subprocess.run([sys.executable, "-I", str(COMMAND), "--next", str(self.target), "--php", shutil.which("php")], capture_output=True, text=True,
                               env={"PATH": f"{self.tools}:/usr/bin:/bin", "TMPDIR": str(self.base)})
         self.assertEqual((said.returncode, said.stderr), (0, ""))
-        self.assertIn("63", said.stdout)
+        self.assertIn(": 63", said.stdout)
         self.assertEqual(sorted(self.parent.rglob("*")), before)
         self.assertNotRegex(self.statements(), "UPDATE|INSERT|DELETE|CREATE|DROP|LOCK")
 
@@ -198,8 +199,8 @@ class RestoreCommandTests(unittest.TestCase):
         (self.tools / "no-status").touch()
         code, output, _ = self.run_command(self.full)
         self.assertEqual(code, 0)
-        self.assertIn("52", output)
-        self.assertNotIn("73", output)
+        self.assertIn(": 52", output)
+        self.assertNotIn(", 73 ", output)
         self.assertNotIn("status='succeeded'", self.statements())
 
     def test_work_that_cannot_be_counted_is_never_reported_as_none(self):
@@ -207,7 +208,7 @@ class RestoreCommandTests(unittest.TestCase):
         code, output, _ = self.run_command(self.full)
         self.assertEqual(code, 0)
         self.assertIn("denied", output)
-        self.assertNotIn("41", output)
+        self.assertNotIn(": 41", output)
 
     def test_folders_and_databases_in_use_are_refused(self):
         site = self.parent / "site"

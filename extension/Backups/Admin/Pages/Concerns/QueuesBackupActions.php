@@ -5,9 +5,8 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Radio;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
-use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Group;
-use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\Alignment;
 use Filament\Support\Enums\Size;
 use Illuminate\Support\Facades\Auth;
@@ -19,13 +18,25 @@ use Paymenter\Extensions\Others\Backups\Runtime;
 
 trait QueuesBackupActions
 {
-    /** One sentence about when queued work starts. Promises a minute only while the cron job checks in and nothing else is running. */
-    private function startLine(): string
+    /** A minute is realistic only while cron checks in and neither a job nor billing is in the way. */
+    private function startTime(?string $mode = null): string
     {
         if (!$this->schedulerFresh()) {
-            return $this->lastScheduledTick() ? 'Starts when Paymenter\'s cron job runs again (last run ' . $this->ago($this->lastScheduledTick()) . ').' : 'Starts once Paymenter\'s cron job is added and runs.';
+            $last = $this->lastScheduledTick();
+            return $last ? 'Only when Paymenter\'s cron job runs again. It last ran ' . $this->ago($last)
+                : 'Only when Paymenter\'s cron job runs. It hasn\'t run yet';
         }
-        return $this->hasActiveWork() ? 'Starts after the current task finishes.' : 'Starts within a minute.';
+        if ($mode !== null) {
+            foreach ($this->readiness($mode)['items'] as $item) {
+                if (in_array($item['code'], self::TRANSIENT, true)) { return Messages::WAIT_FOR[$item['code']]; }
+            }
+        }
+        return $this->hasActiveWork() ? 'After the current task finishes' : 'Within a minute';
+    }
+
+    private function startLine(?string $mode = null): string
+    {
+        return 'Starts ' . lcfirst($this->startTime($mode)) . '.';
     }
 
     /** Queue one durable request. The scheduler tick does the work. */
@@ -33,7 +44,7 @@ trait QueuesBackupActions
     {
         $this->authorizeAction();
         $arguments['actor'] = (int) Auth::id();
-        $start = $this->startLine();
+        $start = $this->startLine($arguments['mode'] ?? null);
         try {
             Runtime::command(['requests', 'create', '--action', $action], $arguments);
         } catch (\Throwable $error) {
@@ -54,7 +65,7 @@ trait QueuesBackupActions
         return [$this->createBackupAction()->visible(fn () => $this->readable())->extraAttributes(['x-cloak' => true, 'x-show' => "backupsTab === 'backups'"])];
     }
 
-    /** A type that can start now, database first because it never takes the site offline. */
+    /** Prefer a scheduled type that can run, then a database backup. */
     private function preferredMode(): string
     {
         foreach (['full-quiesced', 'database-online'] as $mode) {
@@ -68,31 +79,39 @@ trait QueuesBackupActions
 
     public function createBackupAction(): Action
     {
-        $why = fn (string $mode) => implode(' ', array_unique(array_map(Readiness::brief(...), $this->blockers($mode))));
+        // The footer and the facts must read the same live choice, even before the form is submitted.
+        $mode = function (): string {
+            $value = $this->getMountedAction()?->getRawData()['mode'] ?? null;
+            return in_array($value, array_keys(self::KINDS), true) ? $value : $this->preferredMode();
+        };
+        $blocked = fn () => $this->blockers($mode()) !== [];
+        $setup = fn (string $name) => $this->link($name, 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup');
         return Action::make('createBackup')->label('Create backup')->icon('ri-add-line')
             ->modalHeading('Create backup')->modalWidth('lg')->modalFooterActionsAlignment(Alignment::End)
             ->fillForm(fn () => ['mode' => $this->preferredMode()])
             ->schema([
-                Radio::make('mode')->hiddenLabel()->required()->live()->options(Messages::MODES)
-                    ->descriptions(fn () => array_map(fn (string $mode) => $this->blockers($mode) === [] ? Messages::RESTORES[$mode] : Sheet::reason('Can\'t run yet. ' . $why($mode)),
-                        ['full-quiesced' => 'full-quiesced', 'database-online' => 'database-online']))
-                    ->disableOptionWhen(fn (string $value) => $this->blockers($value) !== []),
-                Actions::make([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
-                    ->visible(fn () => $this->blockers('full-quiesced') !== [] || $this->blockers('database-online') !== []),
+                Radio::make('mode')->label('Backup type')->hiddenLabel()->required()->live()->inline()->options(Messages::MODES),
+                Callout::make(fn () => Messages::mode($mode()) . ' can\'t start yet')->warning()
+                    ->description(fn () => Readiness::reasons($this->blockers($mode())))
+                    ->footerActions([$setup('createBackupSetup')])
+                    ->visible($blocked),
                 Group::make([
+                    Sheet::row(TextEntry::make('create_includes')->label('Includes')->state(fn () => Messages::RESTORES[$mode()])),
                     Sheet::row(TextEntry::make('create_to')->label('Goes to')->state(fn () => $this->goesTo())),
-                    Sheet::row(TextEntry::make('create_deletes')->label('Also deletes')->state(fn () => $this->cleanupWarning())),
                     Sheet::row(TextEntry::make('create_starts')->label('Starts')
-                        ->state(fn (Get $get) => ucfirst(preg_replace('/^Starts /', '', $this->createInfoLine($get('mode')) ?? $this->startLine())) . ' The site stays online, and you can leave this page.')),
-                ])->dense()->extraAttributes(['class' => 'backups-facts'])->visible(fn () => !$this->nothingCanStart()),
+                        ->state(fn () => $this->startTime($mode()) . '. The site stays online.')
+                        ->belowContent(fn () => $this->schedulerFresh() ? [] : [$setup('createBackupCron')])),
+                    Sheet::row(TextEntry::make('create_deletes')->label('May delete')->state(fn () => $this->cleanupWarning())
+                        ->visible(fn () => $this->cleanupWarning() !== null)),
+                ])->dense()->extraAttributes(['class' => 'backups-facts'])->hidden($blocked),
             ])
-            ->modalSubmitAction(fn (Action $action) => $this->nothingCanStart() ? false : $action)
+            ->modalSubmitAction(fn (Action $action) => $blocked() ? false : $action)
             ->modalSubmitActionLabel('Create backup')
             ->modalCancelActionLabel(fn () => $this->nothingCanStart() ? 'Close' : 'Cancel')
             ->action(function (array $data, Action $action) {
                 $mode = in_array($data['mode'] ?? null, array_keys(self::KINDS), true) ? $data['mode'] : null;
                 if ($mode === null || ($items = $this->blockers($mode)) !== []) {
-                    $reason = isset($items) && $items ? implode(' ', array_map(Readiness::brief(...), $items)) : 'Choose a backup type that\'s ready.';
+                    $reason = isset($items) && $items ? Readiness::reasons($items) : 'Choose a backup type that\'s ready.';
                     Notification::make()->title('Backup not queued')->danger()->body($reason)->send();
                     $action->halt();
                 }
@@ -120,17 +139,6 @@ trait QueuesBackupActions
         if (!$this->uploadsToS3()) { return 'This server only'; }
         $s3 = 'S3 (' . ($this->encryptsUploads() ? 'encrypted' : 'not encrypted') . ')';
         return $this->uploadsWaitForKey() ? 'This server. Uploads to S3 wait for the recovery key' : ($here ? 'This server, then ' . $s3 : $s3);
-    }
-
-    /** At most one line about when a new backup starts. */
-    private function createInfoLine(?string $mode): ?string
-    {
-        $mode = in_array($mode, array_keys(self::KINDS), true) ? $mode : 'database-online';
-        if ($request = $this->activeRequest('run')) { return 'A ' . strtolower(Messages::mode($request['mode'] ?: $mode)) . ' is already queued.'; }
-        if (!$this->schedulerFresh()) {
-            return $this->lastScheduledTick() ? 'It waits for Paymenter\'s cron job, which last ran ' . $this->ago($this->lastScheduledTick()) . '.' : 'It waits for Paymenter\'s cron job, which hasn\'t run yet.';
-        }
-        return $this->typeState($mode)['wait'];
     }
 
     public function testStorageAction(): Action

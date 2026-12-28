@@ -90,7 +90,7 @@ def fixture_launcher(folder, app, php, bridge):
     lock, cron, systemctl, seen = (folder / name for name in ('scheduler.lock', 'crontab', 'systemctl', 'bridge.php'))
     lock.touch(mode=0o600)
     cron.write_text('#!/bin/sh\ncat <<\'CRON\'\n* * * * * flock -n ' + str(lock) + ' ' + php + ' ' + str(app / 'artisan') + ' schedule:run\nCRON\n')
-    systemctl.write_text('#!/bin/sh\nprintf \'[]\\n\'\n')
+    shutil.copyfile(ROOT / 'tests/fixtures/empty-systemctl', systemctl)
     for program in (cron, systemctl):
         program.chmod(0o700)
     # Adapter envelope instrumentation is confined to this fixture. The
