@@ -134,8 +134,9 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
   again**. It pauses on the other tabs and while a typed secret is not saved, which a
   response would clear.
 - **Set up in AWS** shows `extension/Backups/resources/aws-setup.sh` with the installation
-  ID and folder filled in. STORAGE.md holds the same script; a test compares them. The
-  secret key it makes appears only in the administrator's CloudShell.
+  ID filled in. STORAGE.md holds the same script; a test compares them. The secret key it
+  makes appears only in the administrator's CloudShell. The first save makes the ID,
+  because an ID fixes the data folder for good; opening the dialog never makes one.
 
 ## Health check alerts
 

@@ -1,6 +1,5 @@
 bash -euo pipefail <<'EOF'
 ID=INSTALLATION_ID
-FOLDER=paymenter
 
 if [[ ! $ID =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
   echo "Replace INSTALLATION_ID with your installation ID, then paste this again."
@@ -10,24 +9,26 @@ trap 'echo "Stopped. Fix the error above, then paste this again."' ERR
 export AWS_PAGER="" AWS_REGION="${AWS_REGION:-us-east-1}"
 NAME=paymenter-backups-$ID
 
-if aws s3api head-bucket --bucket "$NAME" >/dev/null 2>&1; then
-  AWS_REGION=$(aws s3api get-bucket-location --bucket "$NAME" --query LocationConstraint --output text)
-  if [ "$AWS_REGION" = None ]; then AWS_REGION=us-east-1; fi
+if ANSWER=$(aws s3api head-bucket --bucket "$NAME" --query BucketRegion --output text 2>&1); then
+  AWS_REGION=$ANSWER
   echo "Bucket already exists."
-else
+elif [[ $ANSWER == *"(404)"* ]]; then
   LOCATION=()
   if [ "$AWS_REGION" != us-east-1 ]; then
     LOCATION=(--create-bucket-configuration "LocationConstraint=$AWS_REGION")
   fi
   aws s3api create-bucket --bucket "$NAME" "${LOCATION[@]}" >/dev/null
   echo "Bucket created."
+else
+  echo "$ANSWER"
+  false
 fi
 aws s3api put-public-access-block --bucket "$NAME" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-versioning --bucket "$NAME" --versioning-configuration Status=Enabled
-if aws s3api get-bucket-lifecycle-configuration --bucket "$NAME" >/dev/null 2>&1; then
+if ANSWER=$(aws s3api get-bucket-lifecycle-configuration --bucket "$NAME" 2>&1); then
   echo "Lifecycle rules already exist. Not changed."
-else
+elif [[ $ANSWER == *"(NoSuchLifecycleConfiguration)"* ]]; then
   aws s3api put-bucket-lifecycle-configuration --bucket "$NAME" --lifecycle-configuration '{
     "Rules": [{
       "ID": "old-versions", "Status": "Enabled", "Filter": {"Prefix": ""},
@@ -35,6 +36,9 @@ else
       "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}
     }]
   }' >/dev/null
+else
+  echo "$ANSWER"
+  false
 fi
 
 if aws iam get-user --user-name "$NAME" >/dev/null 2>&1; then
@@ -55,7 +59,7 @@ aws iam put-user-policy --user-name "$NAME" --policy-name Backups --policy-docum
     {
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::'"$NAME/$FOLDER/$ID"'/*"
+      "Resource": "arn:aws:s3:::'"$NAME"'/*"
     }
   ]
 }'

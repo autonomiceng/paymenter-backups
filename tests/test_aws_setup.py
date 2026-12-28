@@ -28,17 +28,19 @@ found = account['buckets' if service == 's3api' else 'users'].get(name)
 def refuse(code):
     sys.exit('An error occurred (' + code + ')')
 
+if call in account.get('refused', []): refuse('403' if call == 'head-bucket' else 'AccessDenied')
 if call in ('create-bucket', 'create-user'):
     if found is not None: refuse('AlreadyExists')
 elif found is None:
-    refuse('NotFound')
+    refuse('404' if call == 'head-bucket' else 'NotFound')
 if call == 'create-bucket':
     region = os.environ['AWS_REGION']
     if options.pop('--create-bucket-configuration', None) != (None if region == 'us-east-1' else 'LocationConstraint=' + region):
         refuse('IllegalLocationConstraintException')
     account['buckets'][name] = {'region': region}
-elif call == 'get-bucket-location':
-    print('None' if found['region'] == 'us-east-1' else found['region'])
+elif call == 'head-bucket':
+    assert query == 'BucketRegion'
+    print(found['region'])
 elif call == 'put-public-access-block':
     found['public_access_block'] = options.pop('--public-access-block-configuration')
 elif call == 'put-bucket-versioning':
@@ -50,7 +52,6 @@ elif call == 'put-bucket-lifecycle-configuration':
 elif call == 'create-user':
     account['users'][name] = {'policies': {}, 'keys': 0}
 elif call == 'put-user-policy':
-    if account.get('refuse_policy'): refuse('AccessDenied')
     found['policies'][options.pop('--policy-name')] = json.loads(options.pop('--policy-document'))
 elif call == 'list-access-keys':
     assert query == 'length(AccessKeyMetadata)'
@@ -59,7 +60,7 @@ elif call == 'create-access-key':
     assert query == 'AccessKey.[AccessKeyId,SecretAccessKey]'
     found['keys'] += 1
     print('FAKE-KEY-ID\tFAKE+SECRET/KEY')
-elif call not in ('head-bucket', 'get-user', 'wait user-exists'):
+elif call not in ('get-user', 'wait user-exists'):
     refuse('unexpected ' + call)
 if options: refuse('unexpected ' + ' '.join(options))
 store.write_text(json.dumps(account))
@@ -103,7 +104,7 @@ class AwsSetupTests(unittest.TestCase):
                     'Version': '2012-10-17', 'Statement': [
                         {'Effect': 'Allow', 'Action': 's3:ListBucket', 'Resource': 'arn:aws:s3:::' + NAME},
                         {'Effect': 'Allow', 'Action': ['s3:GetObject', 's3:PutObject', 's3:AbortMultipartUpload', 's3:DeleteObject'],
-                         'Resource': 'arn:aws:s3:::' + NAME + '/paymenter/' + ID + '/*'}]}}}})
+                         'Resource': 'arn:aws:s3:::' + NAME + '/*'}]}}}})
                 for value in (region, NAME, 'FAKE-KEY-ID', 'FAKE+SECRET/KEY'):
                     self.assertEqual(result.stdout.split().count(value), 1, value)
 
@@ -120,14 +121,27 @@ class AwsSetupTests(unittest.TestCase):
         self.assertNotIn('eu-central-1', result.stdout)
 
     def test_a_refused_step_stops_before_a_key_exists_and_the_next_paste_finishes(self):
-        self.write({'buckets': {}, 'users': {}, 'refuse_policy': True})
+        self.write({'buckets': {}, 'users': {}, 'refused': ['put-user-policy']})
         result = self.paste()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('AccessDenied', result.stderr)
         account = self.account()
         self.assertEqual(account['users'][NAME]['keys'], 0)
-        self.write(dict(account, refuse_policy=False))
+        self.write(dict(account, refused=[]))
         self.assertIn('FAKE+SECRET/KEY', self.paste().stdout)
+
+    def test_an_answer_that_does_not_say_missing_changes_nothing(self):
+        self.paste()
+        account = self.account()
+        account['buckets'][NAME]['lifecycle'] = {'Rules': ['set by the owner']}
+        for call, code in (('head-bucket', '403'), ('get-bucket-lifecycle-configuration', 'AccessDenied')):
+            with self.subTest(call=call):
+                refused = dict(account, refused=[call])
+                self.write(refused)
+                result = self.paste()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('(' + code + ')', result.stdout)
+                self.assertEqual(self.account(), refused)
 
     def test_without_an_installation_id_nothing_is_made(self):
         result = self.paste(SCRIPT)
