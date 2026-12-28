@@ -64,6 +64,28 @@ class InstallReadinessTests(PrivateFixture):
         self.tick()
         self.assertEqual(cron_color(), 'success')
 
+    @unittest.skipUnless(os.environ.get('PHP_BINARY') and os.environ.get('PAYMENTER_TEST_APP'),
+                         'PHP_BINARY and PAYMENTER_TEST_APP required')
+    def test_a_damaged_task_alone_is_named_on_the_page_and_stops_backups(self):
+        import test_panel_click_review as panel
+        from paymenter_backups.presentation import overview
+        from paymenter_backups.requests import create
+
+        def named():
+            found = overview(self.state, self.envelope)
+            items = panel.ClickReview.page(self, 'items', overview=found)
+            return ([path for item in items for path in item['fixes'] if path.endswith(file)],
+                    panel.ClickReview.page(self, 'blocked', overview=found))
+
+        task = create(self.state, 'run', {'mode': 'database-online'})['request_id']
+        file = '/requests/' + task + '.json'
+        self.assertEqual(named(), ([], False))
+        path = self.state.root / file[1:]
+        path.write_text(path.read_text()[:40])
+        paths, blocked = named()
+        self.assertEqual(len(paths), 1)
+        self.assertTrue(blocked)
+
     def test_real_cli_prepares_private_state_and_refuses_unready_schedule_without_native_write(self):
         envelope = copy.deepcopy(self.envelope)
         envelope.pop('tool_checks')

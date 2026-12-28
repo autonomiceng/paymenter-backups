@@ -117,7 +117,7 @@ async function save(page) {
   // Browser input min/required checks are also covered by native attributes. Disable only
   // the HTML gate here to exercise server validation and prove persistence stays atomic.
   await page.locator('form').evaluateAll(forms => forms.forEach(form => form.noValidate = true));
-  return livewire(page, () => page.getByRole('button', {name: /^Save( and finish setup)?$/}).click());
+  return livewire(page, () => page.getByRole('button', {name: /^Save (changes|and finish setup)$/}).click());
 }
 async function snapshot() {
   const {stdout} = await run('mariadb', ['--no-defaults', '--socket=' + metadata.socket, '-uroot', '-N', '-B', 'paymenter_fixture', '-e',
@@ -299,7 +299,7 @@ try {
     });
     await check('one Save and independent per-type schedule choices stay in browser state', async () => {
       await load(page, 'Settings'); const before = await snapshot();
-      assert.equal(await page.getByRole('button', {name: /^Save( and finish setup)?$/}).count(), 1);
+      assert.equal(await page.getByRole('button', {name: /^Save (changes|and finish setup)$/}).count(), 1);
       await selectedOption(page, field(page, 'full_schedule'), 'weekly');
       await visible(field(page, 'full_time'), true);
       await selectedOption(page, field(page, 'database_schedule'), 'hourly');
@@ -308,7 +308,7 @@ try {
       await selectedOption(page, field(page, 'database_every_hours'), '2'); await field(page, 'database_minute').fill('15');
       assert.equal(await field(page, 'full_schedule').inputValue(), 'weekly');
       await uploadToS3(page);
-      assert.equal(await page.getByRole('button', {name: /^Save( and finish setup)?$/}).count(), 1, 'S3 fields added another Save');
+      assert.equal(await page.getByRole('button', {name: /^Save (changes|and finish setup)$/}).count(), 1, 'S3 fields added another Save');
       await visible(page.locator('[id="s3KeysForm.access_key"]'), true);
       await unchanged(before); await shot(page, 'per-type-schedule-choices');
       await load(page, 'Settings');

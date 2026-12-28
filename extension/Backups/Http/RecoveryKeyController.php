@@ -39,8 +39,8 @@ final class RecoveryKeyController
         }
         $parameters = $record['parameters'];
         $s3 = Settings::saved(['s3_bucket', 's3_prefix', 's3_endpoint']);
-        $location = filled($s3['s3_bucket']) ? 'Backups are in bucket ' . $s3['s3_bucket'] . ', folder ' . trim($s3['s3_prefix'] ?: Settings::DEFAULTS['s3_prefix'], '/') . '/' . $uuid
-            . (filled($s3['s3_endpoint']) ? ', at ' . $s3['s3_endpoint'] : '') . ", when this file was made.\n" : '';
+        $location = filled($s3['s3_bucket']) ? 'Uploads to S3 were set to go to bucket ' . $s3['s3_bucket'] . ', folder ' . trim(filled($s3['s3_prefix']) ? $s3['s3_prefix'] : Settings::DEFAULTS['s3_prefix'], '/') . '/' . $uuid
+            . (filled($s3['s3_endpoint']) ? ', at ' . $s3['s3_endpoint'] : '') . ", when this file was made.\nEarlier ones can be in an earlier bucket or folder.\n" : '';
         $body = "Paymenter Backups recovery key\n\n"
             . "Save this file in a password manager or another secure place outside this server.\n"
             . "Keep every earlier key: earlier S3 copies still require their own key.\n\n"

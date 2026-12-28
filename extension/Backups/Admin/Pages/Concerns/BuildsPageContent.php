@@ -99,11 +99,12 @@ trait BuildsPageContent
             if ($this->overdue($newest, $mode)) { return $state('warning', $type . ' backup is overdue'); }
         }
         if (!$this->uploadsToS3()) { return $state('warning', 'Only on this server'); }
-        foreach ($scheduled as $mode) {
-            // The copy the table shows. A newer backup may still be uploading.
-            $copy = $this->lastGood($mode, 's3_');
-            if ($copy === null || $this->overdue($copy, $mode)) { return $state('info', 'Newest backup isn\'t in S3 yet'); }
+        // The copies the table shows. A newer backup may still be uploading.
+        $copies = array_map(fn ($mode) => $this->lastGood($mode, 's3_'), array_combine($scheduled, $scheduled));
+        foreach (array_filter($copies) as $mode => $copy) {
+            if ($this->overdue($copy, $mode)) { return $state('warning', 'S3 copy is overdue'); }
         }
+        if (in_array(null, $copies, true)) { return $state('info', 'Newest backup isn\'t in S3 yet'); }
         foreach ($this->serverChecks() as $check) {
             if ($check['color'] !== 'success') { return $state('warning', $check['label'] . ' needs attention', [Messages::SEE_THE_FIX, '#checks']); }
         }
@@ -169,7 +170,10 @@ trait BuildsPageContent
                 default => ($uploads === 1 ? 'Its upload' : 'Their uploads') . ' to S3 failed. Choose Upload to S3 beside ' . ($uploads === 1 ? 'it' : 'each one') . ' in the list.',
             }])), [], $failed ? [$this->button('alertStorage', $this->uploadsToS3() ? 'Go to S3 settings' : Messages::GO_TO_SETTINGS, $this->settingsUrl($this->uploadsToS3() ? 's3' : 'storage')), $this->testStorageAction()] : []);
         }
-        foreach ($this->setupGroups() as $group) { foreach ($group as $item) { $items[] = $this->setupItem($item); } }
+        foreach ($this->setupGroups() as $group) {
+            // Full backup space is already the first item.
+            foreach ($group as $item) { if ($item['code'] !== 'local-byte-budget-exceeded' || !$this->spaceFull()) { $items[] = $this->setupItem($item); } }
+        }
         if ($this->overview()['job_wait_overdue'] ?? false) {
             $items[] = $this->issue('job-wait', 'Database backups have waited a day', 'A Paymenter cron job or queue worker has held its lock file since then. Find the job that never finishes. Waiting backups then start by themselves.');
         }
@@ -193,6 +197,7 @@ trait BuildsPageContent
         return $this->issue($item['id'] ?? $item['code'], $item['title'], $item['text'], $item['fixes'], match ($action['kind'] ?? null) {
             'settings' => [$this->button($name, $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))],
             'help' => [$this->button($name, $action['label'], static::getUrl(['tab' => 'help']) . '#' . ($action['target'] ?? 'help'))],
+            'guide' => [$this->link($name, $action['label'], Messages::RESTORE_GUIDE . $action['target'])->openUrlInNewTab()],
             'recovery-key' => [$this->showRecoveryKeyAction()],
             'storage-test' => [$this->testStorageAction()],
             default => [],
@@ -200,14 +205,14 @@ trait BuildsPageContent
     }
 
     /** One problem: what is wrong, what it means, the exact fix and its buttons. */
-    private function issue(string $key, string $title, string $text, array $fixes = [], array $actions = []): Component
+    private function issue(string $key, ?string $title, string $text, array $fixes = [], array $actions = []): Component
     {
         $below = [];
         foreach ($fixes as $fix) {
             if (filled($fix['lead'] ?? null)) { $below[] = Text::make($fix['lead']); }
             $below[] = $this->command($fix['code']);
         }
-        return Sheet::block(TextEntry::make('issue_' . md5($key))->label($title)->state($text)
+        return Sheet::block(TextEntry::make('issue_' . md5($key))->label($title ?? $text)->hiddenLabel($title === null)->state($text)
             ->belowContent($below ? [Group::make($below)->grow()->maxWidth('full')] : []), $actions);
     }
 

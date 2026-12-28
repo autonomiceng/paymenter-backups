@@ -59,7 +59,7 @@ trait BuildsSettingsForm
             ->rules(['array'])->nestedRecursiveRules(['in:0,1,2,3,4,5,6'])
             ->validationMessages(['required' => 'Choose at least one day.'])
             ->visibleJs("\$get('{$schedule}') === 'weekly'");
-        $tool = fn (string $key) => $path($key, fn () => $this->toolProblem($key))->placeholder(fn () => $this->checks()['tools'][$key]['resolved'] ?? null);
+        $tool = fn (string $key) => $path($key)->belowContent(fn () => $this->toolHelp($key));
         $select = static fn (string $key) => Select::make($key)->label($label($key))->hiddenLabel()->options(Settings::SELECTS[$key])->required()->selectablePlaceholder(false);
         // Several inputs that make one setting: one label, one frame, one help line.
         $one = static fn (string $name, array $fields, array $columns) => FusedGroup::make($fields)->label($name)->columns($columns);
@@ -158,7 +158,7 @@ trait BuildsSettingsForm
                         ->helperText(JsContent::make(self::CLEANUP_SENTENCE_JS)),
                     $one('On this server', [$integer('retention_keep_full', 'full')->hiddenLabel(), $integer('retention_keep_database', 'database')->hiddenLabel()], ['default' => 2]),
                     $s3Policy('full', 'Full in S3'),
-                    $s3Policy('database', 'Database in S3')->belowContent('The newest backup in S3 always stays.'),
+                    $s3Policy('database', 'Database in S3'),
                 ]),
 
                 $section('Folders', 'first-time-setup', [
@@ -177,7 +177,7 @@ trait BuildsSettingsForm
                     Group::make([$subhead('Programs'), Text::make('Leave empty to use the path shown.')])->dense(),
                     ...array_map($tool, ['python', 'php', 'dump', 'mysql', 'tar', 'gzip', 'gpg']),
                     $subhead('Folders'),
-                    TextEntry::make('data_folder')->label($label('private_root'))->state(fn () => $this->savedPaths()['private_root'] ?: $dataFolder)
+                    TextEntry::make('data_folder')->label($label('private_root'))->state(fn () => $this->dataFolder())
                         ->afterLabel($tip(Messages::DATA_FOLDER_LOCKED))->visible(fn () => $this->initialized()),
                     $lineList('job_lock_paths', 'Leave empty to use the lock files your cron jobs use. One full path per line.'),
                     $lineList('extra_docroots', $webFolders)->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
@@ -185,7 +185,7 @@ trait BuildsSettingsForm
             ]),
                 // While something waits for Save, it says so and stays in view on this long form.
                 Actions::make([
-                    Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s']),
+                    Action::make('saveSettings')->label(fn () => $this->initialized() ? 'Save changes' : 'Save and finish setup')->submit('saveSettings')->keyBindings(['mod+s']),
                     Action::make('cancelSettings')->label('Cancel')->color('gray')->url(fn () => $this->settingsUrl()),
                     Html::make(new HtmlString('<span class="fi-sc-text" role="status" x-cloak x-show="' . e(self::UNSAVED_JS) . '">Unsaved changes</span>')),
                 ])->sticky()->extraAttributes([
@@ -225,11 +225,13 @@ trait BuildsSettingsForm
         return $folder && $this->initialized() && $this->formValues()['local_path'] === '' ? $folder : null;
     }
 
-    /** Why the program found for an empty path can't be used, or null. The field shows the path found. */
-    private function toolProblem(string $tool): ?string
+    /** For an empty path, the program found or why it can't be used. */
+    private function toolHelp(string $tool): ?Text
     {
         $checked = $this->checks()['tools'][$tool] ?? null;
-        if ($this->formValues()[$tool] !== '' || !is_array($checked) || ($checked['ok'] ?? false) === true) { return null; }
-        return Codes::toolProblem($tool, $checked['code'] ?? null, is_string($checked['resolved'] ?? null) ? $checked['resolved'] : '');
+        if ($this->formValues()[$tool] !== '' || !is_array($checked)) { return null; }
+        $found = is_string($checked['resolved'] ?? null) ? $checked['resolved'] : '';
+        return ($checked['ok'] ?? false) === true ? Text::make(Messages::inUse($found))
+            : Text::make(Codes::toolProblem($tool, $checked['code'] ?? null, $found))->color('danger');
     }
 }

@@ -37,6 +37,9 @@ trait LoadsOverview
             'extra_docroots' => $this->storedRows['extra_docroots']['value'] ?? null];
     }
 
+    /** The folder with the history and keys, saved or by default. */
+    private function dataFolder(): string { return $this->savedPaths()['private_root'] ?: PrivateStore::defaultPath(realpath(base_path())); }
+
     /** Return a data directory issue the admin can fix before the engine starts. */
     private function privateRootProblem(): ?array
     {

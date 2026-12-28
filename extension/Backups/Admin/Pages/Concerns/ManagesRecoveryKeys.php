@@ -175,13 +175,13 @@ trait ManagesRecoveryKeys
 
     public function discardRecoveryKeyAction(): Action
     {
-        return Action::make('discardRecoveryKey')->label('Discard this key')->color('danger')->link()
+        return Action::make('discardRecoveryKey')->label('Discard new key')->color('danger')->link()
             ->visible(fn () => $this->pendingKeyShort() !== null && !($this->keyState() === 'active' && $this->keyInfo()['acknowledged'] && blank($this->keyInfo()['pending_short'])))
-            ->requiresConfirmation()->modalHeading('Discard the unconfirmed recovery key?')
+            ->requiresConfirmation()->modalHeading('Discard the new recovery key?')
             ->modalDescription(fn () => $this->keyState() === 'active'
                 ? 'Uploads keep using recovery key ' . $this->keyInfo()['short'] . '.'
                 : 'Uploads to S3 stay paused until a new key is created and confirmed. Save settings to create one.')
-            ->modalSubmitActionLabel('Discard key')
+            ->modalSubmitActionLabel('Discard new key')
             ->action(function () {
                 $this->authorizeAction();
                 try {

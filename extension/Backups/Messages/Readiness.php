@@ -10,9 +10,10 @@ final class Readiness
     /**
      * A setup item from engine readiness, as words and fixes. Context carries
      * only display data the page already holds: suggestions, detected jobs and
-     * stores, the crontab user and the last cron check-in.
+     * stores, the crontab user, the data folder and the last cron check-in. A problem without
+     * words of its own has no title, only what its error says.
      *
-     * @return array{title: string, text: string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
+     * @return array{title: ?string, text: string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
      */
     public static function readinessItem(string $code, array $detail, array $context = []): array
     {
@@ -22,13 +23,22 @@ final class Readiness
         $cronLead = 'Add this line with crontab -e as ' . ($user ?: 'the site user') . ', in place of any Paymenter scheduler line already there:';
         $scheduler = filled($suggest['scheduler'] ?? null) ? [['lead' => $cronLead, 'code' => $suggest['scheduler']]] : [];
         $settings = static fn (string $label, string $target) => ['kind' => 'settings', 'label' => $label, 'target' => $target];
-        $item = static fn (string $title, string $text, array $fixes = [], ?array $action = null, string $tone = 'warning') => compact('title', 'text', 'fixes', 'action', 'tone');
+        $item = static fn (?string $title, string $text, array $fixes = [], ?array $action = null, string $tone = 'warning') => compact('title', 'text', 'fixes', 'action', 'tone');
         // Engine names for the same conditions.
         $code = ['continuous-worker-present' => 'worker-continuous', 'job-command-unsupported' => 'job-unparseable', 'job-discovery-failed' => 'discovery-failed',
             'job-discovery-incomplete' => 'discovery-failed', 'job-discovery-stale' => 'discovery-stale'][$code] ?? $code;
         if (in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)
             && is_string($context['private_root_problem'] ?? null)) {
             return $item('Fix the data folder', $context['private_root_problem'], [], $settings('Go to Data folder', 'first-time-setup'));
+        }
+        // A history record the engine can't use, named by its family and ID.
+        if (is_string($record = $detail['record'] ?? null)) {
+            $run = str_starts_with($record, 'runs/');
+            $file = ($context['data_folder'] ?? '') . '/' . $record . ($run ? '/journal.json' : '.json');
+            $permissions = $code === 'private-state-permissions';
+            return $item('A ' . ($run ? 'backup' : 'task') . ' record can\'t be read', 'Backups, cleanup and queued tasks wait, because it may hold unfinished work.',
+                [['lead' => $permissions ? 'Check the owner and permissions of this file and its folder:' : 'Restore this file from a backup of the server:', 'code' => $file]],
+                $permissions ? null : ['kind' => 'guide', 'label' => 'No copy of this file?', 'target' => '#a-record-that-cant-be-read']);
         }
         $job = is_string($detail['job'] ?? null) ? ($context['jobs'][$detail['job']] ?? null) : null;
         if ($job === null && $code === 'worker-continuous') {
@@ -150,8 +160,11 @@ final class Readiness
             case 'schedule-field-invalid':
                 return $item('Check your settings', Codes::error($code), [], $settings('Go to Settings', 'settings'));
         }
-        return $item(Codes::known($code) ? 'Needs attention' : 'Backups can\'t start', Codes::error($code), [], $field ? $settings('Go to Settings', 'settings') : null);
+        return $item(Codes::known($code) ? null : 'Backups can\'t start', Codes::error($code), [], $field ? $settings('Go to Settings', 'settings') : null);
     }
+
+    /** An item in one line, for a dialog that says why something can't start. */
+    public static function brief(array $item): string { return $item['title'] === null ? $item['text'] : $item['title'] . '.'; }
 
     private static function shellWord(string $word): string
     {

@@ -298,3 +298,17 @@ python3 -I /path/to/Backups/runtime/cli.py --app /srv/paymenter \
 Acknowledgement records operator UID/time, touches no app files and unblocks
 future admission for that journal. It does not claim artifact completion.
 Failed payloads and journals remain for investigation and quota accounting.
+
+### A record that can't be read
+
+Such a record stops backups, cleanup and queued tasks, because it may hold
+unfinished work. The Backups page names its file in the data folder. Put that file back from
+a backup of the server, with the site user as owner and permissions 600. Without one, make sure no
+backup is running and the site isn't in maintenance mode, then move the file out of the data
+folder. Other backups and tasks then run again.
+
+- A backup's record (`runs/`): the backup's own files stay where they are, but Backups no longer
+  lists them or cleans them up.
+- A task's record (`requests/`): the task leaves the queue and won't run or continue. It may already
+  have done part of its work, such as a backup, an upload or a deletion. Check that before you start
+  it again.
