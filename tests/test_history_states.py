@@ -1,5 +1,4 @@
-"""An upload-failed backup says where its copy is, and the restore command quotes its run id."""
-import html
+"""An upload-failed backup says where its copy is, and the restore steps name the right files, quoted for a shell."""
 import json
 import os
 import pathlib
@@ -24,35 +23,56 @@ def run(run_id, **changes):
 
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
-    def output(self, runs, requests=(), details=None, uploads=True, settings=None, search=None, direction=None, **more):
+    def render(self, runs, details):
         # Each run says what the engine says about its S3 copy.
         runs = [dict(item, **s3_copy(item['remote'])) for item in runs]
-        overview = dict(runs=runs, requests=list(requests), uploads=uploads, settings=settings or {}, **more)
         result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
-                                input=json.dumps(dict(overview=overview, details=details, search=search, direction=direction)),
+                                input=json.dumps(dict(overview=dict(runs=runs, requests=[]), details=details)),
                                 text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return json.loads(result.stdout)
-
-    def render(self, runs, requests=(), details=None, uploads=True, settings=None):
-        value = self.output(runs, requests, details, uploads, settings)
-        rows = {row['__key']: row for row in value['page']['items']}
-        return rows, dict(zip(rows, value['classes'])), value.get('details')
+        value = json.loads(result.stdout)
+        rows = {row['__key']: row for row in value['items']}
+        return rows, dict(zip(rows, value['classes'])), value
 
     def test_upload_failed_says_where_it_is_and_what_to_do(self):
-        rows, classes, details = self.render([run('kept', remote='failed', delivery_error='s3-delivery-failed')], details='kept')
+        rows, classes, details = self.render([run('kept', remote='failed', delivery_error='s3-delivery-failed')], 'kept')
         self.assertEqual((rows['kept']['status_label'], rows['kept']['status_color']), ('Upload failed', 'warning'))
         self.assertEqual(rows['kept']['detail'], 'Kept on this server. Check the S3 keys in '
                          '<a class="underline" href="/admin/backups?tab=settings#s3">Settings</a>, then retry.')
         self.assertIsNone(classes['kept'])
-        self.assertEqual(details['sections']['Location']['S3'][0], 'Upload failed')
+        self.assertEqual(details['details']['entries']['In S3'], 'No, the upload failed')
 
-    def test_restore_command_quotes_the_journal_run_id(self):
-        run_id = "backup id; $(printf unsafe)'"
-        _, _, details = self.render([run(run_id)], details=run_id)
-        restore = ' '.join(text for text, _ in details['sections']['Restore'].values())
-        command = html.unescape(restore.split('paymenter_backups export ', 1)[1]).removesuffix('Copy')
-        self.assertEqual(shlex.split(command), [run_id, '--output', '/new/folder'])
+    def steps(self, runs):
+        """The backups the restore command names, and everything the steps say."""
+        texts = self.render(runs, 'database')[2]['steps']['texts']
+        words = shlex.split(next(text for text in texts if '--to ' in text).replace('\\\n', ''))
+        return [word for word in words if word.endswith('.tar.gz') or word == '--database'], ' '.join(texts)
+
+    def test_restore_steps_never_pair_a_database_with_files_from_before_an_update(self):
+        def shop(before, later):
+            return [run('later', created_at=1100.0, path='/srv/later.tar.gz', mode='full-quiesced', local=True, updates=later),
+                    run('database', created_at=1000.0, path='/srv/database.tar.gz', updates='new'),
+                    run('before', created_at=900.0, path='/srv/before.tar.gz', mode='full-quiesced', local=True, updates=before)]
+        self.assertEqual(self.steps(shop('new', 'new'))[0], ['/srv/before.tar.gz', '--database', '/srv/database.tar.gz'])
+        files, said = self.steps(shop('old', 'new'))
+        self.assertEqual(files, ['/srv/later.tar.gz'])
+        self.assertIn('at 1100', said)
+        self.assertEqual(self.steps(shop('old', 'new')[1:])[0], ['/srv/before.tar.gz'])
+        # A backup from before updates were recorded: the page says it can't tell, and the command checks.
+        files, said = self.steps(shop(None, None))
+        self.assertEqual(files, ['/srv/before.tar.gz', '--database', '/srv/database.tar.gz'])
+        self.assertIn('can\'t tell', said)
+
+    def test_restore_steps_pair_a_database_with_the_full_backup_before_it_and_quote_both(self):
+        database = "/srv/shop's $(printf unsafe)/database.tar.gz"
+        full = dict(mode='full-quiesced', local=True)
+        _, _, value = self.render([run('later', created_at=1100.0, path='/srv/later.tar.gz', **full),
+                                   run('database', created_at=1000.0, path=database),
+                                   run('before', created_at=900.0, path='/srv/before full.tar.gz', **full),
+                                   run('oldest', created_at=800.0, path='/srv/oldest.tar.gz', **full)], 'database')
+        command = next(text for text in value['steps']['texts'] if '--to ' in text)
+        words = shlex.split(command.replace('\\\n', ''))
+        self.assertEqual(words[words.index('--database') - 1:][:3], ['/srv/before full.tar.gz', '--database', database])
 
 
 if __name__ == '__main__':

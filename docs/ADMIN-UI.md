@@ -21,8 +21,8 @@ plain copies after use. Never attach them to tickets or commit them to a reposit
 | --- | --- | --- |
 | First-time administrator | What do I need to change on this server? | Setup, per backup type: each blocker named with its exact fix (cron line, `.env` keys, service to stop) and one action. Never a count. |
 | Returning administrator | Are my backups fine, and when is the next one? | Last full and last database backup, next of each, last upload to S3, cron job check-in, then history. |
-| Administrator under pressure | Can I get a copy now? | A row-level Download button on every verified backup; Get from S3 for copies only in S3. |
-| Administrator cleaning up | Can I remove this one safely? | A Delete preview that names what it removes and refuses when it would remove the last verified backup. |
+| Administrator on a bad day | How do I get it back? | **Restore steps** on every backup that can be restored: the steps of [RECOVERY.md](RECOVERY.md) with this shop's paths filled in. A database backup is paired only with a full backup that has the same updates. |
+| Administrator cleaning up | Can I remove this one safely? | A Delete dialog that says what each choice leaves behind and refuses when it would remove the last verified backup. |
 | Administrator losing the server | Can I still restore from S3? | A recovery key flow that shows, downloads and confirms the key before encrypted uploads start. |
 
 ## Layout
@@ -38,8 +38,11 @@ types show once under "All backups"; items that block only full backups show und
 billing window, a busy job lock, another task) and missing S3 key or encryption setup
 never block a backup on this server; uploads wait instead.
 
+A row offers Restore steps and at most one button for what the backup needs now: Get from
+S3, Upload to S3 or Verify. Everything else, Download included, is in its menu.
+
 Dates use the viewer's time zone with the zone written, or UTC without JavaScript. On a
-phone the history scrolls sideways inside its card; the page itself never does.
+phone each backup is one block with its buttons under it, and nothing scrolls sideways.
 
 The page uses Paymenter's admin theme and native Filament components, and loads no
 fonts, CDN assets or JavaScript frameworks. An optional shared admin skin may style its
@@ -50,13 +53,14 @@ sheet and row classes; without it the page stays plain Filament.
 Write for a hosting administrator who knows backups but not this engine. Use the
 industry words: cron job, binary, data directory, retention, maintenance mode, access
 key ID, secret access key, endpoint, path-style addressing, folder in bucket, recovery
-key. Fixed action names: Upload to S3, Get from S3, Run cleanup, Verify, Create backup.
+key. Fixed action names: Restore steps, Upload to S3, Get from S3, Run cleanup, Verify, Create backup.
 
 Each sentence does one job. Never repeat an explanation in a description, helper and
 status line. Don't describe the interface ("click X to Y"). Errors say what happened and
 what to do, and never apologise. Name what the person sees ("the site stays online"),
-not internals. Details may show a safe error code labelled "Error code"; private paths,
-stderr and JSON never appear. An empty path setting names what is in use in the text
+not internals. Details may show a safe error code labelled "Error code"; stderr and JSON
+never appear. The only private paths shown are the data folder, the backup folder and, in
+Restore steps, the backup file itself. An empty path setting names what is in use in the text
 under it; a gray placeholder reads as a saved value. Keep every page word in the
 extension's message classes.
 
@@ -81,8 +85,10 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
 1. **No heavy work in PHP-FPM.** The page writes durable requests; the tick runs
    capture, checks, uploads, retrievals, cleanup and deletes.
 2. **Only the overview.** The page reads the engine's whitelisted `overview`. It never
-   gets archive or manifest paths, raw crontab lines, process identities, request
-   results, stderr or secrets. Table data is rebuilt on each request and never kept in a
+   gets manifest paths, raw crontab lines, process identities, request
+   results, stderr or secrets. A backup kept on this server comes with its file's path,
+   because the restore command needs it, and each run with a mark for the updates its database
+   had, so the page never pairs it with files from before an update. Table data is rebuilt on each request and never kept in a
    public Livewire property.
 3. **One Save, checked before writing.** Save checks every field and every entered
    secret group in one pass, so one response shows every problem, then runs the engine's
@@ -155,6 +161,8 @@ least four minutes after it began.
   backups stay listed. Backups, cleanup and queued tasks wait until it is fixed, because
   it may hold unfinished work.
 - Every destructive action asks first, with a danger button that repeats its name.
+- Restore steps, the output of `restore.py` and the restore guide give one rule for opening a copy: account
+  for what came later first. None of them says how to enter it, because that can bill or email a customer.
 - Empty history reads "No backups yet", with Create backup once a type is ready.
 - When the engine can't start, a danger callout "Backups can't start" gives the reason
   and the offline overview command.

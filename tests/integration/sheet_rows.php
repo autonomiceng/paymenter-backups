@@ -41,7 +41,7 @@ foreach ([false, true] as $uploadS3) {
         TextEntry::make('action_entry')->hidden(),
     ], ['action_entry' => [Action::make('download')->hidden()]]);
     $sheetSchema = Schema::make($sheetLivewire)->components($sheetRows);
-    $expectedRows = $uploadS3 ? $sheetRows : [$sheetRows[0], $sheetRows[3]];
+    $expectedRows = $uploadS3 ? array_slice($sheetRows, 0, 3) : [$sheetRows[0]];
     if ($sheetSchema->getComponents() !== $expectedRows) {
         throw new RuntimeException('S3 ' . ($uploadS3 ? 'on: visible rows changed' : 'off: empty overview rows remain'));
     }

@@ -164,7 +164,7 @@ async function menu(page, row, name) {
   await livewire(page, () => page.getByRole('menuitem', {name, exact: true}).filter({visible: true}).click());
   const modal = page.locator('.fi-modal.fi-modal-open');
   if (['Details', 'Delete'].includes(name)) await modal.locator('.fi-modal-heading').waitFor();
-  if (name === 'Delete') { const local = modal.getByRole('radio', {name:'This server',exact:true}); if (await local.count() && !await local.isChecked()) await livewire(page, () => local.check()); }
+  if (name === 'Delete') { const local = modal.getByRole('radio', {name:/^This server only/}); if (await local.count() && !await local.isChecked()) await livewire(page, () => local.check()); }
 }
 // Runs the queued task and waits for the open page to show how it ended. Staff leave this page open and watch,
 // so it never reloads here, and one failed read on the way must not end the updates.
@@ -209,10 +209,10 @@ async function uploadToS3(page) {
 }
 async function submitDatabaseBackup(page) {
   const dialog = page.locator('.fi-modal.fi-modal-open');
-  const type = dialog.locator('select[id$=".mode"]');
-  assert.equal(await type.locator('option[value="database-online"]').isEnabled(), true, 'Database backup must be admissible');
-  if (await type.inputValue() !== 'database-online') await livewire(page, () => type.selectOption('database-online'));
-  assert.equal(await type.inputValue(), 'database-online', 'Manual captures must explicitly select Database');
+  const type = dialog.locator('input[type="radio"][value="database-online"]');
+  assert.equal(await type.isEnabled(), true, 'Database backup must be admissible');
+  if (!await type.isChecked()) await livewire(page, () => type.check());
+  assert.equal(await type.isChecked(), true, 'Manual captures must explicitly select Database');
   await livewire(page, () => dialog.getByRole('button', {name: 'Create backup', exact: true}).click());
 }
 // Where a control sits against every box that clips it sideways, so a scrolled table proves it can be reached.
@@ -228,6 +228,14 @@ async function reachable(locator) {
   });
 }
 
+// Every backup that can be downloaded or fetched has Restore steps on its row.
+const usable = page => page.locator('tr:visible').filter({has: page.getByRole('button', {name: 'Restore steps', exact: true})});
+const rowId = async row => (await row.getAttribute('wire:key')).split('.records.').pop();
+// Opens the row's menu and gives its Download link. Escape closes the menu.
+async function downloadLink(page, runId) {
+  await (await findRow(page, runId)).getByRole('button', {name: 'More actions', exact: true}).click();
+  const link = page.locator(`a[href$="/${runId}"]`).filter({visible: true}); await link.waitFor(); return link;
+}
 async function findRow(page, runId) {
   // Filament's stable record key identifies the same row before and after retrieval;
   // a remote-only backup deliberately has no Download anchor yet.
@@ -278,7 +286,7 @@ try {
       }
       await mobile.context().close(); return 'Fresh mobile context; three tabs at 390px; desktop light and dark';
     });
-    await check('mobile backup actions are reachable inside the scrolling table', async () => {
+    await check('mobile backup actions are reachable', async () => {
       const mobile = await login(metadata.admin_email, {width: 390, height: 844}); await load(mobile);
       const geometry = [];
       for (const button of await mobile.getByRole('button', {name: 'More actions', exact: true}).all()) {
@@ -368,7 +376,7 @@ try {
       await load(page, 'Backups'); await livewire(page, () => page.getByRole('button', {name: 'Create backup', exact: true}).first().click());
       const dialog = page.locator('.fi-modal.fi-modal-open'); await dialog.getByRole('heading', {name: 'Create backup', exact: true}).waitFor();
       await shot(page, 'create-backup');
-      assert.match(await dialog.innerText(), /stays online/i);
+      assert.equal(await dialog.getByRole('radio').count(), 2, 'Both backup types must be offered or say why not');
       await closeDialog(page);
     });
   }
@@ -467,7 +475,7 @@ try {
       await unchanged(before);
       assert.match(await page.locator('main').innerText(), /Enter your secret access key/);
       await access.fill(canary); await secret.fill(canary);
-      response = await livewire(page, () => page.getByRole('button', {name:'Create backup',exact:true}).first().click());
+      response = await livewire(page, () => page.getByRole('button', {name:'Set up in AWS',exact:true}).click());
       assert(!response.includes(canary), 'Unrelated server response echoed secret');
       assert.equal(await access.inputValue(), ''); assert.equal(await secret.inputValue(), ''); await closeDialog(page);
       await access.fill(canary); await secret.fill(canary);
@@ -515,6 +523,7 @@ try {
       await setToggle(page, field(page, 's3_encryption'), true);
       const existingKey = await page.getByRole('button', {name:'Show recovery key',exact:true}).count();
       await save(page);
+      const activeBefore = existingKey ? (await nativeOverview()).configuration.encryption.key : {};
       if (existingKey) {
         const rotate = page.getByRole('button', {name:'Create a new recovery key',exact:true});
         if (await rotate.count()) {
@@ -536,12 +545,16 @@ try {
       const file = path.join(output, 'recovery-key.json'); await download.saveAs(file);
       assert((await readFile(file, 'utf8')).includes(secret), 'Recovery download omitted the displayed key');
       const pendingKey = (await nativeOverview()).configuration.encryption.key;
-      assert(pendingKey.pending_fingerprint && !pendingKey.acknowledged, 'The new key must wait for confirmation');
+      // An active key stays confirmed, and stays the one in use, while its replacement waits.
+      assert(pendingKey.pending_fingerprint, 'The new key must wait for confirmation');
+      if (activeBefore.state === 'active') assert.equal(pendingKey.short, activeBefore.short, 'The new key is in use before anyone confirmed it');
+      else assert.equal(pendingKey.acknowledged, false, 'The first key counts as confirmed before anyone saved it');
       await livewire(page, () => dialog.getByRole('button', {name:'I saved it',exact:true}).click());
       await browserState(() => page.locator('.fi-modal.fi-modal-open').count().then(open => open === 0), 'Confirming the key left a dialog open');
       await load(page, 'Settings');
       const confirmedKey = (await nativeOverview()).configuration.encryption.key;
       assert.equal(confirmedKey.acknowledged, true, 'Confirmation did not activate the key');
+      assert.equal(confirmedKey.short, pendingKey.pending_fingerprint.slice(0, 16), 'Another key is active than the one confirmed');
       assert(!confirmedKey.pending_fingerprint, 'The confirmed pending key remains pending');
       assert.equal(await page.getByRole('button', {name:'I saved it',exact:true}).count(), 0, 'Recovery key still awaits acknowledgement');
       assert.equal(await page.getByRole('button', {name:'Show recovery key',exact:true}).count(), 1);
@@ -564,10 +577,10 @@ try {
       await submitDatabaseBackup(page);
       const capture = await newRequest(before, 'run'); assert.equal(capture.arguments.mode, 'database-online');
       const finished = async () => (await requests()).find(r => r.request_id === capture.request_id);
-      await follow(page, capture.request_id, async () => { const run = (await finished()).result?.run_id; return run && page.locator(`a[href$="/${run}"]`).isVisible(); }, 'The open page never showed the finished backup');
+      await follow(page, capture.request_id, async () => { const run = (await finished()).result?.run_id; return run && (await findRow(page, run)).getByRole('button', {name: 'Restore steps', exact: true}).isVisible(); }, 'The open page never showed the finished backup');
       const completed = await finished(); assert.equal(completed.status, 'complete');
-      const link = page.locator(`a[href$="/${completed.result.run_id}"]`); const href = await link.getAttribute('href');
-      const runId = href.split('/').pop(); const archive = await readFile(await archivePath(runId));
+      const runId = completed.result.run_id; const link = await downloadLink(page, runId); const href = await link.getAttribute('href');
+      await page.keyboard.press('Escape'); const archive = await readFile(await archivePath(runId));
       const reply = await page.context().request.get(href); assert.equal(reply.status(), 200);
       assert.match(reply.headers()['content-disposition'], /attachment/); assert.match(reply.headers()['content-disposition'], new RegExp(runId));
       assert.equal(reply.headers()['content-type'], 'application/gzip'); assert.equal(Number(reply.headers()['content-length']), archive.length);
@@ -584,26 +597,13 @@ try {
       await shot(page, 'populated-desktop-dark');
       const mobile = await login(metadata.admin_email, {width: 390, height: 844}); await load(mobile);
       await shot(mobile, 'populated-mobile');
-      // Staff tables keep their rows on phones and scroll inside their card, never the page.
-      const surface = await mobile.locator('.backups-history').evaluate(history => {
-        const table = history.querySelector('table.fi-ta-table'); const card = table.closest('.fi-ta-content-ctn');
-        card.scrollLeft = 0;
-        const scrollBefore = card.scrollLeft;
-        card.scrollLeft = card.scrollWidth;
-        return {stacked: table.classList.contains('fi-ta-table-stacked-on-mobile'), overflow: getComputedStyle(card).overflowX,
-          headers: [...table.querySelectorAll('thead th')].map(cell => cell.innerText.trim()).filter(Boolean),
-          tableWidth: table.scrollWidth, cardWidth: card.clientWidth, cardScrollWidth: card.scrollWidth,
-          scrollBefore, scrollAfter: card.scrollLeft};
-      });
-      assert(!surface.stacked, `Phone history rows stack: ${JSON.stringify(surface)}`);
-      assert(['auto', 'scroll'].includes(surface.overflow), `Phone history does not scroll inside its card: ${JSON.stringify(surface)}`);
-      assert(surface.tableWidth > surface.cardWidth && surface.cardScrollWidth > surface.cardWidth, `Phone history table does not overflow its card: ${JSON.stringify(surface)}`);
-      assert(surface.scrollAfter > surface.scrollBefore, `Phone history card does not move when scrolled: ${JSON.stringify(surface)}`);
-      for (const header of ['Type', 'Size', 'Location']) assert(surface.headers.includes(header), `Phone history lost ${header}: ${JSON.stringify(surface)}`);
-      const mobileLink = mobile.getByRole('link', {name: 'Download', exact: true}).first();
-      await mobileLink.scrollIntoViewIfNeeded(); await shot(mobile, 'mobile-history-actions');
-      const download = await reachable(mobileLink);
-      assert(download.left >= download.clipLeft - 1 && download.right <= download.clipRight + 1, `Phone Download is clipped: ${JSON.stringify(download)}`);
+      // A phone shows each backup as one block, with nothing to scroll sideways.
+      const surface = await mobile.locator('.backups-history .fi-ta-content-ctn').evaluate(card => ({cardWidth: card.clientWidth, cardScrollWidth: card.scrollWidth}));
+      assert(surface.cardScrollWidth <= surface.cardWidth + 1, `Phone history scrolls sideways: ${JSON.stringify(surface)}`);
+      const steps = mobile.getByRole('button', {name: 'Restore steps', exact: true}).filter({visible: true}).first();
+      await steps.scrollIntoViewIfNeeded(); await shot(mobile, 'mobile-history-actions');
+      const reach = await reachable(steps);
+      assert(reach.left >= reach.clipLeft - 1 && reach.right <= reach.clipRight + 1, `Phone Restore steps is clipped: ${JSON.stringify(reach)}`);
       const geometry = await mobile.evaluate(() => ({viewport: innerWidth, scroll: document.documentElement.scrollWidth}));
       assert(geometry.scroll <= geometry.viewport + 1, `Populated mobile overflow: ${JSON.stringify(geometry)}`);
       await mobile.context().close();
@@ -617,15 +617,11 @@ try {
         assert(report.download, 'Capture and download route must be verified first');
         const viewport = device === 'mobile' ? {width: 390, height: 844} : {width: 1440, height: 1000};
         const client = await login(metadata.admin_email, viewport); await load(client);
-        const link = client.locator(`a[href$="/${report.download.runId}"]`); await link.scrollIntoViewIfNeeded();
-        if (device === 'mobile') {
-          const row = await findRow(client, report.download.runId);
-          const more = row.getByRole('button', {name: 'More actions', exact: true});
-          const rect = await more.evaluate(button => button.getBoundingClientRect().toJSON());
-          assert(rect.left >= -1 && rect.right <= viewport.width + 1, `Mobile More actions outside viewport: ${JSON.stringify(rect)}`);
-          await more.click(); await client.getByRole('menuitem', {name: 'Details', exact: true}).filter({visible: true}).waitFor();
-          await shot(client, 'mobile-more-menu'); await client.keyboard.press('Escape');
-        }
+        const row = await findRow(client, report.download.runId);
+        const more = row.getByRole('button', {name: 'More actions', exact: true}); await more.scrollIntoViewIfNeeded();
+        const rect = await more.evaluate(button => button.getBoundingClientRect().toJSON());
+        assert(rect.left >= -1 && rect.right <= viewport.width + 1, `${device} More actions outside viewport: ${JSON.stringify(rect)}`);
+        const link = await downloadLink(client, report.download.runId); await shot(client, device + '-more-menu');
         const downloading = client.waitForEvent('download'); void downloading.catch(() => {});
         await link.click(); const download = await downloading; assert.equal(await download.failure(), null);
         const file = path.join(output, device + '-download.tar.gz'); await download.saveAs(file);
@@ -647,17 +643,17 @@ try {
         assert.equal((await requests()).find(r => r.request_id === pending.request_id).status, 'complete'); await load(page);
       }
       // Delete all verified rows except the final one through actual UI confirmations.
-      while (await page.getByRole('link', {name: 'Download', exact: true}).count() > 1) {
-        const link = page.getByRole('link', {name: 'Download', exact: true}).last(); const runId = (await link.getAttribute('href')).split('/').pop();
+      while (await usable(page).count() > 1) {
+        const runId = await rowId(usable(page).last());
         const row = await findRow(page, runId); const before = await requests(); await menu(page, row, 'Delete');
-        const dialog = page.locator('.fi-modal.fi-modal-open'); const api = await localDeletionPreview(runId); assert.equal(api.refusal,null); assert(api.local_copy && !api.remote_copy); assert.equal(await dialog.getByRole('button',{name:'Delete backup',exact:true}).isVisible(),true); (report.localDeletionPreviews ||= []).push({runId,api,submitVisible:true,localSelected:await dialog.getByRole('radio',{name:'This server',exact:true}).count() ? await dialog.getByRole('radio',{name:'This server',exact:true}).isChecked() : null}); assert.match(await dialog.innerText(), /The file on this server|The copy in S3/); if (await dialog.getByRole('radio', {name:'This server',exact:true}).count()) assert.equal(await dialog.getByRole('radio', {name:'This server',exact:true}).isChecked(),true); await shot(page, 'delete-confirmation');
+        const dialog = page.locator('.fi-modal.fi-modal-open'); const api = await localDeletionPreview(runId); assert.equal(api.refusal,null); assert(api.local_copy && !api.remote_copy); assert.equal(await dialog.getByRole('button',{name:'Delete backup',exact:true}).isVisible(),true); (report.localDeletionPreviews ||= []).push({runId,api,submitVisible:true,localSelected:await dialog.getByRole('radio',{name:/^This server only/}).count() ? await dialog.getByRole('radio',{name:/^This server only/}).isChecked() : null}); assert.match(await dialog.innerText(), /only copy of this backup|S3 copy stays/); if (await dialog.getByRole('radio', {name:/^This server only/}).count()) assert.equal(await dialog.getByRole('radio', {name:/^This server only/}).isChecked(),true); await shot(page, 'delete-confirmation');
         const archiveFile = await archivePath(runId);
         await livewire(page, () => dialog.getByRole('button', {name: 'Delete backup', exact: true}).click());
         const pending = await newRequest(before, 'delete'); assert((await stat(archiveFile)).isFile(), 'Queued delete removed bytes during FPM request');
         await control('worker', ['--request-id', pending.request_id]); assert.equal((await requests()).find(r => r.request_id === pending.request_id).status, 'complete');
         await assert.rejects(stat(archiveFile), {code: 'ENOENT'}); await load(page);
       }
-      const link = page.getByRole('link', {name: 'Download', exact: true}).first(); const runId = (await link.getAttribute('href')).split('/').pop();
+      const runId = await rowId(usable(page).first());
       const before = await requests(); await menu(page, await findRow(page, runId), 'Delete');
       const dialog = page.locator('.fi-modal.fi-modal-open'); assert.match(await dialog.innerText(), /Can't delete|only usable backup|no other verified/i);
       assert.equal(await dialog.getByRole('button', {name: 'Delete backup', exact: true}).count(), 0); assert.deepEqual(await requests(), before);
@@ -666,13 +662,13 @@ try {
     await check('limited admin gets 403 for page and download', async () => {
       const limited = await login(metadata.limited_email);
       assert.equal((await limited.goto(metadata.admin_url)).status(), 403);
-      const href = report.download ? metadata.admin_url + '/download/' + report.download.runId : await page.getByRole('link', {name: 'Download', exact: true}).first().getAttribute('href');
+      const href = report.download ? metadata.admin_url + '/download/' + report.download.runId : metadata.admin_url + '/download/' + await rowId(usable(page).first());
       assert(href, 'A verified download route is needed');
       const response = await limited.context().request.get(href); assert.equal(response.status(), 403);
       await limited.context().close();
     });
     await check('changed archive blocks download and verification finishes failed', async () => {
-      await load(page); const link = page.getByRole('link', {name: 'Download', exact: true}).first(); const href = await link.getAttribute('href'); const runId = href.split('/').pop();
+      await load(page); const runId = await rowId(usable(page).first()); const href = await (await downloadLink(page, runId)).getAttribute('href');
       await control('corrupt', ['--run-id', runId]); const response = await page.context().request.get(href, {maxRedirects: 0}); assert.equal(response.status(), 302); assert.match(response.headers().location, /\/admin\/backups$/);
       await load(page); assert.equal(await page.locator(`a[href="${href}"]`).count(), 0);
       const before = await requests(); await livewire(page, () => page.getByRole('button', {name: 'Verify', exact: true}).first().click());
@@ -685,13 +681,13 @@ try {
     await check('preview refuses last good with known damaged candidate; deleting damaged preserves good', async () => {
       const active = (await requests()).filter(item => ['pending', 'deferred', 'launching', 'running'].includes(item.status));
       assert.equal(active.length, 0, 'Resolve active requests explicitly before this edge check');
-      assert.equal(await page.getByRole('link', {name: 'Download', exact: true}).count(), 0, 'Edge fixture must begin with no good copy');
+      assert.equal(await usable(page).count(), 0, 'Edge fixture must begin with no good copy');
       assert.equal(await page.getByRole('button', {name: 'Verify', exact: true}).count(), 1, 'Exactly one known damaged copy is required');
       let before = await requests(); await livewire(page, () => page.getByRole('button', {name: 'Create backup', exact: true}).first().click());
       await submitDatabaseBackup(page);
       const capture = await newRequest(before, 'run'); assert.equal(capture.arguments.mode, 'database-online'); await control('worker', ['--request-id', capture.request_id]); await load(page);
       assert.equal((await requests()).find(item => item.request_id === capture.request_id).status, 'complete');
-      const href = await page.getByRole('link', {name: 'Download', exact: true}).first().getAttribute('href'); const goodId = href.split('/').pop();
+      const goodId = await rowId(usable(page).first());
       const goodPath = await archivePath(goodId); const bytes = await readFile(goodPath);
       // A copy whose last full check failed is not counted as a survivor, so the preview refuses.
       // Execution-time refusal for undetected damage stays covered by the engine tests.
@@ -704,7 +700,7 @@ try {
       await livewire(page, () => page.locator('.fi-modal.fi-modal-open').getByRole('button', {name: 'Delete backup', exact: true}).click());
       const cleanup = await newRequest(before, 'delete'); await control('worker', ['--request-id', cleanup.request_id]);
       assert.equal((await requests()).find(item => item.request_id === cleanup.request_id).status, 'complete'); assert.deepEqual(await readFile(goodPath), bytes);
-      await load(page); assert.equal(await page.getByRole('link', {name: 'Download', exact: true}).count(), 1); await shot(page, 'good-survivor');
+      await load(page); assert.equal(await usable(page).count(), 1); await shot(page, 'good-survivor');
       return {capture: capture.request_id, goodId, previewRefused: true, damagedDelete: cleanup.request_id};
     });
   }
@@ -722,7 +718,7 @@ try {
       const task = await newRequest(before, 'retention'); assert.equal(task.arguments.execute, true);
       await control('worker', ['--request-id', task.request_id]); await load(page);
       assert.equal((await requests()).find(item => item.request_id === task.request_id).status, 'complete');
-      assert.equal(await page.getByRole('link', {name:'Download',exact:true}).count(), 2);
+      assert.equal(await usable(page).count(), 2);
       assert.equal(await cleanup.isDisabled(), true); return {request:task.request_id, localDatabaseSurvivors:2};
     });
     await check('Upload to S3 and S3-only Database capture retrieve verified Download bytes', async () => {
@@ -752,10 +748,10 @@ try {
       const storageCompleted = (await requests()).find(item => item.request_id === storageTest.request_id);
       assert.equal(storageCompleted.status, 'complete'); assert.equal(storageCompleted.result.verified, true);
       assert.equal(storageCompleted.result.destination, 's3');
-      const first = page.getByRole('link', {name:'Download',exact:true}).first(); const uploadId = (await first.getAttribute('href')).split('/').pop();
+      const uploadId = await rowId(usable(page).first());
       let before = await requests(); await menu(page, await findRow(page, uploadId), 'Upload to S3');
       const delivery = await newRequest(before, 'deliver'); assert.equal(delivery.arguments.run_id, uploadId);
-      const uploaded = (await findRow(page, uploadId)).getByText('This server, S3', {exact:true});
+      const uploaded = (await findRow(page, uploadId)).getByText('This server and S3', {exact:true}).filter({visible:true});
       await follow(page, delivery.request_id, () => uploaded.isVisible(), 'The open page never showed the finished upload');
       assert.equal((await requests()).find(item => item.request_id === delivery.request_id).status, 'complete');
       await load(page, 'Settings'); await checked(page, field(page, 'keep_local'), false); await save(page); await load(page);
@@ -776,7 +772,7 @@ try {
       await control('worker', ['--request-id', retrieve.request_id]); await load(page);
       const retrieved = (await requests()).find(item => item.request_id === retrieve.request_id);
       assert.equal(retrieved.status, 'complete');
-      const link = page.locator(`a[href$="/${runId}"]`); await link.waitFor();
+      const link = await downloadLink(page, runId);
       const downloading = page.waitForEvent('download'); void downloading.catch(() => {}); await link.click();
       const download = await downloading; assert.equal(await download.failure(), null);
       const file = path.join(output, 's3-retrieved.tar.gz'); await download.saveAs(file);
@@ -798,7 +794,7 @@ try {
       assert(retentionCompleted.result.removed.s3.includes(uploadId), 'Independent S3 count did not remove the older uploaded copy');
       assert(!retentionCompleted.result.removed.s3.includes(runId), 'Cleanup removed the newest remote copy');
       assert.deepEqual(await readFile(await archivePath(runId)), await readFile(file), 'Cleanup removed or changed the retrieved copy');
-      await page.locator(`a[href$="/${runId}"]`).waitFor();
+      await downloadLink(page, runId);
       await load(page, 'Settings'); await checked(page, field(page, 'keep_local')); await checked(page, field(page, 'upload_s3'), false); await save(page);
       return {storageTest:storageTest.request_id, delivery:delivery.request_id, capture:capture.request_id, retrieve:retrieve.request_id, retention:retention.request_id, runId, remoteFormat:journal.remote?.format, verifiedDownload:true, retrievedSurvivesCleanup:true, loopbackOnly:true};
     });

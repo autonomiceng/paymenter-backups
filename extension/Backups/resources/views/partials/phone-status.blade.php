@@ -1,3 +1,4 @@
-{{-- A history row's status and note under its date, for phones. --}}
-<span @if ($record['status_tone']) data-backups-tone="{{ $record['status_tone'] }}" @endif><x-filament::badge :color="$record['status_color']" size="sm" :href="$record['status_url'] ?? null" :tag="isset($record['status_url']) ? 'a' : 'span'">{{ $record['status_label'] }}</x-filament::badge></span>
+{{-- What a history row says under its date, for phones. --}}
+@if ($record['kind'] !== 'history-error')<span style="display: block">{{ implode(', ', array_filter([$record['type'], $record['size'] === null ? null : $record['size_label'], $record['location'] === '—' ? null : (str_starts_with($record['location'], 'S3') ? $record['location'] : lcfirst($record['location']))])) }}@if ($record['location_note'] ?? null). {{ $record['location_note'] }}@endif</span>@endif
+<span @if ($record['status_tone']) data-backups-tone="{{ $record['status_tone'] }}" @endif style="display: inline-block; margin-top: .25rem"><x-filament::badge :color="$record['status_color']" size="sm" :href="$record['status_url'] ?? null" :tag="isset($record['status_url']) ? 'a' : 'span'">{{ $record['status_label'] }}</x-filament::badge></span>
 @if ($record['detail'])<span style="display: block; margin-top: .25rem">{{ $record['detail'] }}</span>@endif

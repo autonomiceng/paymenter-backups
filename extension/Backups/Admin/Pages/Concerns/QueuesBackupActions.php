@@ -2,15 +2,18 @@
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Filament\Actions\Action;
-use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Radio;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
-use Filament\Schemas\Components\Callout;
-use Filament\Schemas\Components\Text;
+use Filament\Schemas\Components\Actions;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\Alignment;
+use Filament\Support\Enums\Size;
 use Illuminate\Support\Facades\Auth;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
+use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\Runtime;
 
 trait QueuesBackupActions
@@ -46,7 +49,8 @@ trait QueuesBackupActions
 
     protected function getHeaderActions(): array
     {
-        return [$this->createBackupAction()->extraAttributes(['x-cloak' => true, 'x-show' => "backupsTab === 'backups'"])];
+        // With no answer from the engine nothing can start, and the page says what to fix instead.
+        return [$this->createBackupAction()->visible(fn () => $this->readable())->extraAttributes(['x-cloak' => true, 'x-show' => "backupsTab === 'backups'"])];
     }
 
     /** A type that can start now, database first because it never takes the site offline. */
@@ -63,39 +67,23 @@ trait QueuesBackupActions
 
     public function createBackupAction(): Action
     {
-        $blockedTitle = fn () => match (true) {
-            $this->nothingCanStart() => 'Backups aren\'t ready',
-            $this->blockers('full-quiesced') !== [] => 'Full backups aren\'t ready',
-            default => 'Database backups aren\'t ready',
-        };
-        $blockedText = function () {
-            $modes = $this->nothingCanStart() ? ['database-online', 'full-quiesced'] : [$this->blockers('full-quiesced') !== [] ? 'full-quiesced' : 'database-online'];
-            $titles = [];
-            foreach ($modes as $mode) { foreach ($this->blockers($mode) as $item) { $titles[$item['title']] = true; } }
-            return implode('. ', array_keys($titles)) . '.';
-        };
-        $base = [
-            'full-quiesced' => 'The database and all Paymenter files, except logs, cache and sessions. The site stays online.',
-            'database-online' => 'The database only. The site stays online.',
-        ];
+        $why = fn (string $mode) => implode('. ', array_unique(array_column($this->blockers($mode), 'title'))) . '.';
         return Action::make('createBackup')->label('Create backup')->icon('ri-add-line')
             ->modalHeading('Create backup')->modalWidth('lg')->modalFooterActionsAlignment(Alignment::End)
             ->fillForm(fn () => ['mode' => $this->preferredMode()])
             ->schema([
-                Select::make('mode')->label('Type')->required()->live()->selectablePlaceholder(false)
-                    ->options(Messages::MODES)
-                    ->helperText(fn (Get $get) => isset($base[$get('mode')]) ? $base[$get('mode')] . ($this->blockers($get('mode')) !== [] ? ' Not ready yet.' : '') : null)
-                    // A type that cannot start is shown but not selectable; the callout says why.
-                    ->disableOptionWhen(fn (string $value) => !$this->nothingCanStart() && $this->blockers($value) !== []),
-                Callout::make($blockedTitle)->warning()
-                    ->description($blockedText)
-                    ->actions([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
+                Radio::make('mode')->hiddenLabel()->required()->live()->options(Messages::MODES)
+                    ->descriptions(fn () => array_map(fn (string $mode) => $this->blockers($mode) === [] ? Messages::RESTORES[$mode] : Sheet::reason('Can\'t run yet. ' . $why($mode)),
+                        ['full-quiesced' => 'full-quiesced', 'database-online' => 'database-online']))
+                    ->disableOptionWhen(fn (string $value) => $this->blockers($value) !== []),
+                Actions::make([$this->link('createBackupSetup', 'See what\'s needed', static::getUrl(['tab' => 'backups']) . '#setup')])
                     ->visible(fn () => $this->blockers('full-quiesced') !== [] || $this->blockers('database-online') !== []),
-                Callout::make(fn () => $this->cleanupWarning())->warning()
-                    ->actions([$this->link('createBackupLimits', Messages::GO_TO_SETTINGS, $this->settingsUrl('storage'))])
-                    ->visible(fn () => !$this->nothingCanStart() && $this->cleanupWarning() !== null),
-                Text::make(fn (Get $get) => ($this->createInfoLine($get('mode')) ?? $this->startLine()) . ' You can leave this page.')->color('gray')
-                    ->visible(fn () => !$this->nothingCanStart()),
+                Group::make([
+                    Sheet::row(TextEntry::make('create_to')->label('Goes to')->state(fn () => $this->goesTo())),
+                    Sheet::row(TextEntry::make('create_deletes')->label('Also deletes')->state(fn () => $this->cleanupWarning())),
+                    Sheet::row(TextEntry::make('create_starts')->label('Starts')
+                        ->state(fn (Get $get) => ucfirst(preg_replace('/^Starts /', '', $this->createInfoLine($get('mode')) ?? $this->startLine())) . ' The site stays online, and you can leave this page.')),
+                ])->dense()->extraAttributes(['class' => 'backups-facts'])->visible(fn () => !$this->nothingCanStart()),
             ])
             ->modalSubmitAction(fn (Action $action) => $this->nothingCanStart() ? false : $action)
             ->modalSubmitActionLabel('Create backup')
@@ -125,6 +113,14 @@ trait QueuesBackupActions
         return $s3 || $copies ? Messages::s3CleanupWarning($s3, $copies) : null;
     }
 
+    private function goesTo(): string
+    {
+        $here = $this->storage()['keep_local'] ?? true;
+        if (!$this->uploadsToS3()) { return 'This server only'; }
+        $s3 = 'S3 (' . (($this->encryption()['enabled'] ?? false) ? 'encrypted' : 'not encrypted') . ')';
+        return $this->pendingKeyShort() !== null && $this->keyState() !== 'active' ? 'This server. Uploads to S3 wait for the recovery key' : ($here ? 'This server, then ' . $s3 : $s3);
+    }
+
     /** At most one line about when a new backup starts. */
     private function createInfoLine(?string $mode): ?string
     {
@@ -138,7 +134,7 @@ trait QueuesBackupActions
 
     public function testStorageAction(): Action
     {
-        return Action::make('testStorage')->label('Test storage')->color('gray')
+        return Action::make('testStorage')->label('Test storage')->color('gray')->button()->outlined()->size(Size::Small)
             ->disabled(fn () => $this->activeRequest('destination-test') !== null)
             ->tooltip(fn () => $this->activeRequest('destination-test') ? null :
                 Messages::storageTestHint($this->uploadsToS3(), $this->storage()['s3_bucket'] ?? null))
@@ -165,7 +161,7 @@ trait QueuesBackupActions
 
     public function applyRetentionAction(): Action
     {
-        return Action::make('applyRetention')->label('Run cleanup')->color('gray')
+        return Action::make('applyRetention')->label('Run cleanup')->color('gray')->button()->outlined()->size(Size::Small)
             ->disabled(fn () => !$this->cleanupUseful())
             ->requiresConfirmation()->modalHeading('Run cleanup?')
             ->modalDescription(fn () => Messages::cleanupConfirmation($this->retentionPending(), $this->keepPlaces()))

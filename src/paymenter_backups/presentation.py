@@ -78,7 +78,7 @@ def run_entry(state, item, active_runs, envelope=None):
              "verified_at": None, "verification_source": None,
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id")),
-             "awaits_upload": False, "in_s3": False, "s3_usable": False}
+             "awaits_upload": False, "in_s3": False, "s3_usable": False, "updates": identifier(item.get("updates"))}
     remote = item.get("remote") or item.get("delivery_intent") or {}
     from . import remote_artifacts
     try:
@@ -98,6 +98,8 @@ def run_entry(state, item, active_runs, envelope=None):
     if item.get("local_complete") and not artifacts.deleted(item):
         entry["local"], download, entry["size"] = artifacts.local_copy(state, item)
         entry["download"] = code(download)
+        # For the restore command on the page. An offline overview may be pasted into a ticket, so it names no folder.
+        entry["path"] = item["archive_path"] if entry["local"] and envelope is not None else None
         if download not in ("ready", "verify") and status not in ("running", "attention"):
             entry["status"] = "damaged"
         entry["awaits_upload"] = envelope is not None and awaits_upload(item, envelope["settings"])
