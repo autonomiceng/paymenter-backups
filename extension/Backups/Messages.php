@@ -24,12 +24,14 @@ final class Messages
             throw new \RuntimeException('observer-result-invalid');
         }
         $state = $reason === 'backup-failed' ? 'have failed' : 'are overdue';
-        $since = $reason === 'backup-failed' ? 'No good copy has been made since.' : 'No new copy was made in time.';
         $kind = strtok($key, ':');
+        $offsite = str_ends_with($key, ':offsite');
+        $since = $reason === 'backup-failed'
+            ? "No good {$kind} backup has " . ($offsite ? 'reached S3' : 'been made on this server') . ' since.'
+            : "No {$kind} backup " . ($offsite ? 'reached S3' : 'was made on this server') . ' in time.';
         // The cause can change before the mail goes out, so the mail leaves it to the page.
-        $next = str_ends_with($key, ':offsite')
-            ? "Check what Backups says about {$kind} backups. Create one if needed, then confirm its copy is in S3."
-            : "Check what Backups says about {$kind} backups and the free disk space. Then create one and confirm it finishes.";
+        $next = $offsite ? 'Open Backups, create one, and check that its copy is in S3.'
+            : 'Open Backups, check the free disk space, create one, and check that it finishes.';
         return ['subject' => $labels[$key] . ' ' . $state, 'body' => $since . "\n\n" . $next];
     }
 
