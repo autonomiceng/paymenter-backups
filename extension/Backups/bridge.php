@@ -136,10 +136,10 @@ try {
         $billing = ['daily_time' => $billingRows['cronjob_time'], 'timezone' => $billingRows['timezone'] ?? $config->get('app.timezone', 'UTC')];
     }
     // Settings reads share the envelope but never open or decrypt the credential store.
-    $readEnvelope = static function (array $credentials = []) use ($base, $root, $identity, $db, $settings, $extension, $config, $billingRows, $billing, $frameworkContext): array {
+    $readEnvelope = static function (array $credentials = []) use ($base, $root, $identity, $db, $prefix, $settings, $extension, $config, $billingRows, $billing, $frameworkContext): array {
         return [
             'schema_version' => 1, 'app' => $base, 'owner_uid' => posix_geteuid(), 'private_root' => $root, 'installation_uuid' => $identity['installation_uuid'], 'docroots' => array_values(array_unique([$base . '/public', ...array_map('realpath', $settings['extra_docroots'])])),
-            'database' => ['driver' => $db['driver'], 'host' => $db['host'] ?? 'localhost', 'port' => $db['port'] ?? 3306, 'socket' => $db['unix_socket'] ?? '', 'name' => $db['database'], 'user' => $db['username'], 'password' => $db['password']],
+            'database' => ['driver' => $db['driver'], 'host' => $db['host'] ?? 'localhost', 'port' => $db['port'] ?? 3306, 'socket' => $db['unix_socket'] ?? '', 'name' => $db['database'], 'user' => $db['username'], 'password' => $db['password'], 'prefix' => $prefix],
             'settings' => array_replace($settings, ['extension_enabled' => (bool) $extension['enabled']]), 'credentials' => array_intersect_key($credentials, array_flip(['access_key', 'secret_key', 'session_token'])), 'archive_encryption_credentials' => \Paymenter\Extensions\Others\Backups\ArchiveEncryption::wire($credentials['archive_encryption'] ?? []),
             'framework' => ['keys_in_file' => FrameworkStores::keysInFile($base, $frameworkContext['key_digest'] ?? FrameworkStores::keyDigest($config)),
                 'stores' => FrameworkStores::describe($base, $config), 'maintenance_driver' => $config->get('app.maintenance.driver', 'file'), 'cache_driver' => $config->get('cache.default'), 'session_driver' => $config->get('session.driver'), 'queue_driver' => $config->get('queue.default'), 'filesystem_driver' => $config->get('filesystems.default'), 'app_url' => $billingRows['app_url'] ?? $config->get('app.url'), 'timezone' => $billingRows['timezone'] ?? $config->get('app.timezone'), 'app_key' => $config->get('app.key'), 'cipher' => $config->get('app.cipher', 'AES-256-CBC')],

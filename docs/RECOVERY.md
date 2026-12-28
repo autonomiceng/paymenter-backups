@@ -14,7 +14,7 @@ Backups on the server, downloads and exports aren't encrypted. Keep them private
 
 ## Restore a backup
 
-`restore.py` turns a backup into a **closed copy** in a new folder and an empty database. It
+`restore.py` turns a backup into a **closed copy** in a new folder and its own new, empty database. It
 never changes the old shop and doesn't need it. The copy's `.env` has no database, app key or
 passwords, so nothing that runs in the copy can charge, renew or email anyone. You open it
 yourself, once you have accounted for everything that happened after the backup.
@@ -49,7 +49,8 @@ or newer.
    copy's `.env`, even while it's closed.
 2. As root, make a folder for the site's user, outside every website. For a user `paymenter`:
    `install -d -o paymenter -g paymenter /srv/paymenter-copy`
-3. Create an empty database, and a user with all rights on that database and no other.
+3. Create a new, empty database only for this copy, and a user with all rights on that database
+   and no other. Every restore needs its own.
 4. If a cron job or queue worker already uses the new folder, stop it.
 5. As the site's user, run:
 
@@ -68,7 +69,7 @@ Name the `.tar.gz.gpg` file for a backup from S3; the command asks for its recov
 
 The command checks every byte first and stops if anything is damaged, incomplete or doesn't
 belong together. It refuses a used folder, a folder inside a website, and a database that isn't
-empty. If it stops, run it again. Use another empty database if the import had begun. Only if it's
+empty. If it stops, run it again. Use another new database if the import had begun. Only if it's
 killed does a private folder, `.app.restoring`, stay beside the copy until the next run.
 
 At the end it shows the newest order, invoice, completed payment and cancellation in the copy. Check there that

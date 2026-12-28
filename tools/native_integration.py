@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import selectors
+import shlex
 import shutil
 import signal
 import socket
@@ -768,7 +769,12 @@ class NativeDrill:
         restored = parent / 'app'
         sql = ['mariadb', '--no-defaults', '--socket=' + require_maria_socket_path(sock), '-uroot', '-N', '-e']
         dump = ['mariadb-dump', '--no-defaults', '--socket=' + sock, '-uroot', '--skip-dump-date', '--skip-extended-insert']
-        environment = {'PATH': str(pathlib.Path(self.args.gpg_reader).resolve().parent) + ':' + child_environment()['PATH']}
+        # The command looks for `gpg`, so that name has to run exactly the chosen one.
+        reader = self.work / 'gpg-reader'
+        reader.mkdir()
+        (reader / 'gpg').write_text(f'#!/bin/sh\nexec {shlex.quote(os.path.abspath(self.args.gpg_reader))} "$@"\n')
+        (reader / 'gpg').chmod(0o755)
+        environment = {'PATH': f"{reader}:{child_environment()['PATH']}"}
         def charges():
             return self.ledger.read_text().count('charged') if self.ledger.exists() else 0
         # The old shop charges the renewal after the backup, so the backup still has it as due.
@@ -854,7 +860,7 @@ class NativeDrill:
             raise RuntimeError('the opened shop did no work')
         if charges() != 1:
             raise RuntimeError('a renewal that was accounted for was charged again')
-        self.second_restore(tool / 'restore.py', restored, account, sock)
+        self.second_restore(tool / 'restore.py', restored, account, sock, sql)
         return uploaded, restored_results, uploaded['original_checkpoint_sha256']
 
     def check_private_link(self, restored, said):
@@ -874,8 +880,12 @@ class NativeDrill:
             if status(owner, link.replace(self.native_url, local)) != 302 or status(owner, local + '/login') != 200:
                 raise RuntimeError('the private link does not get past maintenance mode')
 
-    def second_restore(self, tool, shop, account, sock):
-        """The restored shop backs itself up like any other, and that backup restores too."""
+    def second_restore(self, tool, shop, account, sock, sql):
+        """The restored shop backs itself up like any other, now with a table prefix, and its exported kit restores too."""
+        tables = execute(sql + ["SELECT table_name FROM information_schema.tables WHERE table_schema='paymenter_restore'"]).decode().split()
+        execute(sql + ['RENAME TABLE ' + ', '.join(f'paymenter_restore.`{name}` TO paymenter_restore.`shop_{name}`' for name in tables)])
+        database = shop / 'config/database.php'
+        database.write_text(database.read_text().replace("'prefix' => ''", "'prefix' => 'shop_'"))
         private, bridge = shop.with_name('app-backups-private'), shop / 'extensions/Others/Backups/bridge.php'
         _, seen, environment = fixture_launcher(self.work / 'second-bin', shop, self.php, bridge)
         cli = [sys.executable, '-I', '-B', shop / 'extensions/Others/Backups/runtime/cli.py',
@@ -883,12 +893,26 @@ class NativeDrill:
         execute([self.php, 'artisan', 'backups:guard'], cwd=shop)
         execute(cli + ['tick', '--execute', '--scheduled'], env=environment)
         guarded_write(cli, ['run', '--execute', '--mode', 'full-quiesced'], env=environment, timeout=300)
-        backup, = (private / 'backups').glob('*.tar.gz')
-        again = shop.with_name('again')
-        execute([sys.executable, '-I', tool, backup, '--to', again, '--php', self.php],
-                input='\n'.join([sock, 'paymenter_again', *account]).encode() + b'\n', timeout=300)
+        journal, = (json.loads(path.read_text()) for path in (private / 'runs').glob('*/journal.json'))
+        if not journal.get('updates'):
+            raise RuntimeError('the backup of a shop with a table prefix does not record which updates its database had')
+        kit, again = self.work / 'kit', shop.with_name('again')
+        execute(cli + ['export', journal['run_id'], '--output', kit], env=environment)
+        command = [sys.executable, '-I', tool, kit / 'backup.tar.gz', '--database', kit / 'backup.tar.gz', '--to', again, '--php', self.php]
+        answers = '\n'.join([sock, 'paymenter_again', *account]).encode() + b'\n'
+        # An event left in a database without tables would run in the copy's data.
+        execute(sql + ["GRANT EVENT ON paymenter_again.* TO 'paymenter_fixture_user'@'localhost'; CREATE EVENT paymenter_again.leftover ON SCHEDULE EVERY 1 YEAR DO DO 1"])
+        refused = subprocess.run(list(map(str, command)), input=answers, capture_output=True, timeout=300, env=child_environment())
+        if refused.returncode != 1 or b"paymenter_again isn't empty" not in refused.stderr or again.exists():
+            raise RuntimeError('a database with an event was not refused: ' + refused.stderr.decode()[-2000:])
+        execute(sql + ['DROP EVENT paymenter_again.leftover'])
+        said = execute(command, input=answers, timeout=300).decode()
+        if "isn't beside" in said or "can't be" in said:
+            raise RuntimeError('the kit of a shop with a table prefix did not restore whole: ' + said)
         again.with_name('again.env').rename(again / '.env')
         execute([self.php, CHECKER, again, 'restore'])
+        if execute(sql + ["SELECT value FROM paymenter_again.shop_settings WHERE `key`='private_root'"]).decode().strip() != str(again) + '-backups-private':
+            raise RuntimeError('the copy still has the backup folder of the shop it came from')
 
 
 def main():
@@ -905,6 +929,8 @@ def main():
     parser.add_argument('--slow-step-delay', type=int, default=0, metavar='SECONDS',
                         help='Pause before the schedule drill to exercise expiry of the earlier billing guard')
     args = parser.parse_args()
+    if not os.path.isfile(args.gpg_reader) or not os.access(args.gpg_reader, os.X_OK):
+        parser.error('--gpg-reader must be the path of a program')
     if args.slow_step_delay < 0:
         parser.error('--slow-step-delay must be nonnegative')
     workbase = private_work_directory('paymenter-backups-native-')

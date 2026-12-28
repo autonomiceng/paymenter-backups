@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restore a backup into a new folder and an empty database, as a closed copy.
+"""Restore a backup into a new folder and its own new, empty database, as a closed copy.
 
   restore.py BACKUP --to FOLDER
   restore.py --next FOLDER
@@ -157,6 +157,8 @@ def checked(path, scratch, keys):
             recovery.require(inside is not None and inside.size <= recovery.MANIFEST_LIMIT)
             manifest = recovery.decode(archive.extractfile(inside).read())
         beside = path.with_name(path.name.removesuffix(".tar.gz") + ".manifest.json")
+        if path.name == "backup.tar.gz" and not beside.is_file():
+            beside = path.with_name("manifest.json")  # The names in an exported kit.
         outer = json.loads(beside.read_text())["archive"] if beside.is_file() else {"sha256": "0" * 64, "size": path.stat().st_size}
         recovery.manifest_schema({**manifest, "archive": outer}, manifest["run_id"], manifest["installation_uuid"])
         with recovery.file_reader(path) as stream:
@@ -196,12 +198,12 @@ def payload(archive, name):
         yield outer.extractfile(next(member for member in outer if member.name.removeprefix("./") == name))
 
 
-def updates(archive):
+def updates(archive, prefix):
     """The database changes that Paymenter and its extensions had made when this backup ran."""
-    names, inside = set(), False
+    names, inside, start = set(), False, f"INSERT INTO `{prefix}migrations` ".encode()
     with payload(archive, "database.sql") as dump:
         for line in dump:
-            inside = inside or line.startswith(b"INSERT INTO `migrations` ")
+            inside = inside or line.startswith(start)
             if inside:
                 names.update(re.findall(rb"\(\d+,'([^']+)',\d+\)", line))
                 inside = not line.rstrip().endswith(b";")
@@ -243,17 +245,28 @@ def unpack(archive, folder):
 
 # Settings and the database
 
-def dotenv(php, app, path):
-    """Read an .env file with the copy's own parser, so quotes and comments mean what Paymenter sees."""
-    code = 'require $argv[1]."/vendor/autoload.php"; echo "\\n".json_encode(Dotenv\\Dotenv::parse(file_get_contents($argv[2])), JSON_THROW_ON_ERROR);'
+def ask_copy(php, app, code, *arguments):
+    """Let the copy's own code read its files, so they mean what Paymenter sees."""
+    code = 'require $argv[1]."/vendor/autoload.php"; ' + code + ' echo "\\n".json_encode($answer, JSON_THROW_ON_ERROR);'
     try:
-        result = subprocess.run([php, "-d", "display_errors=stderr", "-d", "error_reporting=1", "-r", code, str(app), str(path)],
+        result = subprocess.run([php, "-d", "display_errors=stderr", "-d", "error_reporting=1", "-r", code, str(app), *map(str, arguments)],
                                 capture_output=True, env={"PATH": os.environ.get("PATH", os.defpath)})
     except FileNotFoundError:
         raise Stop(f"{php} isn't on this server. Name the shop's PHP with --php.") from None
     if result.returncode:
         raise Stop(f"{php} can't run this Paymenter. Name the shop's PHP with --php. It said: {last_line(result.stderr or result.stdout)}")
     return json.loads(result.stdout.splitlines()[-1])
+
+
+def dotenv(php, app, path):
+    return ask_copy(php, app, "$answer = Dotenv\\Dotenv::parse(file_get_contents($argv[2]));", path)
+
+
+def table_prefix(php, app, path, connection):
+    """Paymenter keeps it in a file of its own, which may read it from .env."""
+    return ask_copy(php, app, "foreach (Dotenv\\Dotenv::parse(file_get_contents($argv[2])) as $key => $value) { $_SERVER[$key] = $value; } "
+                    'new Illuminate\\Foundation\\Application($argv[1]); $all = require $argv[1]."/config/database.php"; '
+                    '$answer = $all["connections"][$argv[3]]["prefix"] ?? "";', path, connection)
 
 
 def write_env(source, target, changes):
@@ -268,8 +281,8 @@ def text(value):
 
 
 class Database:
-    def __init__(self, env, folder):
-        self.name = env["DB_DATABASE"]
+    def __init__(self, env, folder, prefix):
+        self.name, self.prefix = env["DB_DATABASE"], prefix
         self.tool = program("The MariaDB client", "mariadb", "mysql")
         place = {"socket": env["DB_SOCKET"]} if env["DB_SOCKET"] else {"host": env["DB_HOST"], "port": env["DB_PORT"]}
         # The password stays out of the process list.
@@ -295,21 +308,25 @@ class Database:
             return output.decode().strip()
 
 
-def ask_database(old, folder):
+def ask_database(old, folder, prefix):
     """Ask until the answers lead to an empty database this user can fill."""
     port = old.get("DB_PORT") or "3306"
     usual = old.get("DB_SOCKET") or (old.get("DB_HOST") or "localhost") + ("" if port == "3306" else ":" + port)
     while True:
-        print("\nThe new, empty database for the copy:")
+        print("\nThe copy's own new, empty database:")
         where = ask("Host, host:port or socket path", usual)
         host, _, port = where.partition(":")
         env = {"DB_CONNECTION": old.get("DB_CONNECTION") or "mariadb", "DB_HOST": "localhost" if where.startswith("/") else host,
                "DB_PORT": port or "3306", "DB_SOCKET": where if where.startswith("/") else "",
                "DB_DATABASE": ask("Database name"), "DB_USERNAME": ask("User"), "DB_PASSWORD": ask_secret("Password")}
         try:
-            database = Database(env, folder)
-            if database.run(f"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema={text(database.name)};") != "0":
-                raise Stop(f"{database.name} isn't empty. It may be the shop's database, or left from a restore that didn't finish. Use a new one.")
+            database = Database(env, folder, prefix)
+            # The same kinds of objects a backup looks for. An old event would run in the copy's data.
+            found = database.run(" UNION ALL ".join(f"SELECT '{kind}', COUNT(*) FROM information_schema.{kind} WHERE {schema}_schema=DATABASE()" for kind, schema in
+                                                    (("tables", "table"), ("routines", "routine"), ("events", "event"), ("triggers", "trigger"))) + ";")
+            found = [line.replace("\t", ": ") for line in found.splitlines() if not line.endswith("\t0")]
+            if found:
+                raise Stop(f"{database.name} isn't empty ({', '.join(found)}). It may be the shop's database, or left from a restore that didn't finish. Use a new one.")
             database.run("CREATE TABLE restore_check (id INT) ENGINE=InnoDB;")
             try:
                 database.run("LOCK TABLES restore_check WRITE; UNLOCK TABLES;")
@@ -324,19 +341,20 @@ def import_database(database, archive, private):
     """Fill the database and let go of the old shop's backup settings and folders."""
     with payload(archive, "database.sql") as source:
         database.run(source=source)
-    mine = "settingable_type LIKE '%Extension' AND settingable_id IN (SELECT id FROM extensions WHERE extension='Backups')"
+    mine = f"settingable_type LIKE '%Extension' AND settingable_id IN (SELECT id FROM {database.prefix}extensions WHERE extension='Backups')"
     for name, value in {"full_schedule": "off", "database_schedule": "off", "upload_s3": "0", "keep_local": "1", "local_path": "",
                         "job_lock_paths": "[]", "private_root": str(private)}.items():
-        database.run(f"UPDATE settings SET value={text(value)} WHERE `key`='{name}' AND {mine};")
+        database.run(f"UPDATE {database.prefix}settings SET value={text(value)} WHERE `key`='{name}' AND {mine};")
 
 
 def contents(database):
     """The newest records, to compare with what happened since, and what is open for the cron job and queue. Only reads."""
+    prefix = database.prefix
     def newest(table, name="NULL", only="TRUE"):
-        return database.run(f"SELECT CONCAT(IFNULL(NULLIF({name},''),CONCAT('#',id)),', ',DATE_FORMAT(created_at,'%b %d, %Y')) FROM {table} WHERE {only} ORDER BY id DESC LIMIT 1;") or "none"
+        return database.run(f"SELECT CONCAT(IFNULL(NULLIF({name},''),CONCAT('#',id)),', ',DATE_FORMAT(created_at,'%b %d, %Y')) FROM {prefix}{table} WHERE {only} ORDER BY id DESC LIMIT 1;") or "none"
     def completed():
         # Paymenter also keeps payments that failed or are still processing. Before it had this column, it kept only completed ones.
-        known = database.run("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='invoice_transactions' AND column_name='status';")
+        known = database.run(f"SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='{prefix}invoice_transactions' AND column_name='status';")
         return "TRUE" if known == "0" else "status='succeeded'"
     lines = []
     try:
@@ -346,13 +364,13 @@ def contents(database):
         lines = [f"  The newest records can't be read. {stop}"]
     lines.append("Open in it, besides what extensions keep themselves, such as domains. The cron job and queue worker go through\nthese. They may act on one or pass it over:")
     try:
-        days = database.run("SELECT value FROM settings WHERE `key`='cronjob_invoice' AND settingable_type IS NULL;")
+        days = database.run(f"SELECT value FROM {prefix}settings WHERE `key`='cronjob_invoice' AND settingable_type IS NULL;")
         days = int(days) if days.isdigit() else 7
-        due, unpaid = database.run("SELECT (SELECT COUNT(*) FROM services WHERE status IN ('active','suspended') AND "
-                                   f"expires_at < NOW() + INTERVAL {days} DAY), (SELECT COUNT(*) FROM invoices WHERE status='pending');").split("\t")
-        waiting = database.run(f"SELECT COUNT(DISTINCT invoice_id) FROM invoice_transactions WHERE NOT ({completed()}) AND invoice_id IN (SELECT id FROM invoices WHERE status='pending');")
+        due, unpaid = database.run(f"SELECT (SELECT COUNT(*) FROM {prefix}services WHERE status IN ('active','suspended') AND "
+                                   f"expires_at < NOW() + INTERVAL {days} DAY), (SELECT COUNT(*) FROM {prefix}invoices WHERE status='pending');").split("\t")
+        waiting = database.run(f"SELECT COUNT(DISTINCT invoice_id) FROM {prefix}invoice_transactions WHERE NOT ({completed()}) AND invoice_id IN (SELECT id FROM {prefix}invoices WHERE status='pending');")
         tasks = [line.split("\t") for line in database.run(
-            "SELECT IFNULL(SUBSTRING_INDEX(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')),CHAR(92),-1),'without a name') AS task, COUNT(*) FROM jobs GROUP BY task ORDER BY task;").splitlines()]
+            f"SELECT IFNULL(SUBSTRING_INDEX(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.displayName')),CHAR(92),-1),'without a name') AS task, COUNT(*) FROM {prefix}jobs GROUP BY task ORDER BY task;").splitlines()]
         total = sum(int(count) for _, count in tasks)
         lines += [f"  Active or suspended services due within {days} days or overdue: {due}", f"  Unpaid invoices: {unpaid}"
                   + (f", {waiting} with a payment that is processing or failed here. Your payment provider may say it was paid" if waiting != "0" else ""),
@@ -411,9 +429,10 @@ def what_is_next(args):
     settings = next((path for path in (target.with_name(target.name + ".env"), target / ".env") if path.is_file()), None)
     if settings is None or not (target / "artisan").is_file():
         raise Stop(f"{target} isn't a restored copy.")
-    env = {"DB_SOCKET": "", "DB_HOST": "localhost", "DB_PORT": "3306", **dotenv(args.php, target, settings)}
+    env = {"DB_CONNECTION": "mariadb", "DB_SOCKET": "", "DB_HOST": "localhost", "DB_PORT": "3306", **dotenv(args.php, target, settings)}
     with tempfile.TemporaryDirectory(prefix="restore-next-") as folder:
-        print(f"Database {env['DB_DATABASE']}. {contents(Database(env, folder))}")
+        prefix = table_prefix(args.php, target, settings, env["DB_CONNECTION"])
+        print(f"Database {env['DB_DATABASE']}. {contents(Database(env, folder, prefix))}")
 
 
 def restore(args):
@@ -433,9 +452,6 @@ def restore(args):
             raise Stop("These two backups are from different shops.")
         if newest["created_at"] < manifest["created_at"]:
             raise Stop("The database backup is older than the full backup. Use a full backup made before it, or only the full one.")
-        if args.database and updates(archive) != updates(data):
-            raise Stop("Paymenter or an extension was updated between these two backups, so these files don't fit this database. "
-                       f"Use a full backup made after that update. Or leave out --database: the full backup has its own, from {when(manifest)}.")
         print(f"Files from {when(manifest)}. Database from {when(newest)}.", flush=True)
         for path in manifest.get("unstable_paths", [])[:10]:
             print(f"This file changed during the backup and may be incomplete: {path}")
@@ -443,7 +459,11 @@ def restore(args):
         app = unpack(archive, scratch / "app")
 
         old = dotenv(args.php, app, app / ".env")
-        env, database = ask_database(old, scratch)
+        prefix = table_prefix(args.php, app, app / ".env", old.get("DB_CONNECTION") or "mariadb")
+        if args.database and updates(archive, prefix) != updates(data, prefix):
+            raise Stop("Paymenter or an extension was updated between these two backups, so these files don't fit this database. "
+                       f"Use a full backup made after that update. Or leave out --database: the full backup has its own, from {when(manifest)}.")
+        env, database = ask_database(old, scratch, prefix)
         opened = scratch / "env"
         write_env(app / ".env", opened, {**env, **STORES})
         written = dotenv(args.php, app, opened)
@@ -462,7 +482,7 @@ def restore(args):
         print(f"Filling {database.name}...", flush=True)
         try:
             import_database(database, data, private)
-            address = bytes.fromhex(database.run("SELECT HEX(value) FROM settings WHERE `key`='app_url' AND settingable_type IS NULL;")).decode()
+            address = bytes.fromhex(database.run(f"SELECT HEX(value) FROM {prefix}settings WHERE `key`='app_url' AND settingable_type IS NULL;")).decode()
             holds = contents(database)
             private.mkdir(mode=0o700, exist_ok=True)
             if target.exists():

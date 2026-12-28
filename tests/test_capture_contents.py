@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from paymenter_backups.common import BackupError, identity
-from paymenter_backups.engine import capture, external_symlinks, inventory, verify
+from paymenter_backups.engine import capture, database_updates, external_symlinks, inventory, verify
 from paymenter_backups.maintenance import MARKERS
 from paymenter_backups.process import run
 
@@ -177,6 +177,14 @@ class CaptureContentsTests(Fixture):
             self.envelope["tools"]["mysql"] = str(tool)
             with self.assertRaisesRegex(BackupError, code):
                 inventory(self.envelope, defaults, 2, None)
+
+    def test_database_updates_follow_the_table_prefix(self):
+        defaults = self.state.root / "dummy.cnf"
+        defaults.write_text("")
+        self.envelope["tools"]["mysql"] = str(self.script("updates", "import sys\nsys.exit('FROM shop_migrations ' not in sys.stdin.read() or print('create_users'))"))
+        self.assertIsNone(database_updates(self.envelope, defaults, 2, None))
+        self.envelope["database"]["prefix"] = "shop_"
+        self.assertIsNotNone(database_updates(self.envelope, defaults, 2, None))
 
     def test_inventory_omits_mariadb_authentication_hashes(self):
         defaults = self.state.root / "dummy.cnf"

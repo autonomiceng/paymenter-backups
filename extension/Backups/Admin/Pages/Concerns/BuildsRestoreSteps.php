@@ -49,7 +49,7 @@ trait BuildsRestoreSteps
             $steps[] = $step('Get the backup onto this server.', '', [$this->restoreFile('This full backup', $full)]);
         }
         $steps = [...$steps,
-            $step('Create an empty database', 'with its own user, and a folder for the copy. As root:', [$this->command('install -d -o ' . self::shell($this->siteUser()) . ' -g ' . self::shell($this->siteGroup()) . ' ' . self::COPY)]),
+            $step('Create a new, empty database', 'for this copy only, with its own user, and a folder for the copy. As root:', [$this->command('install -d -o ' . self::shell($this->siteUser()) . ' -g ' . self::shell($this->siteGroup()) . ' ' . self::COPY)]),
             $step('Make the copy.', 'Run this on the server as ' . e($this->siteUser()) . '. It checks the backup, then asks for the new database. At the end, check that the newest order and invoice it shows are the ones you expect, and keep its private link for step ' . ($number + 3) . '.', [
                 $this->command($restore . " \\\n  " . self::shell($this->backupPath($full)) . " \\\n" . ($database ? '  --database ' . self::shell($this->backupPath($database)) . " \\\n" : '')
                     . '  --php ' . $php . " \\\n  --to " . $copy)]),

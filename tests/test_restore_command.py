@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -13,12 +14,14 @@ import tempfile
 import time
 import unittest
 
+from paymenter_backups import engine
+from paymenter_backups.common import State
 from test_recovery_verifier import encoded, hashed
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 COMMAND = ROOT / "extension/Backups/runtime/restore.py"
 ADDRESS = "https://shop.example.com"
-# Records every statement. `answer-tables`, `fail`, `wait`, `no-count` and `no-status` in its folder change what it does.
+# Records every statement. `holds`, `fail`, `wait`, `no-count` and `no-status` in its folder change what it does.
 CLIENT = """#!{python}
 import pathlib, sys, time
 here = pathlib.Path(__file__).parent
@@ -28,14 +31,15 @@ with (here / 'log').open('a') as log:
 if 'information_schema.columns' in sql:
     print(0 if (here / 'no-status').exists() else 1)
 elif 'information_schema' in sql:
-    print((here / 'answer-tables').read_text() if (here / 'answer-tables').exists() else 0)
+    held = (here / 'holds').read_text() if (here / 'holds').exists() else ''
+    print(*(f'{{kind}}\\t{{int(kind == held)}}' for kind in ('tables', 'routines', 'events', 'triggers')), sep='\\n')
 if 'HEX(value)' in sql:
     print({address!r}.encode().hex())
-if 'FROM services' in sql:
+if 'services WHERE' in sql:
     print('41\\t52')
 if 'COUNT(DISTINCT invoice_id)' in sql:
     print(0 if 'NOT (TRUE)' in sql else 73)
-if 'FROM jobs' in sql:
+if 'jobs GROUP' in sql:
     if (here / 'no-count').exists():
         sys.exit('ERROR 1142: denied')
     print('CreateJob\\t2\\nMail\\t61')
@@ -46,8 +50,9 @@ if 'synthetic SQL' in sql:
     if (here / 'fail').exists():
         sys.exit('ERROR 1005: no space')
 """
-# The copy's own .env parser, reduced to what these tests write.
-AUTOLOAD = r"""<?php namespace Dotenv; class Dotenv { static function parse($text) { $all = [];
+# The copy's own code, reduced to what the command asks it: the .env parser, and the file that sets the table prefix.
+DATABASE = "<?php return ['connections' => ['mariadb' => ['prefix' => $_SERVER['DB_PREFIX'] ?? '']]];"
+AUTOLOAD = r"""<?php namespace Illuminate\Foundation; class Application {} namespace Dotenv; class Dotenv { static function parse($text) { $all = [];
 foreach (explode("\n", $text) as $line) if (preg_match('/^(\w+)=(.*)$/', $line, $m)) $all[$m[1]] = preg_replace('/\\\\(.)/', '$1', trim($m[2], '"')); return $all; } }"""
 
 
@@ -65,18 +70,18 @@ class RestoreCommandTests(unittest.TestCase):
         self.target = self.parent / "app"
         self.full = self.backup("full", 1000)
 
-    def app_tar(self, folder=None):
+    def app_tar(self, folder=None, prefix=""):
         stream = io.BytesIO()
         with tarfile.open(fileobj=stream, mode="w") as archive:
             if folder:
                 archive.add(folder, ".")
                 return stream.getvalue()
-            for name in ("bootstrap/cache", "storage/app/public", "storage/framework/cache", "public", "vendor"):
+            for name in ("config", "bootstrap/cache", "storage/app/public", "storage/framework/cache", "public", "vendor"):
                 item = tarfile.TarInfo("./" + name)
                 item.type, item.mode = tarfile.DIRTYPE, 0o755
                 archive.addfile(item)
-            for name, data in (("artisan", ""), ("vendor/autoload.php", AUTOLOAD), ("bootstrap/cache/config.php", "old host"),
-                               (".env", "APP_KEY=base64:canary\nDB_HOST=db.internal\nDB_PORT=3310\nDB_URL=mysql://live\nDB_PASSWORD=live-canary\n")):
+            for name, data in (("artisan", ""), ("vendor/autoload.php", AUTOLOAD), ("config/database.php", DATABASE), ("bootstrap/cache/config.php", "old host"),
+                               (".env", "APP_KEY=base64:canary\nDB_HOST=db.internal\nDB_PORT=3310\nDB_URL=mysql://live\nDB_PASSWORD=live-canary\n" + f"DB_PREFIX={prefix}\n" * bool(prefix))):
                 item = tarfile.TarInfo("./" + name)
                 item.size = len(data)
                 archive.addfile(item, io.BytesIO(data.encode()))
@@ -85,10 +90,10 @@ class RestoreCommandTests(unittest.TestCase):
             archive.addfile(link)
         return stream.getvalue()
 
-    def backup(self, name, created, full=True, shop="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", updates=("create_users", "create_orders"), folder=None):
+    def backup(self, name, created, full=True, shop="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", updates=("create_users", "create_orders"), folder=None, prefix=""):
         rows = ",\n".join(f"({number},'2026_01_01_{update}',1)" for number, update in enumerate(updates))
-        dump = f"-- synthetic SQL\nINSERT INTO `migrations` VALUES\n{rows};\nINSERT INTO `other` VALUES (9,'2026_01_01_x',1);\n".encode()
-        payloads = {"database.sql": dump, **({"app.tar": self.app_tar(folder)} if full else {})}
+        dump = f"-- synthetic SQL\nINSERT INTO `{prefix}migrations` VALUES\n{rows};\nINSERT INTO `other` VALUES (9,'2026_01_01_x',1);\n".encode()
+        payloads = {"database.sql": dump, **({"app.tar": self.app_tar(folder, prefix)} if full else {})}
         manifest = {"schema_version": 1, "run_id": name, "installation_uuid": shop, "mode": "full-quiesced" if full else "database-online",
                     "created_at": created, "guarantee": "transactional-database-and-live-app-files" if full else "transactional-database-only",
                     "database_inventory": {"state": "visible-zero", "counts": dict.fromkeys(("tables", "routines", "events", "triggers"), 0),
@@ -215,11 +220,50 @@ class RestoreCommandTests(unittest.TestCase):
             target.parent.mkdir(exist_ok=True)
             self.assertEqual(self.run_command(self.full, target=target)[0], 1)
         self.assertEqual(self.statements(), "")
-        (self.tools / "answer-tables").write_text("59")
-        self.assertEqual(self.run_command(self.full)[0], 1)
+        for kind in ("tables", "routines", "events"):
+            (self.tools / "holds").write_text(kind)
+            code, _, errors = self.run_command(self.full)
+            self.assertEqual(code, 1)
+            self.assertIn(f"{kind}: 1", errors)
         self.assertFalse(self.target.exists())
-        self.assertNotIn("CREATE", self.statements())
-        self.assertNotIn("UPDATE", self.statements())
+        self.assertNotRegex(self.statements(), "CREATE|UPDATE")
+
+    def test_an_exported_kit_is_checked_against_its_own_manifest(self):
+        app, kit = self.base / "live", self.base / "kit"
+        app.mkdir()
+        state = State(app, self.base / "private")
+        folder = state.root / "backups"
+        folder.mkdir(mode=0o700)
+        made = self.backup("made", 1000, shop=state.uuid)
+        described = made.with_name("made.manifest.json")
+        archive, manifest = (pathlib.Path(shutil.move(path, folder)) for path in (made, described))
+        archive.chmod(0o600)
+        manifest.chmod(0o600)
+        state.run_path("made").mkdir(mode=0o700)
+        state.save({"run_id": "made", "installation_uuid": state.uuid, "created_at": 1000, "mode": "full-quiesced", "phase": "complete",
+                    "local_complete": True, "manifest": json.loads(manifest.read_text()), "archive_path": str(archive), "manifest_path": str(manifest)})
+        engine.export(state, "made", kit)
+        code, output, _ = self.run_command(kit / "backup.tar.gz")
+        self.assertEqual(code, 0)
+        self.assertNotIn("manifest.json", output)
+        # Another good backup of the same shop, put in its place.
+        shutil.copyfile(self.backup("newer", 2000, shop=state.uuid), kit / "backup.tar.gz")
+        self.assertEqual(self.run_command(kit / "backup.tar.gz", target=self.parent / "swapped")[0], 1)
+        self.assertFalse((self.parent / "swapped").exists())
+
+    def test_a_shop_with_a_table_prefix_keeps_it_everywhere(self):
+        full = self.backup("prefixed", 1000, prefix="shop_")
+        fits = self.backup("fits", 2000, full=False, prefix="shop_")
+        updated = self.backup("later", 2000, full=False, prefix="shop_", updates=("create_users", "create_orders", "add_total"))
+        self.assertEqual(self.run_command(full, "--database", updated)[0], 1)
+        self.assertEqual(self.statements(), "")
+        self.assertEqual(self.run_command(full, "--database", fits)[0], 0)
+        subprocess.run([sys.executable, "-I", str(COMMAND), "--next", str(self.target), "--php", shutil.which("php")], capture_output=True, check=True,
+                       env={"PATH": f"{self.tools}:/usr/bin:/bin", "TMPDIR": str(self.base)})
+        tables = set(re.findall(r"(?:FROM|UPDATE) ([a-z_]+)(?![a-z_.])", self.statements()))
+        self.assertIn("shop_settings", tables)
+        self.assertEqual({name for name in tables if not name.startswith("shop_")}, set())
+        self.assertIn("table_name='shop_invoice_transactions'", self.statements())
 
     def test_an_unfinished_run_leaves_no_copy_and_can_start_again(self):
         (self.tools / "fail").touch()
