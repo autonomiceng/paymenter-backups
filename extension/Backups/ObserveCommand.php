@@ -62,9 +62,10 @@ final class ObserveCommand extends Command
                 Messages::incidentMail($key, $check['reason']);
                 $incident = $ledger['active'][$key] ?? [
                     'id' => hash('sha256', $identity['installation_uuid'] . ':' . $key . ':' . bin2hex(random_bytes(16))),
-                    'opened_at' => time(), 'reason' => $check['reason'], 'sent_at' => null,
+                    'opened_at' => time(), 'sent_at' => null,
                 ];
-                $active[$key] = $incident;
+                // One mail for an incident, but its reason is the latest one: an overdue backup can fail next.
+                $active[$key] = ['reason' => $check['reason']] + $incident;
             }
             $ledger['active'] = $active;
             $ledger['checked_at'] = time();

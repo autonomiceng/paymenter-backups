@@ -84,6 +84,16 @@ class IncidentMailTests(PrivateFixture):
         self.assertIsNone(read_json(self.state.root / 'incidents.json')['active']['database:local']['sent_at'])
         self.assertEqual(self.invoke(checks)['sent'], 1)
 
+    def test_an_incident_names_its_latest_reason(self):
+        late, failed = ({'key': 'full:offsite', 'reason': reason} for reason in ('backup-overdue', 'backup-failed'))
+        self.assertEqual(self.invoke([late], fail=True)['status'], 1)
+        result = self.invoke([failed])
+        self.assertIn('have failed', read_json(self.base / 'outbox.json')[0]['body'])
+        self.assertEqual([row['code'] for row in result['needs']], ['backup-failed'])
+        again = self.invoke([late])
+        self.assertEqual([row['code'] for row in again['needs']], ['backup-overdue'])
+        self.assertEqual(again['sent'], 0)
+
     def test_other_extensions_read_open_incidents_until_they_end(self):
         late = {'key': 'full:offsite', 'reason': 'backup-overdue'}
         first = self.invoke([late, {'key': 'observer', 'reason': 'observer-unavailable'}])
