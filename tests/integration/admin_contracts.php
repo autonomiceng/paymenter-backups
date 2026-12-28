@@ -711,6 +711,17 @@ JS;
 
         if (testPhase('modals')) {
         $currentPhase = 'modals';
+        $page = Livewire\Livewire::test($class);
+        $page->call('mountAction', 'awsSetup');
+        $document = new DOMDocument;
+        $previousErrors = libxml_use_internal_errors(true);
+        try { $document->loadHTML('<?xml encoding="UTF-8">' . (modalPartial($page) ?? $page->html())); }
+        finally { libxml_clear_errors(); libxml_use_internal_errors($previousErrors); }
+        $scripts = (new DOMXPath($document))->query('//*[@data-backups-script]/span');
+        $installation = json_decode(file_get_contents($root . '/installation.json'), true)['installation_uuid'];
+        testCheck($scripts->length === 1 && $scripts->item(0)->textContent === str_replace("\nID=INSTALLATION_ID\n", "\nID=" . $installation . "\n",
+            file_get_contents($base . '/extensions/Others/Backups/resources/aws-setup.sh')), 'The AWS script does not name this installation');
+        $results['aws_script_names_this_installation'] = true;
         Paymenter\Extensions\Others\Backups\Runtime::credentials([
             'access_key' => 'TEST-SECRET-CANARY-MODAL-ACCESS', 'secret_key' => 'TEST-SECRET-CANARY-MODAL-KEY',
         ]);

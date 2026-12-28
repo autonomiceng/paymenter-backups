@@ -64,6 +64,7 @@ final class Messages
     public const DATA_FOLDER_LOCKED = 'Holds backup history and encrypted keys, so it can\'t be changed. To store new backups elsewhere, change Backup folder.';
     public const DETECT_PROGRAMS = 'Leave empty for automatic detection.';
     public const S3_ENCRYPTION_HELP = 'Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.';
+    public const AWS_SETUP = 'Copy, open CloudShell, paste, press Enter. Enter the printed bucket name, region and access keys here.';
     public const MANUAL_CLEANUP = 'The rules below apply only when you run cleanup.';
     public const CLEANUP_AFTER_UPLOAD = 'Uploads still remove local copies after verification.';
     public const DOWNLOADED_COPY = 'Kept here for at least 24 hours after download';
@@ -96,6 +97,13 @@ final class Messages
             default => 'All ' . $kind . ' backups' . $place,
         };
         return [$line('full'), $line('database')];
+    }
+
+    /** Why the AWS script can't be shown. Its bucket, user and key all carry the installation ID, which the first save makes. */
+    public static function awsSetupBlocked(bool $initialized): string
+    {
+        return $initialized ? 'The installation ID can\'t be read. Fix the problem on the Backups tab first.'
+            : 'Close, turn off Upload to S3, and save. Turn it back on and choose Set up in AWS.';
     }
 
     public static function dataFolderHelp(string $default): string

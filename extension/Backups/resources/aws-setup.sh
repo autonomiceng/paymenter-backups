@@ -1,0 +1,82 @@
+bash -euo pipefail <<'EOF'
+ID=INSTALLATION_ID
+
+if [[ ! $ID =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
+  echo "Replace INSTALLATION_ID with your installation ID, then paste this again."
+  exit 1
+fi
+trap 'echo "Stopped. Fix the error above, then paste this again."' ERR
+export AWS_PAGER="" AWS_REGION="${AWS_REGION:-us-east-1}"
+NAME=paymenter-backups-$ID
+
+if ANSWER=$(aws s3api head-bucket --bucket "$NAME" --query BucketRegion --output text 2>&1); then
+  AWS_REGION=$ANSWER
+  echo "Bucket already exists."
+elif [[ $ANSWER == *"(404)"* ]]; then
+  LOCATION=()
+  if [ "$AWS_REGION" != us-east-1 ]; then
+    LOCATION=(--create-bucket-configuration "LocationConstraint=$AWS_REGION")
+  fi
+  aws s3api create-bucket --bucket "$NAME" "${LOCATION[@]}" >/dev/null
+  echo "Bucket created."
+else
+  echo "$ANSWER"
+  false
+fi
+aws s3api put-public-access-block --bucket "$NAME" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-versioning --bucket "$NAME" --versioning-configuration Status=Enabled
+if ANSWER=$(aws s3api get-bucket-lifecycle-configuration --bucket "$NAME" 2>&1); then
+  echo "Lifecycle rules already exist. Not changed."
+elif [[ $ANSWER == *"(NoSuchLifecycleConfiguration)"* ]]; then
+  aws s3api put-bucket-lifecycle-configuration --bucket "$NAME" --lifecycle-configuration '{
+    "Rules": [{
+      "ID": "old-versions", "Status": "Enabled", "Filter": {"Prefix": ""},
+      "NoncurrentVersionExpiration": {"NoncurrentDays": 30},
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}
+    }]
+  }' >/dev/null
+else
+  echo "$ANSWER"
+  false
+fi
+
+if aws iam get-user --user-name "$NAME" >/dev/null 2>&1; then
+  echo "User already exists."
+else
+  aws iam create-user --user-name "$NAME" >/dev/null
+  aws iam wait user-exists --user-name "$NAME"
+  echo "User created."
+fi
+aws iam put-user-policy --user-name "$NAME" --policy-name Backups --policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::'"$NAME"'"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::'"$NAME"'/*"
+    }
+  ]
+}'
+
+echo
+echo "Region:             $AWS_REGION"
+echo "Bucket:             $NAME"
+KEYS=$(aws iam list-access-keys --user-name "$NAME" --query 'length(AccessKeyMetadata)' --output text)
+if [ "$KEYS" = 0 ]; then
+  KEY=$(aws iam create-access-key --user-name "$NAME" \
+    --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
+  read -r KEY_ID SECRET <<<"$KEY"
+  echo "Access key ID:      $KEY_ID"
+  echo "Secret access key:  $SECRET"
+else
+  echo "This user already has an access key, so no new one was made."
+  echo "If you lost its secret, delete the key under IAM > Users > $NAME, then paste this again."
+fi
+echo "If the bucket is new, wait 15 minutes before you test storage."
+EOF

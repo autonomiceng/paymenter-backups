@@ -13,59 +13,120 @@ server.** Keep another copy beyond the server key’s reach.
 1. [Save local settings](INSTALL.md#data-folder-and-first-save) once. Leave schedules off.
 2. Open **System → Backups → Settings → S3**. Turn on **Upload to S3**. Keep
    `paymenter` in **Folder in bucket** and **Session token** empty. Leave this tab open.
-3. Use one private bucket per installation. Choose a unique name using lowercase
-   letters, digits and hyphens. Enter it separately from the endpoint. Open your
-   provider’s console in another tab.
+3. Use one private bucket per installation. The AWS script names it for you. Elsewhere,
+   choose a unique name using lowercase letters, digits and hyphens. Enter it separately
+   from the endpoint. Open your provider’s console in another tab.
 
 [AWS S3](#aws-s3) · [Cloudflare R2](#cloudflare-r2) · [Backblaze B2](#backblaze-b2) · [Google Cloud Storage](#google-cloud-storage)
 
 ## AWS S3
 
-1. **S3 → General purpose buckets → Create bucket**. Name it, choose a region and
-   note its code. Keep ACLs disabled, public access blocked and SSE-S3 encryption.
-   Enable **Bucket Versioning** and choose **Create bucket**.
-   [Wait 15 minutes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html)
-   before testing. Continue setup now.
-2. Open the bucket → **Management → Create lifecycle rule**. Name it `old-versions`.
-   Select all objects and acknowledge. **Permanently delete noncurrent versions of
-   objects** after **30 days**. Leave newer version count blank. Keep current versions.
-   Clean up incomplete multipart uploads after **7 days**. Choose **Create rule**.
-3. **IAM → Users → Create user**. Name the user. Skip console access, groups and
-   permissions. Choose **Create user**.
-4. Copy your installation ID from **Backups → Help → Restoring**. Open the IAM user
-   → **Permissions → Add permissions → Create inline policy → JSON**. Paste the
-   policy. Replace `BUCKET_NAME` twice with your bucket name and `INSTALLATION_ID`
-   with your ID.
+1. In the AWS console, choose the region for your bucket and open
+   [CloudShell](https://console.aws.amazon.com/cloudshell/home). Your AWS sign-in must be
+   allowed to create buckets and IAM users.
+2. In **Backups → Settings → S3**, choose **Set up in AWS**, copy the script and paste it
+   into CloudShell. To use the copy below, replace `INSTALLATION_ID` with the ID from
+   **Backups → Help → Restoring**.
 
-```json
-{
+```sh
+bash -euo pipefail <<'EOF'
+ID=INSTALLATION_ID
+
+if [[ ! $ID =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
+  echo "Replace INSTALLATION_ID with your installation ID, then paste this again."
+  exit 1
+fi
+trap 'echo "Stopped. Fix the error above, then paste this again."' ERR
+export AWS_PAGER="" AWS_REGION="${AWS_REGION:-us-east-1}"
+NAME=paymenter-backups-$ID
+
+if ANSWER=$(aws s3api head-bucket --bucket "$NAME" --query BucketRegion --output text 2>&1); then
+  AWS_REGION=$ANSWER
+  echo "Bucket already exists."
+elif [[ $ANSWER == *"(404)"* ]]; then
+  LOCATION=()
+  if [ "$AWS_REGION" != us-east-1 ]; then
+    LOCATION=(--create-bucket-configuration "LocationConstraint=$AWS_REGION")
+  fi
+  aws s3api create-bucket --bucket "$NAME" "${LOCATION[@]}" >/dev/null
+  echo "Bucket created."
+else
+  echo "$ANSWER"
+  false
+fi
+aws s3api put-public-access-block --bucket "$NAME" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-versioning --bucket "$NAME" --versioning-configuration Status=Enabled
+if ANSWER=$(aws s3api get-bucket-lifecycle-configuration --bucket "$NAME" 2>&1); then
+  echo "Lifecycle rules already exist. Not changed."
+elif [[ $ANSWER == *"(NoSuchLifecycleConfiguration)"* ]]; then
+  aws s3api put-bucket-lifecycle-configuration --bucket "$NAME" --lifecycle-configuration '{
+    "Rules": [{
+      "ID": "old-versions", "Status": "Enabled", "Filter": {"Prefix": ""},
+      "NoncurrentVersionExpiration": {"NoncurrentDays": 30},
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7}
+    }]
+  }' >/dev/null
+else
+  echo "$ANSWER"
+  false
+fi
+
+if aws iam get-user --user-name "$NAME" >/dev/null 2>&1; then
+  echo "User already exists."
+else
+  aws iam create-user --user-name "$NAME" >/dev/null
+  aws iam wait user-exists --user-name "$NAME"
+  echo "User created."
+fi
+aws iam put-user-policy --user-name "$NAME" --policy-name Backups --policy-document '{
   "Version": "2012-10-17",
   "Statement": [
     {
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::BUCKET_NAME"
+      "Resource": "arn:aws:s3:::'"$NAME"'"
     },
     {
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::BUCKET_NAME/paymenter/INSTALLATION_ID/*"
+      "Resource": "arn:aws:s3:::'"$NAME"'/*"
     }
   ]
-}
+}'
+
+echo
+echo "Region:             $AWS_REGION"
+echo "Bucket:             $NAME"
+KEYS=$(aws iam list-access-keys --user-name "$NAME" --query 'length(AccessKeyMetadata)' --output text)
+if [ "$KEYS" = 0 ]; then
+  KEY=$(aws iam create-access-key --user-name "$NAME" \
+    --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
+  read -r KEY_ID SECRET <<<"$KEY"
+  echo "Access key ID:      $KEY_ID"
+  echo "Secret access key:  $SECRET"
+else
+  echo "This user already has an access key, so no new one was made."
+  echo "If you lost its secret, delete the key under IAM > Users > $NAME, then paste this again."
+fi
+echo "If the bucket is new, wait 15 minutes before you test storage."
+EOF
 ```
 
-Choose **Next**. Name it `Backups`. Choose **Create policy**.
+3. Enter the region, bucket name, access key ID and secret that it prints. Leave
+   **Endpoint** blank and path-style addressing off. AWS advises
+   [waiting 15 minutes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html)
+   after versioning is turned on. Then continue to [Test storage](#test-storage).
 
-This key can list names throughout the bucket but can read and change files only
-under this installation ID. It cannot erase specific versions or change bucket
-policy, versioning or lifecycle rules. Each new installation ID needs its own grant.
+The script makes a private bucket with versioning. Hidden and overwritten copies are
+deleted after 30 days, and unfinished uploads after 7. AWS
+[encrypts new buckets](https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-bucket-encryption.html)
+by default. Pasting the script again keeps the bucket, its lifecycle rules and the
+access key.
 
-5. Check the saved permissions and bucket settings. On the IAM user, choose
-   **Security credentials → Create access key → Other → Next → Create access key**.
-6. In **Backups → Settings → S3**, enter the access key ID, secret, bucket name and
-   region code (e.g. `us-west-2`). Leave **Endpoint** blank and path-style addressing
-   off. Continue to [Test storage](#test-storage).
+Each installation gets its own bucket, user and key. The key can list, read and change
+files only in that bucket. It cannot erase specific versions or change bucket policy,
+versioning or lifecycle rules.
 
 ## Cloudflare R2
 

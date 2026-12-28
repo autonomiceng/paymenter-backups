@@ -2,10 +2,13 @@
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
 use Filament\Actions\Action;
+use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\UnorderedList;
 use Filament\Support\Enums\FontFamily;
+use Filament\Support\Enums\IconPosition;
 use Filament\Support\Enums\Size;
+use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Runtime;
 use Paymenter\Extensions\Others\Backups\Settings;
 
@@ -94,6 +97,37 @@ trait BuildsCommands
             ->tooltip(fn () => request()->isSecure() ? 'Copy' : null)
             // The command stays inside the theme's input frame.
             ->extraAttributes(['data-backups-command' => true, 'tabindex' => '0', 'class' => 'fi-input-wrp w-full px-4 py-2 backups-code', 'style' => 'display: flex; gap: 1rem; min-width: 0; width: 100%; overflow-wrap: normal; max-width: 100%']);
+    }
+
+    /** The script docs/STORAGE.md also holds, for this installation. */
+    public function awsSetupAction(): Action
+    {
+        return Action::make('awsSetup')->label('Set up in AWS')->link()->size(Size::Small)->color('primary')
+            ->modalHeading('Set up in AWS')->modalWidth('3xl')
+            ->schema(function () {
+                $id = $this->overview()['installation_uuid'] ?? null;
+                if ($id === null) { return [Text::make(Messages::awsSetupBlocked($this->initialized()))]; }
+                $script = str_replace("\nID=INSTALLATION_ID\n", "\nID={$id}\n", file_get_contents(dirname(__DIR__, 3) . '/resources/aws-setup.sh'));
+                return [
+                    Text::make(Messages::AWS_SETUP),
+                    Actions::make([
+                        Action::make('copyAwsSetup')->label('Copy')->icon('ri-file-copy-line')->button()
+                            ->visible(request()->isSecure())
+                            ->alpineClickHandler('window.navigator.clipboard.writeText(' . \Illuminate\Support\Js::from($script)
+                                . '); $tooltip(\'Copied\', { theme: $store.theme, timeout: 2000, placement: \'bottom\' })'),
+                        $this->link('awsCloudShell', 'Open AWS CloudShell', 'https://console.aws.amazon.com/cloudshell/home')
+                            ->icon('ri-external-link-line')->iconPosition(IconPosition::After)
+                            ->openUrlInNewTab()->extraAttributes(['rel' => 'noopener noreferrer']),
+                    ])->verticallyAlignCenter(),
+                    // Eight lines show and the rest scrolls. Shaded, without a field's frame, because it can't be edited.
+                    // One click selects all of it, which is how to copy over HTTP.
+                    Text::make(new \Illuminate\Support\HtmlString('<span style="white-space: pre">' . e($script) . '</span>'))->fontFamily(FontFamily::Mono)
+                        ->extraAttributes(['data-backups-script' => true, 'tabindex' => '0', 'role' => 'region', 'aria-label' => 'Script',
+                            'style' => 'display: block; box-sizing: border-box; width: 100%; max-height: calc(8lh + .75rem); padding: .75rem 1rem; overflow: auto; border-radius: .5rem; '
+                                . 'background: color-mix(in srgb, currentColor 8%, transparent); user-select: all']),
+                ];
+            })
+            ->modalSubmitAction(false)->modalCancelActionLabel('Close');
     }
 
     /** A bulleted list. Items are blocks so each bullet sits on the first line of a wrapped item. */
