@@ -61,7 +61,6 @@ class Backups extends Page implements HasTable
     private const SCHEDULER_STALE_SECONDS = 300;
     /** Engine run modes, in the order the page shows them. */
     private const KINDS = ['database-online' => 'database', 'full-quiesced' => 'full'];
-    private const KIND_LABELS = ['database-online' => 'Database backups', 'full-quiesced' => 'Full backups'];
     private const ACTIVE = ['pending', 'deferred', 'launching', 'running'];
     /** How long the page keeps asking while every read fails. */
     private const FAILING_SECONDS = 600;

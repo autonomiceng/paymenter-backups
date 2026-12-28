@@ -167,10 +167,9 @@ Read [RECOVERY](RECOVERY.md) before using a backup or acknowledging an unclear r
 
 ## Installation readiness and installer handoff
 
-The **Checks** rail on the Backups tab shows Tools, Cron job, Health check, Data folder,
-This server and S3 separately. S3 passes once it is set up and a storage test passed for
-the current destination and recovery key; S3 that isn't selected doesn't block local
-schedules.
+**Server checks** on the Backups tab shows the cron job, health check, programs, data folder
+and stores separately. **Storage** shows S3 and its last test, which counts only for the
+current destination and recovery key; S3 that isn't selected doesn't block local schedules.
 
 An external installer can use:
 

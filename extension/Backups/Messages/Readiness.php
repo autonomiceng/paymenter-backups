@@ -1,6 +1,7 @@
 <?php
 namespace Paymenter\Extensions\Others\Backups\Messages;
 
+use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Settings;
 
 /** What a setup item says and how to fix it. */
@@ -18,7 +19,7 @@ final class Readiness
         $field = is_string($context['field'] ?? null) ? $context['field'] : null;
         $suggest = $context['suggestions'] ?? [];
         $user = $context['crontab_user'] ?? null;
-        $cronLead = 'Add this line to the crontab of ' . ($user ?: 'the site user') . ' with crontab -e. If a scheduler entry is already there, replace it.';
+        $cronLead = 'Add this line with crontab -e as ' . ($user ?: 'the site user') . ', in place of any Paymenter scheduler line already there:';
         $scheduler = filled($suggest['scheduler'] ?? null) ? [['lead' => $cronLead, 'code' => $suggest['scheduler']]] : [];
         $settings = static fn (string $label, string $target) => ['kind' => 'settings', 'label' => $label, 'target' => $target];
         $item = static fn (string $title, string $text, array $fixes = [], ?array $action = null, string $tone = 'warning') => compact('title', 'text', 'fixes', 'action', 'tone');
@@ -34,7 +35,7 @@ final class Readiness
             foreach ($context['jobs'] ?? [] as $candidate) { if (($candidate['coordination'] ?? null) === 'continuous') { $job = $candidate; break; } }
         }
         $jobName = $job ? ($job['command'] ?: $job['label']) : null;
-        $queueFix = filled($suggest['queue'] ?? null) ? [['lead' => 'Run queue jobs from cron instead, with their own lock file:', 'code' => $suggest['queue']]] : [];
+        $queueFix = filled($suggest['queue'] ?? null) ? [['lead' => 'Add this line with crontab -e as ' . ($user ?: 'the site user') . ':', 'code' => $suggest['queue']]] : [];
 
         switch ($code) {
             case 'private-state-permissions':
@@ -52,16 +53,15 @@ final class Readiness
                     return $item('Find Paymenter\'s cron job', 'Paymenter\'s scheduler runs, but not from a cron job Backups can read for ' . ($user ?: 'the site user') . '. Full backups need to pause it with a lock file.', $scheduler);
                 }
                 return $last
-                    ? $item('Paymenter\'s cron job isn\'t running', 'It last ran ' . $last . '. Backups, uploads and checks wait until it runs again, once a minute.', $scheduler)
+                    ? $item('Paymenter\'s cron job isn\'t running', 'It last ran ' . $last . '. Backups, uploads and checks wait until it runs again.', $scheduler)
                     : $item('Add Paymenter\'s cron job', 'Backups, uploads and checks run from it, once a minute. It hasn\'t run yet.', $scheduler);
             case 'storage-untested':
-                return $item('Storage test', 'Select Test storage beside This server before setting or changing a backup schedule. Manual backups can already upload to S3.', [], null, 'info');
+                return $item('Test storage', 'The schedule can\'t be set or changed until a test passes. Backups you create yourself can already upload to S3.', [], ['kind' => 'storage-test', 'label' => '', 'target' => null], 'info');
             case 'job-uncoordinated':
                 $isQueue = ($job['kind'] ?? null) === 'queue-worker';
                 $fix = $isQueue ? $queueFix : $scheduler;
-                if ($fix) { $fix[0]['lead'] = 'Replace it with:'; }
-                return $item('Add a lock file to this ' . ($isQueue ? 'queue job' : 'cron job'), 'Full backups use the lock file to pause it while the database and files are copied.',
-                    [...($jobName ? [['lead' => 'Now:', 'code' => $jobName]] : []), ...$fix]);
+                if ($fix) { $fix[0]['lead'] = 'Replace the ' . ($isQueue ? 'queue' : 'Paymenter') . ' line in crontab -e as ' . ($user ?: 'the site user') . ' with:'; }
+                return $item('Add a lock file to the ' . ($isQueue ? 'queue job' : 'cron job'), 'Full backups use it to pause the job while they copy.', $fix);
             case 'job-unparseable':
                 $fix = (($job['kind'] ?? null) === 'queue-worker') ? $queueFix : $scheduler;
                 if ($fix) { $fix[0]['lead'] = 'Backups can\'t read this line. Replace it with:'; }
@@ -70,9 +70,9 @@ final class Readiness
             case 'worker-continuous':
                 $unit = ($job['source'] ?? null) === 'systemd' ? ($job['label'] ?? null) : null;
                 $fixes = [];
-                if ($unit) { $fixes[] = ['lead' => 'Stop and disable the service:', 'code' => 'systemctl disable --now ' . $unit]; }
+                if ($unit) { $fixes[] = ['lead' => null, 'code' => 'systemctl disable --now ' . $unit]; }
                 elseif ($jobName) { $fixes[] = ['lead' => 'Now:', 'code' => $jobName]; }
-                return $item('A queue worker runs all the time' . ($unit ? ': ' . $unit : ''), 'Full backups can\'t pause a worker that never stops. Database backups aren\'t affected. Queued emails may wait up to a minute after this change.', [...$fixes, ...$queueFix]);
+                return $item('Run the queue worker from cron', ($unit ?: 'The queue worker') . ' never stops, so full backups can\'t pause it. ' . ($unit ? 'Turn it off:' : 'Stop it first.'), [...$fixes, ...$queueFix]);
             case 'job-locks-unverified':
                 return $item('Add lock files to Paymenter\'s cron jobs', 'Full backups use lock files to pause cron jobs and queue workers while the database and files are copied.', $scheduler);
             case 'discovery-failed':
@@ -94,13 +94,16 @@ final class Readiness
             case 'external-durable-state-unsupported':
                 $stores = array_values(array_filter((array) ($detail['stores'] ?? ($context['unsupported_stores'] ?? [])), 'is_array'));
                 $drivers = array_values(array_unique(array_filter(array_map(static fn ($store) => is_string($store['driver'] ?? null) ? $store['driver'] : null, $stores))));
-                $named = $drivers === ['redis'] ? 'Redis' : ($drivers ? implode(', ', $drivers) : 'an outside service');
+                $named = $drivers === ['redis'] ? 'Redis' : ($drivers ? implode(', ', $drivers) : 'the outside service');
+                $kinds = array_values(array_unique(array_filter(array_map(static fn ($store) => strtolower(Messages::STORES[$store['kind'] ?? ''] ?? ''), $stores))));
+                $last = array_pop($kinds);
+                $moved = $last === null ? 'Paymenter\'s data' : 'the ' . ($kinds ? implode(', ', $kinds) . ' and ' : '') . $last;
                 $lines = [];
                 foreach ($stores as $store) {
                     if (is_string($store['env'] ?? null) && is_string($store['suggest'] ?? null)) { $lines[] = $store['env'] . '=' . $store['suggest']; }
                 }
-                $fixes = array_map(static fn ($line, $index) => ['lead' => $index === 0 ? 'Change these in ' . ($context['env_path'] ?? '.env') . ', then run php artisan config:cache if you cache config. Users are logged out once.' : null, 'code' => $line], $lines, array_keys($lines));
-                return $item('Paymenter stores data in ' . $named, 'Full backups can\'t copy data held outside Paymenter\'s database and files.', $fixes);
+                $fixes = array_map(static fn ($line, $index) => ['lead' => $index === 0 ? 'Set this in ' . ($context['env_path'] ?? '.env') . ', then run php artisan config:cache if you cache config. Users are logged out once.' : null, 'code' => $line], $lines, array_keys($lines));
+                return $item('Move ' . $moved . ' out of ' . $named, 'Full backups can\'t copy data held outside Paymenter.', $fixes);
             case 'maintenance-driver-unsupported':
                 return $item('Use file-based maintenance mode', 'Full backups show Paymenter\'s maintenance page and need it stored as a file.', [['lead' => 'Set this in ' . ($context['env_path'] ?? '.env') . ':', 'code' => 'APP_MAINTENANCE_DRIVER=file']]);
             case 'full-host-assumptions-acknowledgement-required':
@@ -116,7 +119,7 @@ final class Readiness
             case 'archive-key-required':
                 return $item('Create a recovery key', 'Backups in S3 are encrypted with a recovery key. Save settings with "Encrypt backups in S3" on to create one.', [], $settings('Go to S3 settings', 's3'));
             case 'archive-key-save-required':
-                return $item('Save your recovery key', 'Uploads to S3 start after you save it outside this server and confirm. Without it, encrypted backups can\'t be restored if this server is lost.', [], ['kind' => 'recovery-key', 'label' => '', 'target' => null]);
+                return $item('Save your recovery key', 'Uploads start after you do. Without this key, backups in S3 can\'t be restored if this server is lost.', [], ['kind' => 'recovery-key', 'label' => '', 'target' => null]);
             case 'archive-encryption-tool-missing':
             case 'archive-encryption-tool-unusable':
                 $path = $detail['path'] ?? ($context['tools']['gpg']['resolved'] ?? null) ?? ($context['tools']['gpg']['configured'] ?? null);

@@ -33,8 +33,8 @@ final class Sheet
         return $after?$section->afterHeader($after):$section;
     }
     /** A labelled native entry with its actions beside the value, so every label column is as wide as the next. */
-    public static function row(TextEntry $entry,array $actions=[],bool $inline=true): Flex
-    { return !$inline?self::block($entry,$actions):self::flex([$entry->inlineLabel()->afterContent($actions?[Actions::make($actions)->alignEnd()->extraAttributes(['style'=>'white-space: nowrap'])]:[])->grow()])->hiddenWhenAllChildComponentsHidden(); }
+    public static function row(TextEntry $entry,array $actions=[]): Flex
+    { return self::flex([$entry->inlineLabel()->afterContent($actions?[Actions::make($actions)->alignEnd()->extraAttributes(['style'=>'white-space: nowrap'])]:[])->grow()])->hiddenWhenAllChildComponentsHidden(); }
     /** The label above, for a sentence or a command that needs the width. The actions stand beside it, and under it on a phone. */
     public static function block(TextEntry $entry,array $actions=[]): Flex
     { return self::flex([$entry->inlineLabel(false)->grow(),...($actions?[Actions::make($actions)->grow(false)]:[])]); }

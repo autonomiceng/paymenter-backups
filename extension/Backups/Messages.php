@@ -4,9 +4,11 @@ namespace Paymenter\Extensions\Others\Backups;
 /** Fixed words and sentences the pages share, and how sizes and durations read. Codes, statuses and setup items are in Messages/. */
 final class Messages
 {
-    public const INSTALLATION_TITLE = 'Checks';
-    public const INSTALLATION_CHECKS = ['tools' => 'Tools', 'scheduler' => 'Cron job', 'observer' => 'Health check',
-        'private_state' => 'Data folder', 'local_storage' => 'This server', 'offsite' => 'S3'];
+    public const INSTALLATION_CHECKS = ['tools' => 'Programs', 'observer' => 'Health check',
+        'private_state' => 'Data folder', 'local_storage' => 'Backup folder'];
+    /** [word, Filament color] for the last storage test. */
+    public const STORAGE_TEST = ['passed' => ['Passed', 'success'], 'failed' => ['Failed', 'danger'], 'waiting' => ['Queued', 'info'],
+        'stale' => ['Settings changed since', 'warning'], 'none' => ['Not tested yet', 'gray']];
     /** The restore guide on the web: the copy on this server is lost with it. */
     public const RESTORE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md';
 
@@ -59,16 +61,16 @@ final class Messages
         'database-online' => 'Database backup',
     ];
 
+    public const DATA_FOLDER_SETUP = 'Choose where to store backup history and encrypted keys. You can\'t change this after saving.';
+    public const DETECT_PROGRAMS = 'Leave empty for automatic detection.';
+    public const AWS_SETUP = 'Copy, open CloudShell, paste, press Enter. Enter the printed bucket name, region and access keys here.';
+    public const RESTORE_SETTINGS = '5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data folder.';
     public const CLEANUP_HELP = [
         'Automatic cleanup can delete old backups from this server and S3.',
         'Cleanup keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also skips backups awaiting upload, backups that failed verification, backups in an old S3 folder and copies downloaded from S3 in the last 24 hours.',
     ];
-    public const RESTORE_SETTINGS = '5. Keep APP_KEY and the Passport keys. Change only the database connection and APP_URL in .env, and Paymenter\'s app_url setting. Before the restored site\'s cron job runs, turn off the copied Backups schedules and give it a new data folder.';
-    public const DATA_FOLDER_SETUP = 'Choose where to store backup history and encrypted keys. You can\'t change this after saving.';
     public const DATA_FOLDER_LOCKED = 'Holds backup history and encrypted keys, so it can\'t be changed. To store new backups elsewhere, change Backup folder.';
-    public const DETECT_PROGRAMS = 'Leave empty for automatic detection.';
     public const S3_ENCRYPTION_HELP = 'Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.';
-    public const AWS_SETUP = 'Copy, open CloudShell, paste, press Enter. Enter the printed bucket name, region and access keys here.';
     public const VERIFY_BEFORE_CLEANUP = 'Run cleanup to verify the S3 copy and delete this copy';
     public const WAIT_FOR_S3 = 'Kept here until the S3 copy is verified';
     public const WAIT_FOR_UPLOAD = 'Kept here until it is uploaded to S3';
@@ -84,20 +86,20 @@ final class Messages
         return 'Deleted after ' . $count . ' newer ' . $type . ' backups';
     }
 
-    /** @param array<string, array{string, int}> $rules
-     * @return array{string, ?string} */
-    public static function keepRules(array $rules, bool $s3Only): array
+    /** "Keeps the newest 30 full backups, and database backups for 14 days".
+     * @param array{full: array{string, int}, database: array{string, int}} $rules 'newest', 'age' or 'all', then the number */
+    public static function keeps(array $rules): string
     {
-        $place = $s3Only ? ' in S3' : '';
-        $both = array_unique(array_column($rules, 0));
-        if ($both === ['newest']) { return ['Newest ' . $rules['full'][1] . ' full and ' . $rules['database'][1] . ' database backups' . $place, null]; }
-        if ($both === ['keep-all']) { return ['All backups' . $place, null]; }
-        $line = static fn (string $kind) => match ($rules[$kind][0]) {
-            'newest' => 'Newest ' . $rules[$kind][1] . ' ' . $kind . ($rules[$kind][1] === 1 ? ' backup' : ' backups') . $place,
-            'age' => ucfirst($kind) . ' backups' . $place . ' for ' . $rules[$kind][1] . ($rules[$kind][1] === 1 ? ' day' : ' days'),
-            default => 'All ' . $kind . ' backups' . $place,
+        $s = static fn (int $n, string $word) => $word . ($n === 1 ? '' : 's');
+        [[$full, $n], [$database, $m]] = [$rules['full'], $rules['database']];
+        if ([$full, $database] === ['all', 'all']) { return 'Keeps all backups'; }
+        if ([$full, $database] === ['newest', 'newest']) { return 'Keeps the newest ' . $n . ' full and ' . $m . ' database ' . $s($m, 'backup'); }
+        $part = static fn (string $kind, string $rule, int $count) => match ($rule) {
+            'newest' => 'the newest ' . $count . ' ' . $kind . ' ' . $s($count, 'backup'),
+            'age' => $kind . ' backups for ' . $count . ' ' . $s($count, 'day'),
+            default => 'all ' . $kind . ' backups',
         };
-        return [$line('full'), $line('database')];
+        return 'Keeps ' . $part('full', $full, $n) . ', and ' . $part('database', $database, $m);
     }
 
     /** Why the AWS script can't be shown. Its bucket, user and key all carry the installation ID, which the first save makes. */
@@ -150,8 +152,6 @@ final class Messages
             $pending['s3'] ? $count($pending['s3']) . ' ' . self::IN_S3 : null]);
         return ($places ? 'Deletes ' . implode(' and ', $places) . '. ' : '') . 'The newest verified backup of each type ' . implode(' and ', $keepPlaces) . ' is always kept.';
     }
-
-    public const JOB_COORDINATION_UNVERIFIED = 'Paymenter job locks need attention';
 
     /** Short type names for the history table. */
     public const TYPES = [
