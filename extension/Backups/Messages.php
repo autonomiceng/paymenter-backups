@@ -19,18 +19,20 @@ final class Messages
                 'body' => 'Two host checks could not read backup state. Open Backups, fix the reported setup problem, and check private storage access. Run backups:observe again and confirm it completes.'];
         }
         $labels = ['full:local' => 'Full backups on this server', 'database:local' => 'Database backups on this server',
-            'full:offsite' => 'Full backups in offsite storage', 'database:offsite' => 'Database backups in offsite storage'];
+            'full:offsite' => 'Full backups in S3', 'database:offsite' => 'Database backups in S3'];
         if (!isset($labels[$key]) || !in_array($reason, ['backup-failed', 'backup-overdue'], true)) {
             throw new \RuntimeException('observer-result-invalid');
         }
         $state = $reason === 'backup-failed' ? 'have failed' : 'are overdue';
         $kind = strtok($key, ':');
+        $offsite = str_ends_with($key, ':offsite');
+        $since = $reason === 'backup-failed'
+            ? "No good {$kind} backup has " . ($offsite ? 'reached S3' : 'been made on this server') . ' since.'
+            : "No {$kind} backup " . ($offsite ? 'reached S3' : 'was made on this server') . ' in time.';
         // The cause can change before the mail goes out, so the mail leaves it to the page.
-        $next = str_ends_with($key, ':offsite')
-            ? "Open Backups and check the status of {$kind} backups. Create a {$kind} backup if needed, then confirm a usable copy is in S3."
-            : 'Open Backups and check any notes for this backup type. Check free disk space and fix any reported problem. Check scheduler and worker logs if a task is stuck, then confirm a new backup finishes.';
-        return ['subject' => 'Backups: ' . strtolower($labels[$key]) . ' need attention',
-            'body' => $labels[$key] . ' ' . $state . '. Automatic recovery has not produced a current usable copy. ' . $next];
+        $next = $offsite ? 'Open Backups, create one, and check that its copy is in S3.'
+            : 'Open Backups, check the free disk space, create one, and check that it finishes.';
+        return ['subject' => $labels[$key] . ' ' . $state, 'body' => $since . "\n\n" . $next];
     }
 
     /** Waiting copy and its escaped setup link for backup history. */

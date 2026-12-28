@@ -120,10 +120,14 @@ so set that to the staff mailbox and turn on system mail, then run `backups:obse
 once as the site user and check its exit status. Mail goes out when a backup fails for
 good or a copy misses its schedule and recovery window; one message per incident, and
 a failed send retries on the next check. Don't delete the incident ledger to silence
-an alert: a healthy check closes it. Rotate `observer.log` with the host's log
+an alert: a healthy check closes it. Another extension can read the open incidents from
+`Reads::needsStaff()`. Rotate `observer.log` with the host's log
 rotation.
 
-It cannot notice a stopped host, cron service, database, PHP or data folder: watch the
+An incident ledger it can't read is started again, so an open incident can be mailed once more.
+
+It cannot mail about a stopped host, cron service, database, PHP or missing data folder
+(`Reads::needsStaff()` does tell the last one): watch the
 job's exit status and output with the host's own monitoring. A crash between the mail
 server accepting a message and the ledger recording it can repeat that message.
 

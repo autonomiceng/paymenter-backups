@@ -7,6 +7,9 @@ use Illuminate\Support\Facades\Mail;
 /** Host cron invokes this directly, outside scheduler locks and queue workers. */
 final class ObserveCommand extends Command
 {
+    /** Seconds before a health check that can't read the state counts as a problem: longer than a settings save, shorter than two checks. */
+    public const OBSERVER_GRACE = 240;
+
     protected $signature = 'backups:observe';
     protected $description = 'Check backup incidents and send staff mail without using the queue';
 
@@ -30,12 +33,13 @@ final class ObserveCommand extends Command
             chmod($lockPath, 0600);
             if (!flock($lock, LOCK_EX | LOCK_NB)) { return self::SUCCESS; }
             $path = $root . '/incidents.json';
-            $ledger = file_exists($path) || is_link($path) ? PrivateStore::read($path) : [
-                'schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => [],
-            ];
+            try { $ledger = file_exists($path) ? PrivateStore::read($path) : []; }
+            catch (\Throwable) { $ledger = []; }
+            // A ledger this user can't read, as a restore can leave it, must not silence the checks. The save below
+            // replaces it, and an incident still open is mailed once more.
             if (($ledger['schema_version'] ?? null) !== 1 || !is_array($ledger['active'] ?? null)
                 || ($ledger['installation_uuid'] ?? null) !== $identity['installation_uuid']) {
-                throw new \RuntimeException('private-file-invalid');
+                $ledger = ['schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => []];
             }
             try {
                 $result = Runtime::command(['observe'], null, 30);
@@ -58,9 +62,10 @@ final class ObserveCommand extends Command
                 Messages::incidentMail($key, $check['reason']);
                 $incident = $ledger['active'][$key] ?? [
                     'id' => hash('sha256', $identity['installation_uuid'] . ':' . $key . ':' . bin2hex(random_bytes(16))),
-                    'opened_at' => time(), 'reason' => $check['reason'], 'sent_at' => null,
+                    'opened_at' => time(), 'sent_at' => null,
                 ];
-                $active[$key] = $incident;
+                // One mail for an incident, but its reason is the latest one: an overdue backup can fail next.
+                $active[$key] = ['reason' => $check['reason']] + $incident;
             }
             $ledger['active'] = $active;
             $ledger['checked_at'] = time();
@@ -68,13 +73,13 @@ final class ObserveCommand extends Command
             // failure remains pending for the next invocation, never forgotten.
             PrivateStore::atomic($path, $ledger);
             foreach ($active as $key => $incident) {
-                if ($incident['sent_at'] !== null || ($key === 'observer' && time() - $incident['opened_at'] < 240)) { continue; }
+                if ($incident['sent_at'] !== null || ($key === 'observer' && time() - $incident['opened_at'] < self::OBSERVER_GRACE)) { continue; }
                 $email = config('settings.system_email_address');
                 if (config('settings.mail_disable') || !is_string($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                     throw new \RuntimeException('staff-mail-not-configured');
                 }
                 $message = Messages::incidentMail($key, $incident['reason']);
-                $body = $message['body'] . "\n\nIncident: " . $incident['id'];
+                $body = $message['body'] . "\n\nOpen Backups: " . url('/admin/backups') . "\nReference: " . substr($incident['id'], 0, 12);
                 // Native system notifications queue mail. Synchronous transport
                 // is essential here: the failed worker may be that very queue.
                 $sent = Mail::raw($body, function ($mail) use ($email, $message) {

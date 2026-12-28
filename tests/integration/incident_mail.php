@@ -36,6 +36,9 @@ namespace Paymenter\Extensions\Others\Backups {
         }
     }
 }
+namespace Paymenter\Extensions\Others\Backups {
+    final class Settings { public static function setUp(): bool { return getenv('NEVER_SET_UP') === false; } }
+}
 namespace {
     function config($key) {
         return match ($key) {
@@ -44,11 +47,15 @@ namespace {
             default => throw new \RuntimeException('unexpected config'),
         };
     }
+    function url($path) { return 'https://shop.example.invalid' . $path; }
     $extension = dirname(__DIR__, 2) . '/extension/Backups/';
     require $extension . 'PrivateStore.php';
     require $extension . 'Messages.php';
     require $extension . 'ObserveCommand.php';
+    require $extension . 'Reads.php';
+    $before = \Paymenter\Extensions\Others\Backups\Reads::needsStaff();
     $status = (new \Paymenter\Extensions\Others\Backups\ObserveCommand)->handle();
     $outbox = is_file($argv[3]) ? json_decode(file_get_contents($argv[3]), true) : [];
-    echo json_encode(['status' => $status, 'sent' => count($outbox)], JSON_THROW_ON_ERROR);
+    echo json_encode(['status' => $status, 'sent' => count($outbox), 'before' => $before,
+        'needs' => \Paymenter\Extensions\Others\Backups\Reads::needsStaff()], JSON_THROW_ON_ERROR);
 }
