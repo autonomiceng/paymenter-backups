@@ -54,16 +54,15 @@ class InstallReadinessTests(PrivateFixture):
         import test_panel_click_review as panel
         from paymenter_backups.presentation import scheduler
 
-        def cron_step():
-            steps = panel.ClickReview.page(self, 'checks', overview={'scheduler': scheduler(self.state)})['backups']['steps']
-            return next(step['state'] for step in steps if step['label'] == 'Cron job')
+        def cron_color():
+            return panel.ClickReview.page(self, 'cron', overview={'scheduler': scheduler(self.state)})
 
         (self.state.root / 'scheduler.json').unlink()
         self.tick()
-        self.assertEqual(cron_step(), 'not_running')
+        self.assertEqual(cron_color(), 'warning')
         self.tick('--scheduled')
         self.tick()
-        self.assertEqual(cron_step(), 'ok')
+        self.assertEqual(cron_color(), 'success')
 
     def test_real_cli_prepares_private_state_and_refuses_unready_schedule_without_native_write(self):
         envelope = copy.deepcopy(self.envelope)

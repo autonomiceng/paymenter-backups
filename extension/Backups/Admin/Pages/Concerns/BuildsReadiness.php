@@ -106,7 +106,7 @@ trait BuildsReadiness
             }
         }
         // A local test is optional. S3 needs a verified destination before scheduling.
-        if ($this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && ($configuration['installation']['storage_test']['state'] ?? null) !== 'passed') {
+        if ($this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && !in_array($this->storageTestState(), ['passed', 'failed', 'waiting'], true)) {
             $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
         }
         if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {
@@ -137,6 +137,16 @@ trait BuildsReadiness
             }
         }
         return array_map('array_values', $groups);
+    }
+
+    /** Paymenter's cron job as one word and color, from its last run and what Needs attention says about it. */
+    private function schedulerState(): array
+    {
+        if (!$this->schedulerFresh()) { return ['Not running', 'warning']; }
+        foreach ($this->setupGroups() as $items) {
+            foreach ($items as $item) { if ($item['scheduler'] ?? false) { return ['Needs a change', 'warning']; } }
+        }
+        return ['OK', 'success'];
     }
 
     /** Paymenter's cron job as one verdict, from its last tick and the first Setup item about it (its fix). The Cron job check
@@ -191,13 +201,6 @@ trait BuildsReadiness
     private function nothingCanStart(): bool
     {
         return $this->blockers('full-quiesced') !== [] && $this->blockers('database-online') !== [];
-    }
-
-    private function setupOpen(): bool
-    {
-        if ($this->overviewError !== null) { return $this->privateRootProblem() !== null; }
-        foreach ($this->setupGroups() as $items) { if ($items) { return true; } }
-        return false;
     }
 
     /**

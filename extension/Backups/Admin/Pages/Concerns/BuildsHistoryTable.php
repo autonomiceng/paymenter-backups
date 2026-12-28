@@ -24,7 +24,6 @@ use Paymenter\Extensions\Others\Backups\Messages\Statuses;
 use Illuminate\Support\HtmlString;
 use Paymenter\Extensions\Others\Backups\Admin\Support\HistorySearch;
 use Paymenter\Extensions\Others\Backups\Panel\Head;
-use Paymenter\Extensions\Others\Backups\Panel\Presentation\Reader;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 use Paymenter\Extensions\Others\Backups\Runtime;
 
@@ -399,7 +398,7 @@ trait BuildsHistoryTable
     private function detailsLine(array $record): Htmlable
     {
         $quiet = $record['run'] !== null && ($this->failureCode($record) !== null || $record['status_color'] === 'success');
-        return Head::make('Details', Reader::Staff)->badge($record['status_label'], $record['status_color'], $quiet ? null : $record['detail'])->line();
+        return Head::line($record['status_label'], $record['status_color'], $quiet ? null : $record['detail']);
     }
 
     private function failureCode(array $record): ?string

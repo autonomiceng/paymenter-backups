@@ -47,11 +47,11 @@ namespace {
     function e($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
     function request() { return new class { public function isSecure() { return true; } }; }
     // The head line renders as its badge word and sentence, enough to read the status line.
-    function view($name, $data = []) { return new class($data) { public function __construct(private array $data) {} public function render() { return '[' . $this->data['badge']['label'] . '] ' . $this->data['badge']['sentence']; } }; }
+    function view($name, $data = []) { return new class($data) { public function __construct(private array $data) {} public function render() { return '[' . $this->data['label'] . '] ' . $this->data['sentence']; } }; }
 
     $root = $argv[1];
     require $root . '/extension/Backups/Messages.php';
-    foreach (['Messages/Codes', 'Messages/Statuses', 'Messages/Readiness', 'Admin/Support/HistorySearch', 'Panel/Support/Sheet', 'Panel/Presentation/Reader', 'Panel/Presentation/Tone', 'Panel/Head'] as $name) {
+    foreach (['Messages/Codes', 'Messages/Statuses', 'Messages/Readiness', 'Admin/Support/HistorySearch', 'Panel/Support/Sheet', 'Panel/Head'] as $name) {
         $file = $root . '/extension/Backups/' . $name . '.php';
         if (is_file($file)) { require $file; }
     }

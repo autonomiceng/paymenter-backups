@@ -19,24 +19,29 @@ plain copies after use. Never attach them to tickets or commit them to a reposit
 
 | Person | First question | Page answer |
 | --- | --- | --- |
-| First-time administrator | What do I need to change on this server? | Setup, per backup type: each blocker named with its exact fix (cron line, `.env` keys, service to stop) and one action. Never a count. |
-| Returning administrator | Are my backups fine, and when is the next one? | Last full and last database backup, next of each, last upload to S3, cron job check-in, then history. |
+| First-time administrator | How do I set this up? | "Not set up" and one button to Settings. After the first save, Needs attention names each blocker with its exact fix (cron line, `.env` keys, service to stop). Never a count. |
+| Returning administrator | Do we have a good recent backup, and where? | One status under the title, then the newest verified backup of each type on this server and in S3, with its age and the next run. |
 | Administrator on a bad day | How do I get it back? | **Restore steps** on every backup that can be restored: the steps of [RECOVERY.md](RECOVERY.md) with this shop's paths filled in. A database backup is paired only with a full backup that has the same updates. |
 | Administrator cleaning up | Can I remove this one safely? | A Delete dialog that says what each choice leaves behind and refuses when it would remove the last verified backup. |
-| Administrator losing the server | Can I still restore from S3? | A recovery key flow that shows, downloads and confirms the key before encrypted uploads start. |
+| Administrator losing the server | Can I still restore from S3? | A recovery key dialog that shows, downloads and confirms the key before encrypted uploads start. |
 
 ## Layout
 
 One page with three native tabs: Backups, Settings and Help. **Create backup** is the
-only header action. Backups shows Setup (only while something blocks), alerts,
-Schedule and Storage, the Checks rail and the history. Settings is one form with one
-Save. Help is collapsible sections that Setup items link into.
+only header action. Backups shows Needs attention (only while something is wrong), the
+newest verified backups, the history, Storage and Server checks. Settings is one form with
+one Save. Help is collapsible sections that Needs attention links into.
 
-Setup shows the engine's readiness items and never rebuilds policy. Items for both
-types show once under "All backups"; items that block only full backups show under
-"Full backups", so staff always see that database backups work. Waiting states (the
-billing window, a busy job lock, another task) and missing S3 key or encryption setup
-never block a backup on this server; uploads wait instead.
+The status under the title never claims more than the engine has proven. It says "Backed
+up" only when every scheduled type has a verified backup that isn't overdue and is in S3,
+and nothing needs attention. When S3 couldn't be reached at the last test, copies there
+are marked "S3 copy unchecked". When the engine can't start, the page says so and names the
+folder that holds the backup files instead of showing an empty list.
+
+Needs attention shows each cause once, with its fix, broken things first. It uses the
+engine's readiness items and never rebuilds policy. Waiting states (the billing window, a
+busy job lock, another task) and missing S3 key or encryption setup never block a backup
+on this server; uploads wait instead. Server checks stay closed while everything passes.
 
 A row offers Restore steps and at most one button for what the backup needs now: Get from
 S3, Upload to S3 or Verify. Everything else, Download included, is in its menu.
@@ -51,13 +56,14 @@ sheet and row classes; without it the page stays plain Filament.
 ## Words
 
 Write for a hosting administrator who knows backups but not this engine. Use the
-industry words: cron job, binary, data directory, retention, maintenance mode, access
-key ID, secret access key, endpoint, path-style addressing, folder in bucket, recovery
-key. Fixed action names: Restore steps, Upload to S3, Get from S3, Run cleanup, Verify, Create backup.
+industry words: cron job, maintenance mode, access key ID, secret access key, endpoint,
+path-style address, folder in bucket, recovery key. Fixed action names: Restore steps,
+Upload to S3, Get from S3, Run cleanup, Verify, Create backup.
 
 Each sentence does one job. Never repeat an explanation in a description, helper and
 status line. Don't describe the interface ("click X to Y"). Errors say what happened and
-what to do, and never apologise. Name what the person sees ("the site stays online"),
+what to do, and never apologise. A failed backup's Details separate the two: "What went
+wrong" and "What to do". Name what the person sees ("the site stays online"),
 not internals. Details may show a safe error code labelled "Error code"; stderr and JSON
 never appear. The only private paths shown are the data folder, the backup folder and, in
 Restore steps, the backup file itself. An empty path setting names what is in use in the text
@@ -75,8 +81,8 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
 | Meaning | Filament color | Used for |
 | --- | --- | --- |
 | Verified, done, ready | success | Verified backups, completed tasks, ready types, detected items that pass |
-| Waiting, in progress, advisory | info | Queued and running tasks, waiting types, advisory setup items |
-| Needs a person | warning | Setup blockers, retries, verification needed |
+| Waiting, in progress, advisory | info | Queued and running tasks, waiting types, advisory items |
+| Needs a person | warning | What blocks a backup, retries, verification needed |
 | Broken | danger | Failed backups and tasks, damaged archives, interrupted full backups |
 | Historical, off, unknown | gray | Deleted backups, cancelled tasks, types without a schedule |
 
@@ -131,8 +137,8 @@ a tone, and unknown words keep the native look. Color never carries meaning alon
 - Download links and the recovery key download are SPA exceptions, so the browser saves
   the file instead of navigating to it.
 - Commands are escaped Filament `Text`. Over HTTPS, click, Enter or Space copies them;
-  over HTTP, Help says copying needs HTTPS. Each line keeps `white-space: pre` and
-  scrolls with `overflow-x: auto`, so words such as `php` never split on a phone.
+  over HTTP, Help says copying needs HTTPS. A long command wraps in its box, at spaces
+  where it can.
 - The page polls every 5 seconds while a task is queued or running, and from the start
   time of the next scheduled backup until it appears, for at most three minutes. One
   element at the top polls, not the table, so a failed read or a closed dialog never ends
@@ -163,6 +169,6 @@ least four minutes after it began.
 - Every destructive action asks first, with a danger button that repeats its name.
 - Restore steps, the output of `restore.py` and the restore guide give one rule for opening a copy: account
   for what came later first. None of them says how to enter it, because that can bill or email a customer.
-- Empty history reads "No backups yet", with Create backup once a type is ready.
-- When the engine can't start, a danger callout "Backups can't start" gives the reason
-  and the offline overview command.
+- With no backups, the page says there is nothing to restore from and what to do first.
+- When the engine can't start, the page gives the reason, says that no backup runs until it
+  is fixed, and names the backup folder and the restore guide.

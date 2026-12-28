@@ -326,46 +326,17 @@ if ($mode === 'upload') {
         && json_decode($after['job_lock_paths'], true) === ['/fixture/a.lock', '/fixture/b.lock']
         && $after['local_byte_budget'] === (string) (int) (1.5 * 1073741824), 'page settings not persisted in engine form: ' . json_encode(array_intersect_key($after, array_flip($changedKeys))));
     check(array_diff_key($after, array_flip($changedKeys)) === array_diff_key($before, array_flip($changedKeys)), 'page save changed unrelated rows');
-    // The Checks rail renders each installation check as a step: its name, then its state's tone, or none while pending.
-    $installation = new DOMDocument;
-    $installation->loadHTML(Livewire\Livewire::test($page)->html(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
-    $installationXPath = new DOMXPath($installation);
-    $installationRows = [];
+    // Server checks show every installation check that applies once, in the engine's own state.
     $fixtureChecks = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['installation']['checks'];
-    // Match whole class names: domains-panel-step-t must not also match its wrapper, domains-panel-step-tx.
-    $piece = static fn (string $name) => 'contains(concat(" ", normalize-space(@class), " "), " ' . $name . ' ")';
-    foreach ($installationXPath->query('//*[@id="checks"]//li[' . $piece('domains-panel-step') . ']') as $row) {
-        $titles = $installationXPath->query('.//*[' . $piece('domains-panel-step-t') . ']', $row);
-        $words = $installationXPath->query('.//*[' . $piece('domains-panel-step-w') . ']', $row);
-        check($titles !== false && $titles->length === 1 && $words !== false, 'Installation check has no unique title');
-        $installationRows[trim(preg_replace('/\s+/', ' ', $titles->item(0)->textContent))][] = [
-            $words->length, $row->getAttribute('data-domains-tone'),
-        ];
-    }
+    $shown = [];
+    foreach ((new ReflectionMethod($page, 'serverChecks'))->invoke(Livewire\Livewire::test($page)->instance()) as $row) { $shown[$row['label']][] = $row['color']; }
+    check(count($shown['Cron job'] ?? []) === 1, 'Cron check has no unique state');
     foreach (Paymenter\Extensions\Others\Backups\Messages::INSTALLATION_CHECKS as $key => $label) {
-        $values = $installationRows[$label] ?? [];
-        if ($key === 'scheduler') {
-            check(count($values) === 1 && $values[0][0] === 1 && in_array($values[0][1], ['ok', 'warn'], true), 'Cron check has no unique state');
-            continue;
-        }
         check(isset($fixtureChecks[$key]['state']), 'Installation fixture has no state: ' . $key);
-        $expected = match ($fixtureChecks[$key]['state']) { 'ready' => [1, 'ok'], 'pending' => [0, ''], default => [1, 'err'] };
+        ['state' => $state, 'code' => $code] = $fixtureChecks[$key] + ['code' => null];
         // A health check that never ran needs setup. A stale one has failed.
-        if ($key === 'observer' && $fixtureChecks[$key]['state'] === 'missing' && $fixtureChecks[$key]['code'] === 'observer-not-run') {
-            $expected = [1, 'warn'];
-        }
-        // Healthy local storage and a switched-off S3 destination do not need a check.
-        if (($key === 'local_storage' && $fixtureChecks[$key]['state'] === 'ready') || ($key === 'offsite' && $after['upload_s3'] !== '1')) {
-            check($values === [], 'Non-applicable installation check shown: ' . $label);
-            continue;
-        }
-        // An enabled S3 destination names its state while setup is unfinished.
-        if ($key === 'offsite' && $fixtureChecks[$key]['state'] === 'pending') {
-            $expected = [1, 'warn'];
-            check(count($values) === 1 && $values[0] === $expected, 'Installation check has no unique expected state: ' . $label);
-            continue;
-        }
-        check(count($values) === 1 && $values[0] === $expected, 'Installation check has no unique expected state: ' . $label);
+        $expected = match (true) { $state === 'ready' => 'success', $state === 'pending', $code === 'observer-not-run' => 'warning', default => 'danger' };
+        check(($shown[$label] ?? []) === ($key === 'local_storage' && $state === 'ready' ? [] : [$expected]), 'Installation check has no unique expected state: ' . $label);
     }
     $restoreRows(['local_byte_budget' => $before['local_byte_budget']]);
     check($digest() === $credentialDigest, 'settings save touched credentials');
@@ -549,8 +520,7 @@ if ($mode === 'upload') {
         file_put_contents($coordinationPath, json_encode(['state' => 'unverified', 'checked_at' => time(), 'error' => 'job-uncoordinated'], JSON_THROW_ON_ERROR));
         chmod($coordinationPath, 0600);
         $waiting = Livewire\Livewire::test($page);
-        check(str_contains($text($waiting), Paymenter\Extensions\Others\Backups\Messages::JOB_COORDINATION_UNVERIFIED)
-            && str_contains($text($waiting), Paymenter\Extensions\Others\Backups\Messages\Codes::error('job-uncoordinated')),
+        check(str_contains($text($waiting), Paymenter\Extensions\Others\Backups\Messages\Codes::error('job-uncoordinated')),
             'Unverified database job locks did not show the specific repair immediately');
     } finally {
         if ($coordinationBefore === null) { unlink($coordinationPath); }
@@ -565,7 +535,7 @@ if ($mode === 'upload') {
             throw new RuntimeException('relative Python command accepted');
         } catch (RuntimeException $error) { check($error->getMessage() === 'python-binary-invalid', 'relative Python refusal not explicit'); }
         $broken = Livewire\Livewire::test($page);
-        check(str_contains($text($broken), 'Backups can\'t start') && str_contains($text($broken), Paymenter\Extensions\Others\Backups\Messages\Codes::error('python-binary-invalid'))
+        check(str_contains($text($broken), 'Backups can\'t start') && str_contains($broken->html(), 'tab=settings#advanced')
             && str_contains($text($broken), 'paymenter_backups overview --offline') && !str_contains($broken->html(), 'CREDENTIAL-CANARY'), 'engine failure not explained');
     } finally {
         $record->settings()->where('key', 'python')->update(['value' => $configuredPython]);
@@ -724,7 +694,7 @@ if ($mode === 'upload') {
     Illuminate\Support\Facades\Auth::login($admin);
     Filament\Facades\Filament::setCurrentPanel(Filament\Facades\Filament::getPanel('admin'));
     $page = Livewire\Livewire::test(Paymenter\Extensions\Others\Backups\Admin\Pages\Backups::class);
-    check(!str_contains($page->html(), 'To see details, run these as the site user') && str_contains($page->html(), 'Search backups'), 'restricted native admin status unavailable');
+    check(!str_contains($page->html(), 'To see details, run these as the site user') && str_contains($page->html(), 'id="no-backups"'), 'restricted native admin status unavailable');
     try {
         // A PHP alias to the same executable remains valid under the restrictive policy.
         $record->settings()->where('key', 'php')->update(['value' => $argv[3]]);
