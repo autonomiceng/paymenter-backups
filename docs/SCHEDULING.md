@@ -77,9 +77,11 @@ the scheduler and its locks is in [installation](INSTALL.md#scheduler-and-job-lo
 - Without lingering, the site user's systemd manager starts at a login and stops soon after
   the last one ends. Discovery checks the manager before and after reading the jobs.
   If a login is pending or the manager changes, discovery starts over. A stopped manager
-  runs nothing. If a service disappears between listing it and reading its commands,
-  discovery repeats the inventory once. All systemd reads share five seconds. An
-  unreadable manager or incomplete list still refuses the backup.
+  runs nothing. Discovery skips services already listed as masked, missing or unable
+  to load. The process check after locking still catches their running workers. If a
+  loaded service disappears before its commands are read, discovery repeats the
+  inventory once. All systemd reads share five seconds. An unreadable manager or
+  incomplete list still refuses the backup.
 - It lists only jobs that run as the backup's own account. A job that runs as root or
   another user and writes the site is not seen: stop it during a full backup.
 - It refuses with no scheduler, failed or incomplete discovery, unsupported or unlocked

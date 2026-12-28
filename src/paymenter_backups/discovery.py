@@ -19,7 +19,8 @@ from .process import ARTISAN_GLOBAL_FLAGS, run, probe
 from .scheduler import cron_environment_assignment, guarded_scheduler_path, guarded_relevant
 
 PHP_NAME = re.compile(r'(?:php(?:[0-9]+(?:\.[0-9]+)?)?|php-cli|ea-php[0-9]+|lsphp[0-9]+)')
-UNIT_NAME = re.compile(r'(?:[A-Za-z0-9_]|\\x[0-9A-Fa-f]{2})(?:[A-Za-z0-9_.@:-]|\\x[0-9A-Fa-f]{2}){0,199}\.service')
+UNIT_NAME = re.compile(r'[A-Za-z0-9_.:\\-][A-Za-z0-9_.@:\\-]{0,246}\.service')
+UNAVAILABLE_LOAD_STATES = ('masked', 'not-found', 'bad-setting', 'error')
 KINDS = {'schedule:run': 'scheduler', 'queue:work': 'queue-worker', 'queue:listen': 'queue-worker', 'horizon': 'queue-worker', 'schedule:work': 'scheduler'}
 PARSER_VERSION = 5
 SYSTEMD_SHOW_PROPERTIES = ('Id', 'Type', 'ExecStart', 'ExecStop', 'RemainAfterExit', 'SuccessAction',
@@ -264,7 +265,7 @@ def systemd_inventory(manager, read, verb, kind):
             elif kind == 'service':
                 if len(words) < 4 or not UNIT_NAME.fullmatch(words[0]):
                     raise ValueError()
-                value.append({'unit': words[0], 'active': words[2]})
+                value.append({'unit': words[0], 'load': words[1], 'active': words[2]})
             else:
                 if len(words) < 2 or not UNIT_NAME.fullmatch(words[0]):
                     raise ValueError()
@@ -277,15 +278,20 @@ def manager_jobs(manager, read, app, *, user=False):
     timers = systemd_inventory(manager, read, 'list-timers', 'timer')
     services = systemd_inventory(manager, read, 'list-units', 'service')
     files = systemd_inventory(manager, read, 'list-unit-files', 'file')
-    if any(len(rows) > 1000 or any(not isinstance(row, dict) for row in rows) for rows in (timers, services, files)):
+    if any(not isinstance(row, dict) for rows in (timers, services, files) for row in rows):
         raise ValueError()
     units = {row['activates'] for row in timers}
     units.update(row['unit'] for row in services if row['active'] in ('active', 'activating', 'reloading', 'deactivating', 'refreshing'))
     files = {row.get('unit_file', row.get('unit')) for row in files if row['state'] in ('enabled', 'enabled-runtime', 'static')}
-    if len(units | files) > 1000 or any(not isinstance(unit, str) or not UNIT_NAME.fullmatch(unit) for unit in units | files):
+    if any(not isinstance(unit, str) or not UNIT_NAME.fullmatch(unit) for unit in units | files):
         raise ValueError()
     # Templates cannot be queried with show. Running instances come from list-units.
     units.update(unit for unit in files if not unit.endswith('@.service'))
+    # An unavailable service cannot start again, even if a timer still points to it.
+    # The process check after locking catches writers left running by a removed service.
+    units.difference_update(row['unit'] for row in services if row.get('load') in UNAVAILABLE_LOAD_STATES)
+    if len(units) > 1000:
+        raise ValueError()
     if not units:
         return []
 
@@ -338,7 +344,7 @@ def user_manager(system, read):
         # Masking a unit does not stop a running manager.
         if not re.fullmatch('[0-9a-f]{32}', invocation) or invocation == '0' * 32:
             return None
-    elif load != 'loaded' and not (state == 'inactive' and load in ('masked', 'not-found')):
+    elif load != 'loaded' and load not in UNAVAILABLE_LOAD_STATES:
         return None
     return state, invocation
 

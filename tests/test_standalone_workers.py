@@ -23,7 +23,7 @@ class StandaloneWorkerTests(unittest.TestCase):
         self.unit = 'paymenter-worker.service'
         self.fixture = self.base / 'service.json'
         self.calls = self.base / 'calls.jsonl'
-        self.service = dict(timer=False, active='active', state='enabled', restart='always', plain=False)
+        self.service = dict(timer=False, load='loaded', active='active', state='enabled', restart='always', plain=False)
         cron = f'* * * * * /usr/bin/flock -n {self.lock} /usr/bin/php {self.app}/artisan schedule:run'
         self.envelope = {
             'settings': {'job_lock_paths': [str(self.lock)], 'lock_timeout': 0},
@@ -48,9 +48,11 @@ elif value.get('broken') and ('list-units' in args or 'list-unit-files' in args)
 elif 'list-timers' in args:
     print(('- - - - worker.timer ' + unit if value['timer'] else '') if value['plain'] else json.dumps([{{'activates': unit}}] if value['timer'] else []))
 elif 'list-units' in args:
-    print(unit + ' loaded ' + value['active'] + ' running worker' if value['plain'] else json.dumps([{{'unit': unit, 'active': value['active']}}]))
+    service = {{'unit': unit, 'load': value['load'], 'active': value['active']}}
+    print(' '.join(service.values()) + ' running worker' if value['plain'] else json.dumps([service]))
 elif 'list-unit-files' in args:
-    files = [{{'unit_file': unit, 'state': value['state']}}] + value.get('templates', [])
+    files = [{{'unit_file': unit, 'state': value['state']}}] if value['state'] else []
+    files.extend(value.get('templates', []))
     print('\\n'.join(row['unit_file'] + ' ' + row['state'] + ' enabled' for row in files) if value['plain'] else json.dumps(files))
 elif 'show' in args:
     for name in args[args.index('--') + 1:]:
@@ -58,6 +60,9 @@ elif 'show' in args:
             print('Failed to get properties: Unit name ' + name + ' is neither a valid invocation ID nor unit name.', file=sys.stderr)
             sys.exit(1)
     assert args[args.index('--') + 1:] == [unit]
+    if value['load'] != 'loaded':
+        print('Id=' + unit + '\\nLoadState=' + value['load'])
+        sys.exit(0)
     if problem := value.get('problem'):
         if value.get('ends'):
             fixture.write_text(json.dumps(dict(value, active='inactive', state='disabled')))
@@ -140,6 +145,29 @@ else:
     def test_a_second_start_command_does_not_hide_a_timer_worker(self):
         self.configure(timer=True, active='inactive', state='disabled', restart='no', oneshot='worker-and-log')
         with self.assertRaisesRegex(BackupError, 'job-command-unsupported'):
+            with coordination(self.state, self.envelope):
+                pass
+
+    def test_service_already_unavailable_when_listed_cannot_start_again(self):
+        for plain in (False, True):
+            for load, active, state, timer in (('masked', 'inactive', 'masked', True),
+                                               ('not-found', 'active', None, False),
+                                               ('bad-setting', 'inactive', 'enabled', False)):
+                with self.subTest(plain=plain, load=load):
+                    self.configure(plain=plain, load=load, active=active, state=state, timer=timer)
+                    with coordination(self.state, self.envelope) as locked:
+                        self.assertTrue(locked)
+
+    def test_a_large_list_of_templates_does_not_hide_a_worker(self):
+        templates = [dict(unit_file=f'site-{i}@.service', state='static') for i in range(1000)]
+        self.configure(templates=templates)
+        with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
+            with coordination(self.state, self.envelope):
+                pass
+
+    def test_a_worker_can_have_a_long_instance_name(self):
+        self.configure(unit='worker@' + 'a' * 240 + '.service')
+        with self.assertRaisesRegex(BackupError, 'continuous-worker-present'):
             with coordination(self.state, self.envelope):
                 pass
 

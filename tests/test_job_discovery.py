@@ -109,6 +109,14 @@ if any('InvocationID' in arg for arg in args):
     print('InvocationID=' + step.get('invocation', '1') * 32)
     if step.get('job', '') is not None:
         print('Job=' + step.get('job', ''))
+elif '--system' in args and step.get('load') == 'masked' and step['state'] == 'active':
+    unit = 'user@{os.getuid()}.service'
+    if 'list-units' in args:
+        print(json.dumps([{{'unit': unit, 'load': 'masked', 'active': 'active'}}]))
+    elif 'show' in args:
+        print('Id=' + unit + '\\nLoadState=masked')
+    else:
+        print('[]')
 elif step.get('manager', '--user') in args:
     if not step.get('reads'):
         sys.exit(1)
@@ -118,7 +126,7 @@ elif step.get('manager', '--user') in args:
         print('Id={self.WORKER}\\nLoadState=loaded\\nRestart=always\\nWorkingDirectory={self.app}')
         print('ExecStart={{ path=/usr/bin/php ; argv[]=/usr/bin/php {self.app}/artisan queue:work ; ignore_errors=no ; }}')
     elif 'list-units' in args and step.get('worker'):
-        print(json.dumps([{{'unit': {self.WORKER!r}, 'active': 'active'}}]))
+        print(json.dumps([{{'unit': {self.WORKER!r}, 'load': 'loaded', 'active': 'active'}}]))
     elif 'list-unit-files' in args:
         # A replacement can start a disabled worker after the list of running units.
         if step.get('replace'):
@@ -164,22 +172,26 @@ else:
         new = dict(state='active', invocation='2', reads=True, worker=True)
         self.assertEqual(self.discover(old, new), (None, [(self.WORKER, 'continuous')]))
 
-    def test_inactive_masked_or_missing_user_manager_leaves_system_jobs_to_check(self):
-        for load in ('masked', 'not-found'):
-            with self.subTest(load=load):
-                stopped = dict(load=load, state='inactive', invocation='', manager='--system', reads=True, worker=True)
+    def test_a_stopped_user_manager_leaves_system_jobs_to_check(self):
+        for state, load in (('inactive', 'masked'), ('inactive', 'not-found'), ('failed', 'masked'),
+                            ('inactive', 'bad-setting'), ('inactive', 'error')):
+            with self.subTest(state=state, load=load):
+                stopped = dict(load=load, state=state, invocation='', manager='--system', reads=True, worker=True)
                 self.assertEqual(self.discover(stopped, missing_runtime=True), (None, [(self.WORKER, 'continuous')]))
 
     def test_masking_a_running_manager_does_not_stop_its_workers(self):
         running = dict(load='masked', state='active')
-        self.assertEqual(self.discover(dict(running, reads=True, worker=True)), (None, [(self.WORKER, 'continuous')]))
+        for worker in (False, True):
+            with self.subTest(worker=worker):
+                expected = [(self.WORKER, 'continuous')] if worker else []
+                self.assertEqual(self.discover(dict(running, reads=True, worker=worker)), (None, expected))
         self.assertEqual(self.discover(running), ('job-discovery-incomplete', []))
 
     def test_a_user_manager_that_never_settles_or_cannot_be_read_still_refuses(self):
         for step in (dict(state='active'), dict(state='activating'), dict(state='deactivating'),
                      dict(state='inactive', job='42'), dict(state='inactive', job=None),
                      dict(state='active', reads=True, invocation=''), dict(state=None),
-                     dict(state='inactive', load='error'), dict(state='inactive', load='masked', job='42')):
+                     dict(state='inactive', load='unknown'), dict(state='inactive', load='masked', job='42')):
             with self.subTest(step=step):
                 self.assertEqual(self.discover(step), ('job-discovery-incomplete', []))
 
