@@ -10,7 +10,7 @@ final class Readiness
     /**
      * A setup item from engine readiness, as words and fixes. Context carries
      * only display data the page already holds: suggestions, detected jobs and
-     * stores, the crontab user, the data folder and the last cron check-in. A problem without
+     * stores, the crontab user, the data folder, the command that sets a record aside and the last cron check-in. A problem without
      * words of its own has no title, only what its error says.
      *
      * @return array{title: ?string, text: string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
@@ -35,13 +35,13 @@ final class Readiness
         if (is_string($record = $detail['record'] ?? null)) {
             $run = str_starts_with($record, 'runs/');
             $file = ($context['data_folder'] ?? '') . '/' . $record . ($run ? '/journal.json' : '.json');
-            $permissions = $code === 'private-state-permissions';
-            // A backup's record can be put back. An older copy of a task could run again what was cancelled or done since.
-            $fix = $permissions ? 'Check the owner and permissions of this file and its folder:'
-                : ($run ? 'Restore this file from a backup of the server:' : 'When no task is running, move this file out of the data folder:');
-            return $item('A ' . ($run ? 'backup' : 'task') . ' record can\'t be read', 'Backups, cleanup and queued tasks wait, because it may hold unfinished work.',
-                [['lead' => $fix, 'code' => $file]],
-                $permissions ? null : ['kind' => 'guide', 'label' => $run ? 'No copy of this file?' : 'Read the steps first', 'target' => '#a-record-that-cant-be-read']);
+            $command = ['lead' => ($run ? 'No copy? Run' : 'If a scheduled backup must not start again, turn off its schedule first. Then run') . ' this on the server as ' . ($user ?: 'the site user') . '. It sets the file aside and says what to do next:', 'code' => $context['set_aside']($record)];
+            return $item('A ' . ($run ? 'backup' : 'task') . ' record can\'t be read', 'Backups, cleanup and queued tasks wait, because it may hold unfinished work.', match (true) {
+                $code === 'private-state-permissions' => [['lead' => 'Check the owner and permissions of this file and its folder:', 'code' => $file]],
+                $run => [['lead' => 'Restore this file from a backup of the server:', 'code' => $file], $command],
+                // An older copy of a task could run again what was cancelled or done since.
+                default => [$command],
+            });
         }
         $job = is_string($detail['job'] ?? null) ? ($context['jobs'][$detail['job']] ?? null) : null;
         if ($job === null && $code === 'worker-continuous') {

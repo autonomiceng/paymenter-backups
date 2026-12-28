@@ -18,6 +18,8 @@ OPEN = frozenset({'pending', 'deferred', 'launching', 'running'})
 # A recent request's name also carries its action and status, so a search opens only the receipts it selects.
 RECENT_NAMES = {'runs': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.json'),
                 'requests': re.compile(r'([0-9]{20})-([0-9]{20})-([A-Za-z0-9_-]{1,100})\.([a-z-]{1,40})\.([a-z-]{1,40})\.json')}
+# What State.run_path accepts.
+IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,100}')
 INTENTS = ('delivery_intent', 'retrieve_work', 'local_delete_intent',
            'remote_delete_intent', 'retention_delete_intent', 'staging_removal_intent', 'multipart')
 
@@ -63,10 +65,14 @@ def owned(state, path, family, identifier, checksum=None):
             item = json.loads(payload)
         except (OSError, ValueError, UnicodeError):
             raise BackupError('state-unreadable') from None
-    key = 'request_id' if family == 'requests' else 'run_id'
-    if not isinstance(item, dict) or item.get(key) != identifier or item.get('installation_uuid') != state.uuid:
+    if not belongs(state, item, family, identifier):
         raise BackupError('history-identity-mismatch')
     return item
+
+
+def belongs(state, item, family, identifier):
+    key = 'request_id' if family == 'requests' else 'run_id'
+    return isinstance(item, dict) and item.get(key) == identifier and item.get('installation_uuid') == state.uuid
 
 
 def replay(state, request_id):
@@ -370,6 +376,58 @@ def recent_record(state, family, identifier):
     if path is None:
         return None
     return read_entry(state, family, {'id': identifier, 'name': path.name})
+
+
+def set_aside(state, record, wait=5):
+    """Move one damaged record, runs/ID or requests/ID, out of the engine's way. Its bytes stay in the data folder.
+
+    The file's own content decides, read under the locks every writer of records holds. A record that is
+    readable, or that can't be read for another reason, stays where it is.
+    """
+    from .maintenance import MARKERS
+    def refuse(code, following):
+        raise BackupError(code, detail={'next': following})
+    family, _, identifier = record.partition('/')
+    if family not in ('runs', 'requests') or not identifier or '/' in identifier or identifier.startswith('.'):
+        refuse('record-not-found', 'Give the record as the Backups page shows it: runs/ID or requests/ID.')
+    if not state.initialized:
+        raise BackupError('installation-not-initialized')
+    try:
+        # A worker holds its own lock from its first read of a task to its last write, also between two steps.
+        with state.lock('worker.lock', timeout=wait), state.lock(timeout=wait), state.lock('requests.lock', timeout=wait):
+            if any(os.path.lexists(state.app / marker) for marker in MARKERS):
+                refuse('maintenance-active', 'Bring the site back first. If a backup stopped it, this record may be the only one that says so: '
+                       'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md#recover-a-stopped-backup')
+            path = state.root / family / identifier / 'journal.json' if family == 'runs' else state.root / family / (identifier + '.json')
+            directory(path.parent)
+            try:
+                private_file(path)
+                payload = path.read_bytes()
+            except FileNotFoundError:
+                refuse('record-not-found', 'Reload the Backups page. It names the record, if there still is one to set aside.')
+            except OSError:
+                refuse('record-read-failed', 'The server could not read the file. Check its disk, then run this again.')
+            try:
+                item = json.loads(payload)
+            except (ValueError, RecursionError):
+                item = None
+            if belongs(state, item, family, identifier) and IDENTIFIER.fullmatch(identifier):
+                refuse('record-readable', 'Nothing was moved, because this record can be read. Reload the Backups page.')
+            folder = state.root / 'set-aside'
+            directory(folder, create=True)
+            target = folder / f'{family}-{identifier[:100]}-{time.time_ns()}.json'
+            move(path, target)
+    except BackupError as error:
+        if error.code == 'private-state-permissions':
+            refuse(error.code, 'The site user must own the file and its folder, with permissions 600 and 700. Then reload the Backups page.')
+        if error.code == 'busy':
+            refuse('busy', 'A backup task is running. Nothing was moved. Run this again when it has ended.')
+        raise
+    return {'set_aside': str(target), 'next': (
+        'Create a new backup. If you use S3, check on the Backups page that it arrived there. '
+        'Files of the old one stay where they are, here or in S3, but Backups no longer lists them or cleans them up.'
+        if family == 'runs' else
+        'See on the Backups page what the task already did, and start it again if you still need it. A scheduled backup can start again by itself.')}
 
 
 def active_records(state, family, only=None, unreadable=None):

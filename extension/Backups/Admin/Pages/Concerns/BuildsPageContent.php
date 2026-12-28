@@ -197,7 +197,6 @@ trait BuildsPageContent
         return $this->issue($item['id'] ?? $item['code'], $item['title'], $item['text'], $item['fixes'], match ($action['kind'] ?? null) {
             'settings' => [$this->button($name, $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))],
             'help' => [$this->button($name, $action['label'], static::getUrl(['tab' => 'help']) . '#' . ($action['target'] ?? 'help'))],
-            'guide' => [$this->link($name, $action['label'], Messages::RESTORE_GUIDE . $action['target'])->openUrlInNewTab()],
             'recovery-key' => [$this->showRecoveryKeyAction()],
             'storage-test' => [$this->testStorageAction()],
             default => [],

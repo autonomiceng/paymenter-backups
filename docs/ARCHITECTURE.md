@@ -61,6 +61,9 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
   64 MiB, and all private history is counted again before anything is published.
 - Journals are written atomically and fsynced, and hold no credentials. The run lock
   proves a run is live; PIDs, start times and boot IDs only help diagnosis.
+- A queue worker holds `worker.lock` for its whole task, also between steps that take the
+  run lock. `set-aside` takes both and the request lock, so it never moves a record that a
+  task may still write.
 
 ## Download and delete
 

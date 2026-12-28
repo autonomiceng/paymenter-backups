@@ -48,12 +48,13 @@ need no application.
 | `recover` | Offline recovery preview |
 | `recover --execute`, `recover --auto` | Guarded offline recovery |
 | `recover acknowledge --run ID` | Record operator resolution, preserve every app file |
+| `set-aside runs/ID`, `set-aside requests/ID` | Move one damaged record into `set-aside/` in the data folder. Refuses a readable record, running work and maintenance mode. `next` says what to do |
 | `export ID --output /private/new-kit` | Copy verified archive and recovery instructions |
 | `encryption-key generate\|import\|acknowledge\|discard-pending\|status` | Prepare, activate or inspect the independent S3 recovery key |
 | `recovery-key export --output /private/new-key.json [--fingerprint FULL]` | Export one recovery secret and its identity to a new private file |
 | `credentials-rewrap` | Re-encrypt the S3 credentials and archive keys under the current APP_KEY |
 
-`status`, `list`, `overview --offline`, `verify`, `recover` and `requests` work without
+`status`, `list`, `overview --offline`, `verify`, `recover`, `set-aside` and `requests` work without
 PHP, Laravel, the database or S3. Reads never create private state; `init`,
 `config set`, `readiness --prepare` or `run --execute` create it. `export` and
 `recovery-key export` read the current web folders from the database first and

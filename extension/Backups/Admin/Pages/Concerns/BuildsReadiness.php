@@ -29,6 +29,7 @@ trait BuildsReadiness
             'unsupported_stores' => array_values(array_filter($this->checks()['stores'] ?? [], static fn ($store) => is_array($store) && ($store['supported'] ?? null) === false && ($store['kind'] ?? null) !== 'maintenance')),
             'env_path' => base_path('.env'),
             'data_folder' => $this->dataFolder(),
+            'set_aside' => fn (string $record) => $this->terminalCommand('set-aside', $record),
             'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
             'cron_fresh' => $this->schedulerFresh(),
             'uploads_wait_for_key' => $this->uploadsWaitForKey(),

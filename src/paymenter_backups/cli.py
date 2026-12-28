@@ -125,6 +125,8 @@ def parser():
     sub.add_argument("--auto", action="store_true")
     sub.add_argument("--execute", action="store_true")
     sub.add_argument("--run", dest="run_id")
+    sub = commands.add_parser("set-aside", help="Move one record that can't be read out of the way and say what to do next")
+    sub.add_argument("record", help="runs/ID or requests/ID, as the Backups page shows it")
     sub = commands.add_parser("export")
     sub.add_argument("run_id")
     sub.add_argument("--output", required=True)
@@ -392,6 +394,9 @@ def dispatch(args):
         if args.verb == "acknowledge" and not args.run_id:
             raise BackupError("run-id-required")
         return recover(state, args.execute, args.auto, args.run_id, args.verb == "acknowledge")
+    if command == "set-aside":
+        from .history import set_aside
+        return set_aside(state, args.record)
     if command == "requests":
         if args.verb == "list":
             unreadable = []
