@@ -53,6 +53,7 @@ $values = array_replace(Paymenter\Extensions\Others\Backups\Settings::DEFAULTS, 
 $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($page, ...$args);
 echo json_encode(match ($input['case']) {
     'head' => $call('headState')['color'],
+    'empty' => $call('noBackups'),
     'cron' => $call('serverChecks')[0]['color'],
     's3' => [$call('s3Unreachable'), $call('uploadsWaitForKey'), $call('goesTo'),
         array_column($call('setupGroups')['all'], 'text', 'code')['archive-key-save-required'] ?? null],
@@ -96,7 +97,7 @@ class ClickReview(unittest.TestCase):
                 dict(run, run_id='fixture-good', status='ready', download='ready', created_at=now - 240)]
         self.assertEqual(self.page('head', runs=runs), 'danger')
         runs.insert(1, dict(run, run_id='fixture-new-good', status='ready', download='ready', remote='present', created_at=now - 90))
-        self.assertEqual(self.page('head', runs=runs, overview=dict(DAILY, last_good={'database': 'fixture-new-good'}),
+        self.assertEqual(self.page('head', runs=runs, overview=dict(DAILY, last_good={'database': 'fixture-new-good', 's3_database': 'fixture-new-good'}),
                                    storage={'upload_s3': True}, checks={'jobs': {'state': 'ok'}}), 'success')
 
     def test_a_waiting_retest_does_not_make_an_unreachable_bucket_reachable(self):
@@ -127,3 +128,30 @@ class ClickReview(unittest.TestCase):
                'finished_at': None, 'verified_at': None, 'remote': 'present', 'local': False, 'size': 1, 'download': 'retrieve'}
         self.assertNotEqual(self.page('head', runs=[run], overview=dict(DAILY, last_good={'database': None}),
                                       storage={'upload_s3': True}, checks={'jobs': {'state': 'ok'}}), 'success')
+
+    def test_head_counts_only_a_recent_copy_the_engine_checked_in_s3(self):
+        now = time.time()
+        run = {'request_id': None, 'mode': 'database-online', 'status': 'ready', 'finished_at': None, 'verified_at': None,
+               'local': True, 'size': 1, 'download': 'ready'}
+        # Uploaded, or still uploading, beside an older backup.
+        runs = [dict(run, run_id='fixture-new', remote='present', created_at=now - 60),
+                dict(run, run_id='fixture-uploading', remote='none', awaits_upload=True, created_at=now - 60),
+                dict(run, run_id='fixture-day', remote='present', created_at=now - 86400),
+                dict(run, run_id='fixture-old', remote='present', created_at=now - 5 * 86400)]
+        def head(newest, in_s3, runs=runs):
+            return self.page('head', runs=runs, overview=dict(DAILY, last_good={'database': newest, 's3_database': in_s3}),
+                             storage={'upload_s3': True}, checks={'jobs': {'state': 'ok'}})
+        self.assertEqual(head('fixture-new', 'fixture-new'), 'success')
+        self.assertEqual(head('fixture-uploading', 'fixture-day'), 'success')
+        self.assertEqual(head('fixture-new', None), 'info')
+        self.assertEqual(head('fixture-uploading', None), 'info')
+        self.assertEqual(head('fixture-uploading', 'fixture-old'), 'info')
+        stopped = [dict(item, remote='failed') if item['run_id'] == 'fixture-uploading' else item for item in runs]
+        self.assertEqual(head('fixture-uploading', 'fixture-day', stopped), 'danger')
+
+    def test_only_a_history_that_was_read_can_be_empty(self):
+        def empty(*families):
+            return self.page('empty', overview={'unreadable': [{'id': 'fixture', 'code': 'state-unreadable', 'family': family} for family in families]})
+        self.assertTrue(empty())
+        self.assertTrue(empty('requests'))
+        self.assertFalse(empty('requests', 'runs'))
