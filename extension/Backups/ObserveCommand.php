@@ -33,12 +33,13 @@ final class ObserveCommand extends Command
             chmod($lockPath, 0600);
             if (!flock($lock, LOCK_EX | LOCK_NB)) { return self::SUCCESS; }
             $path = $root . '/incidents.json';
-            $ledger = file_exists($path) || is_link($path) ? PrivateStore::read($path) : [
-                'schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => [],
-            ];
+            try { $ledger = file_exists($path) ? PrivateStore::read($path) : []; }
+            catch (\Throwable) { $ledger = []; }
+            // A ledger this user can't read, as a restore can leave it, must not silence the checks. The save below
+            // replaces it, and an incident still open is mailed once more.
             if (($ledger['schema_version'] ?? null) !== 1 || !is_array($ledger['active'] ?? null)
                 || ($ledger['installation_uuid'] ?? null) !== $identity['installation_uuid']) {
-                throw new \RuntimeException('private-file-invalid');
+                $ledger = ['schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => []];
             }
             try {
                 $result = Runtime::command(['observe'], null, 30);

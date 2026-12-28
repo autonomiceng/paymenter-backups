@@ -96,3 +96,14 @@ class IncidentMailTests(PrivateFixture):
         ledger['checked_at'] -= 3600
         atomic_json(path, ledger)
         self.assertEqual([row['code'] for row in self.invoke([])['before']], ['observer-stopped'])
+
+    def test_an_unreadable_ledger_is_told_and_silences_nothing(self):
+        failed = [{'key': 'database:local', 'reason': 'backup-failed'}]
+        self.invoke(failed)
+        path = self.state.root / 'incidents.json'
+        for damage in (lambda: path.chmod(0o644), lambda: path.write_text('{')):
+            damage()
+            result = self.invoke([*failed, {'key': 'scheduler', 'reason': 'scheduler-stopped'}])
+            self.assertEqual([row['code'] for row in result['before']], ['observer-unavailable'])
+            self.assertEqual(result['status'], 0)
+            self.assertIn('scheduler-stopped', [row['code'] for row in result['needs']])

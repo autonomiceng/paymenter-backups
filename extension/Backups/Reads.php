@@ -11,18 +11,22 @@ final class Reads
      * What staff must do now, a row while it lasts: `backup-failed` or `backup-overdue` for a `kind` of copy (`full`,
      * `database`) at a `place` (`local`, `offsite`), `scheduler-stopped`, `observer-unavailable`, or `observer-stopped`
      * once the health check itself no longer runs. `key` names the problem. Empty before the first health check.
-     * Show it only to staff. It throws when the private store can't be read.
-     * @return list<array{code: string, key: string, kind: ?string, place: ?string, since: int, url: string}>
+     * A store that can't be read is `observer-unavailable` too, with no `since`. Show it only to staff.
+     * @return list<array{code: string, key: string, kind: ?string, place: ?string, since: ?int, url: string}>
      */
     public static function needsStaff(): array
     {
-        $path = Runtime::privateRoot() . '/incidents.json';
-        if (!file_exists($path) && !is_link($path)) { return []; }
-        $ledger = PrivateStore::read($path);
-        $row = static function (string $code, string $key, int $since): array {
+        $row = static function (string $code, string $key, ?int $since): array {
             [$kind, $place] = str_contains($key, ':') ? explode(':', $key) : [null, null];
             return ['code' => $code, 'key' => $key, 'kind' => $kind, 'place' => $place, 'since' => $since, 'url' => url('/admin/backups')];
         };
+        try {
+            $path = Runtime::privateRoot() . '/incidents.json';
+            if (!file_exists($path) && !is_link($path)) { return []; }
+            $ledger = PrivateStore::read($path);
+        } catch (\Throwable) {
+            return [$row('observer-unavailable', 'observer', null)];
+        }
         $checked = (int) ($ledger['checked_at'] ?? 0);
         if (time() - $checked > self::CHECK_GRACE) { return [$row('observer-stopped', 'observer', $checked)]; }
         $rows = [];
