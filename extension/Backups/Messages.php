@@ -7,6 +7,8 @@ final class Messages
     public const INSTALLATION_TITLE = 'Checks';
     public const INSTALLATION_CHECKS = ['tools' => 'Tools', 'scheduler' => 'Cron job', 'observer' => 'Health check',
         'private_state' => 'Data folder', 'local_storage' => 'This server', 'offsite' => 'S3'];
+    /** The restore guide on the web: the copy on this server is lost with it. */
+    public const RESTORE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md';
 
     public static function incidentMail(string $key, string $reason): array
     {
@@ -40,7 +42,7 @@ final class Messages
     {
         $url = htmlspecialchars($url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         return new \Illuminate\Support\HtmlString(
-            'Waits for the cron job. <a class="underline" href="' . $url . '">See Checks</a>'
+            'Waits for the cron job. <a class="underline" href="' . $url . '">See the fix</a>'
         );
     }
 
@@ -67,9 +69,6 @@ final class Messages
     public const DETECT_PROGRAMS = 'Leave empty for automatic detection.';
     public const S3_ENCRYPTION_HELP = 'Backups are encrypted with a recovery key before upload. Copies on this server and downloads aren\'t encrypted.';
     public const AWS_SETUP = 'Copy, open CloudShell, paste, press Enter. Enter the printed bucket name, region and access keys here.';
-    public const MANUAL_CLEANUP = 'The rules below apply only when you run cleanup.';
-    public const CLEANUP_AFTER_UPLOAD = 'Uploads still remove local copies after verification.';
-    public const DOWNLOADED_COPY = 'Kept here for at least 24 hours after download';
     public const VERIFY_BEFORE_CLEANUP = 'Run cleanup to verify the S3 copy and delete this copy';
     public const WAIT_FOR_S3 = 'Kept here until the S3 copy is verified';
     public const WAIT_FOR_UPLOAD = 'Kept here until it is uploaded to S3';
@@ -136,15 +135,12 @@ final class Messages
 
     public static function localCleanupWarning(int $full, int $database, bool $s3): string
     {
-        return "This run can delete older backups beyond the newest $full full and $database database backups"
-            . ($s3 ? ' on this server. It can also delete older backups in S3 under your S3 rules.' : '.');
+        return "Older backups beyond the newest $full full and $database database here" . ($s3 ? ', and beyond your S3 limits' : '');
     }
 
     public static function s3CleanupWarning(bool $s3, bool $copies): string
     {
-        $local = 'delete copies on this server once they are verified in S3.';
-        if (!$s3) { return 'This run can ' . $local; }
-        return 'This run can delete older backups under your S3 rules.' . ($copies ? ' It can also ' . $local : '');
+        return ucfirst(implode(', and ', array_filter([$s3 ? 'Older backups beyond your S3 limits' : null, $copies ? 'copies on this server once they are verified in S3' : null])));
     }
 
     public static function cleanupConfirmation(array $pending, array $keepPlaces): string
@@ -161,6 +157,12 @@ final class Messages
     public const TYPES = [
         'full-quiesced' => 'Full',
         'database-online' => 'Database',
+    ];
+
+    /** What each type can bring back, for Create backup. */
+    public const RESTORES = [
+        'full-quiesced' => 'The database and all of Paymenter\'s files. Enough to restore the shop.',
+        'database-online' => 'The database only. To restore, you also need the files from a full backup.',
     ];
 
     /** What each backup type holds, for the question hint beside its name. */

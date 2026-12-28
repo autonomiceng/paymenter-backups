@@ -32,7 +32,7 @@ if call in account.get('refused', []): refuse('403' if call == 'head-bucket' els
 if call in ('create-bucket', 'create-user'):
     if found is not None: refuse('AlreadyExists')
 elif found is None:
-    refuse('404' if call == 'head-bucket' else 'NotFound')
+    refuse('404' if call == 'head-bucket' else 'NoSuchEntity')
 if call == 'create-bucket':
     region = os.environ['AWS_REGION']
     if options.pop('--create-bucket-configuration', None) != (None if region == 'us-east-1' else 'LocationConstraint=' + region):
@@ -134,7 +134,7 @@ class AwsSetupTests(unittest.TestCase):
         self.paste()
         account = self.account()
         account['buckets'][NAME]['lifecycle'] = {'Rules': ['set by the owner']}
-        for call, code in (('head-bucket', '403'), ('get-bucket-lifecycle-configuration', 'AccessDenied')):
+        for call, code in (('head-bucket', '403'), ('get-user', 'AccessDenied'), ('get-bucket-lifecycle-configuration', 'AccessDenied')):
             with self.subTest(call=call):
                 refused = dict(account, refused=[call])
                 self.write(refused)

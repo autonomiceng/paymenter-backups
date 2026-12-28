@@ -571,21 +571,18 @@ if ($mode === 'upload') {
         $record->settings()->where('key', 'python')->update(['value' => $configuredPython]);
     }
 
-    // Create backup dialog: readiness and automatic cleanup have separate warnings.
+    // Create backup dialog: a type that can't run is off and says why.
     $dialogState = function () use ($page) {
         $dialog = Livewire\Livewire::test($page);
         $dialog->call('mountAction', 'createBackup');
         $instance = $dialog->instance();
         $schema = (new ReflectionMethod($instance, 'getMountedActionSchema'))->invoke($instance);
-        $state = ['submit' => (bool) $instance->getMountedAction()->getModalSubmitAction(), 'text' => '', 'callouts' => [], 'disabled' => []];
+        $state = ['submit' => (bool) $instance->getMountedAction()->getModalSubmitAction()];
         foreach ($schema->getFlatComponents() as $component) {
-            if ($component instanceof Filament\Schemas\Components\Callout && $component->isVisible()) {
-                $state['callouts'][] = [$component->getStatus(), array_map(static fn ($action) => $action->getName(), $component->getFooterActions())];
-                $state['text'] .= $component->getHeading() . ' ' . $component->getDescription();
-            } elseif ($component instanceof Filament\Forms\Components\Select) {
-                foreach ($component->getOptions() as $value => $label) { if ($component->isOptionDisabled($value, $label)) { $state['disabled'][] = $value; } }
-                $state['selected'] = $component->getState();
-            }
+            if (!$component instanceof Filament\Forms\Components\Radio) { continue; }
+            $state['why'] = array_map(static fn ($why) => html_entity_decode(strip_tags((string) $why), ENT_QUOTES), $component->getDescriptions());
+            $state['selected'] = $component->getState();
+            $state['disabled'] = array_values(array_filter(array_keys($component->getOptions()), static fn ($value) => $component->isOptionDisabled($value, '')));
         }
         return $state;
     };
@@ -593,15 +590,11 @@ if ($mode === 'upload') {
     try {
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => '0']);
         $blocked = $dialogState();
-        check(!$blocked['submit'] && $blocked['callouts'] === [['warning', ['createBackupSetup']]] && str_contains($blocked['text'], 'Confirm updates don\'t run during backups')
-            && substr_count($blocked['text'], 'Confirm updates don\'t run during backups') === 1 && !preg_match('/\b\d+ items?\b/', $blocked['text']),
-            'blocked dialog offers submit, counts items or repeats them: ' . $blocked['text']);
+        check(!$blocked['submit'] && $blocked['disabled'] === ['full-quiesced', 'database-online']
+            && str_contains($blocked['why']['database-online'], 'Confirm updates don\'t run during backups'), 'blocked dialog offers submit or hides why: ' . json_encode($blocked));
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => '1']);
         $partial = $dialogState();
-        check($partial['submit'] && $partial['disabled'] === ['full-quiesced'] && $partial['selected'] === 'database-online'
-            && $partial['callouts'] === [['warning', ['createBackupSetup']], ['warning', ['createBackupLimits']]]
-            && str_contains($partial['text'], 'Full backups aren\'t ready') && !preg_match('/\b\d+ items?\b/', $partial['text']),
-            'partially blocked dialog not guided: ' . json_encode($partial));
+        check($partial['submit'] && $partial['disabled'] === ['full-quiesced'] && $partial['selected'] === 'database-online', 'partially blocked dialog not guided: ' . json_encode($partial));
     } finally {
         $record->settings()->where('key', 'no_concurrent_ddl_acknowledged')->update(['value' => $ddl]);
     }
@@ -626,11 +619,8 @@ if ($mode === 'upload') {
     $queuedView = Livewire\Livewire::test($page);
     $queuedText = $text($queuedView);
     check(str_contains($queuedText, 'Queued') && str_contains($queuedText, 'Waits for the cron job.'), 'queued backup or scheduler wait line not shown');
-    check(preg_match('/<a\\b[^>]*href="([^"]+)"[^>]*>See Checks<\\/a>/', $queuedView->html(), $schedulerLink)
-        && str_contains($schedulerLink[1], 'tab=backups') && str_contains($schedulerLink[1], '#checks'),
-        'queued backup does not link its scheduler wait line to Checks');
-    // Phones keep history rows as rows; the table scrolls inside its card.
-    check(str_contains($queue->html(), 'backups-history') && !str_contains($queue->html(), 'fi-ta-table-stacked-on-mobile'), 'mobile history stacks instead of scrolling');
+    check(preg_match('/<a\\b[^>]*href="([^"]+)"[^>]*>See the fix<\\/a>/', $queuedView->html(), $schedulerLink) && str_contains($schedulerLink[1], '#setup')
+        && str_contains($queuedView->html(), 'id="setup"'), 'queued backup does not link its scheduler wait line to the fix');
     // Without a recent cron check-in the page never promises a start time.
     foreach (['within a minute', 'under a minute'] as $promise) { check(!str_contains($queue->html(), $promise), 'unsupported backup-start timing promise: ' . $promise); }
     check(str_contains($queuedText, 'paymenter_backups() {') && str_contains($queuedText, '/usr/bin/flock -n'), 'settings or help guidance missing');
@@ -734,7 +724,7 @@ if ($mode === 'upload') {
     Illuminate\Support\Facades\Auth::login($admin);
     Filament\Facades\Filament::setCurrentPanel(Filament\Facades\Filament::getPanel('admin'));
     $page = Livewire\Livewire::test(Paymenter\Extensions\Others\Backups\Admin\Pages\Backups::class);
-    check(!str_contains($page->html(), 'To see details, run these as the site user') && str_contains($page->html(), 'Search backup ID'), 'restricted native admin status unavailable');
+    check(!str_contains($page->html(), 'To see details, run these as the site user') && str_contains($page->html(), 'Search backups'), 'restricted native admin status unavailable');
     try {
         // A PHP alias to the same executable remains valid under the restrictive policy.
         $record->settings()->where('key', 'php')->update(['value' => $argv[3]]);

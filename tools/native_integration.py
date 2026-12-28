@@ -741,6 +741,8 @@ class NativeDrill:
         successful = [journal for journal in journals if journal.get('local_complete')]
         if len(successful) != 1:
             raise RuntimeError('full native checkpoint incomplete: ' + str(journals))
+        if not successful[0].get('updates'):
+            raise RuntimeError('the backup does not record which updates its database had')
         return successful[0], large_payload_sha256
 
     def check_export(self, run):

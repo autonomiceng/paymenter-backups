@@ -60,7 +60,7 @@ class IncidentMailTests(PrivateFixture):
     def invoke(self, checks, fail=False, disabled=False):
         state = self.base / 'observation.json'
         atomic_json(state, {'installation_uuid': self.state.uuid, 'checks': checks})
-        result = subprocess.run([PHP, '-d', 'extension=posix', str(ROOT / 'tests/integration/incident_mail.php'), str(self.state.root),
+        result = subprocess.run([PHP, '-d', 'extension=posix', '-d', 'display_errors=stderr', str(ROOT / 'tests/integration/incident_mail.php'), str(self.state.root),
             str(state), str(self.base / 'outbox.json'), 'fail' if fail else 'ok', 'disabled' if disabled else 'enabled'],
             capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -124,9 +124,26 @@ class IncidentMailTests(PrivateFixture):
         failed = [{'key': 'database:local', 'reason': 'backup-failed'}]
         self.invoke(failed)
         path = self.state.root / 'incidents.json'
-        for damage in (lambda: path.chmod(0o644), lambda: path.write_text('{')):
+        good = read_json(path)
+        incident = good['active']['database:local']
+        def ledger(**changes):
+            return lambda: atomic_json(path, {**good, **changes})
+        for damage in (lambda: path.chmod(0o644), lambda: path.write_text('{'), lambda: atomic_json(path, []),
+                       ledger(schema_version=2), ledger(installation_uuid='another'), ledger(checked_at=None), ledger(active='none'),
+                       ledger(active=[incident]), ledger(active={'database:local': 'backup-failed'}),
+                       ledger(active={'database:local': {**incident, 'reason': None}}),
+                       ledger(active={'database:local': {**incident, 'opened_at': 'today'}})):
             damage()
             result = self.invoke([*failed, {'key': 'scheduler', 'reason': 'scheduler-stopped'}])
             self.assertEqual([row['code'] for row in result['before']], ['observer-unavailable'])
             self.assertEqual(result['status'], 0)
             self.assertIn('scheduler-stopped', [row['code'] for row in result['needs']])
+
+    def test_a_folder_in_place_of_the_ledger_is_told_until_someone_removes_it(self):
+        path = self.state.root / 'incidents.json'
+        path.mkdir()
+        for _ in range(2):
+            result = self.invoke([])
+            self.assertEqual(([row['code'] for row in result['before']], result['status']), (['observer-unavailable'], 1))
+        path.rmdir()
+        self.assertEqual(self.invoke([])['needs'], [])

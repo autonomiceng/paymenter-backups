@@ -482,6 +482,19 @@ trait BuildsPageContent
         };
     }
 
+    /** The engine answered and setup is done, so the page knows which backups exist. */
+    private function readable(): bool { return $this->overview() && $this->overviewError === null && $this->initialized(); }
+
+    /** 'none', 'passed', 'failed', 'stale' or 'waiting'. */
+    private function storageTestState(): string
+    {
+        $test = $this->configuration()['installation']['storage_test'] ?? [];
+        return ($test['waiting'] ?? false) ? 'waiting' : ($test['state'] ?? 'none');
+    }
+
+    /** S3 couldn't be reached at the last test, so what the page knows about copies there is old. */
+    private function s3Unreachable(): bool { return $this->uploadsToS3() && $this->storageTestState() === 'failed'; }
+
     /** Backups the last cleanup skipped. */
     private function skippedRuns(): array { return $this->configuration()['retention']['last_apply']['skipped'] ?? []; }
 

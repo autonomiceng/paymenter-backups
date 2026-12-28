@@ -94,10 +94,16 @@ trait BuildsHistoryTable
                 $note = ($done[0]['status'] ?? null) === 'failed' ? Statuses::failedTask($done[0], $run) : null;
                 if ($note !== null) { [$detail, $failed] = [$note, $done[0]]; }
             }
+            // While S3 can't be reached, what the page knows about copies there is old, and each failed upload has the same cause.
+            $unchecked = $this->s3Unreachable();
+            if ($unchecked && !$run['local'] && $run['in_s3']) { [$label, $color, $tone] = Statuses::S3_COPY['unknown']; }
+            if ($unchecked && $run['remote'] === 'failed' && !$active) { $detail = null; }
+            if ($run['remote'] === 'missing' && !$run['local'] && !$active && ($run['remote_checked_at'] ?? null)) { $detail = new HtmlString('Last checked ' . e($this->moment($run['remote_checked_at'])) . '.'); }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color, 'status_tone' => $tone,
-                'detail' => $this->linkedNote($detail), 'location' => Statuses::location($run), 'cancel_request' => $cancel, 'failed_task' => $failed,
+                'detail' => $this->linkedNote($detail), 'location' => Statuses::location($run),
+                'location_note' => $unchecked && $run['local'] && $run['in_s3'] ? Statuses::S3_COPY['unknown'][0] : null, 'cancel_request' => $cancel, 'failed_task' => $failed,
                 'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
         foreach ($this->overview()['unreadable'] ?? [] as $record) {
@@ -118,7 +124,7 @@ trait BuildsHistoryTable
 
     private function schedulerWaitLine(): \Illuminate\Support\HtmlString
     {
-        $url = static::getUrl(['tab' => 'backups']) . '#checks';
+        $url = static::getUrl(['tab' => 'backups']) . '#setup';
         return Messages::schedulerWaitLine($url);
     }
 
@@ -185,17 +191,16 @@ trait BuildsHistoryTable
     {
         $isRun = static fn (array $record) => $record['kind'] === 'run';
         return $table
-            ->description(fn () => $this->hasActiveWork() ? 'Updates every 5 seconds while a backup runs' : null)
             ->records(function (int|string $page, int|string $recordsPerPage, ?string $search, ?string $sortColumn = null, ?string $sortDirection = null) {
                 return $this->historyPage(max(1, (int) $page), max(1, (int) $recordsPerPage), $search,
                     $sortDirection === 'asc');
             })
-            ->paginated([25, 50, 100])->defaultPaginationPageOption(25)
-            ->searchable()->searchPlaceholder('Search backup ID')
+            ->paginated([10, 25, 50, 100])->defaultPaginationPageOption(10)
+            ->searchable()->searchPlaceholder('Search backups')
             ->recordClasses(fn (array $record) => ($record['run']['status'] ?? null) === 'running' ? 'backups-row-running' : null)
             ->columnManagerTriggerAction(fn (Action $action) => $action->label('Columns')->button())
+            ->stackedOnMobile()
             // Merge, so the skin's shared table class set for every table stays.
-            // On phones the rows stay rows: the table scrolls sideways inside its card, never the page.
             ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history',
                 // The browser looks for #history while the tab is still hidden, so the table goes there itself.
                 'x-init' => "location.hash === '#history' && setTimeout(() => \$el.scrollIntoView())"], merge: true)
@@ -207,38 +212,37 @@ trait BuildsHistoryTable
             ->columns([
                 TextColumn::make('created_at')->label('Started')->visibleFrom('sm')->sortable()
                     ->formatStateUsing(fn ($state) => $this->moment($state)),
-                // A phone shows the date, status and note together; the other columns stay a slide away.
-                TextColumn::make('phone')->label('Started')->hiddenFrom('sm')->sortable()
+                // A phone shows one cell with everything a row says, and the row's buttons under it.
+                TextColumn::make('phone')->label('')->hiddenFrom('sm')->weight('medium')
                     // A cell with no state shows no status or note either.
                     ->state(fn (array $record) => $record['created_at'] ?? '—')->formatStateUsing(fn (array $record) => $this->moment($record['created_at']))
-                    ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record]))
-                    ->extraAttributes(['style' => 'width: calc(100vw - 4rem); white-space: normal']),
-                TextColumn::make('type')->label('Type')->toggleable(),
+                    ->description(fn (array $record) => view('backups::partials.phone-status', ['record' => $record])),
+                TextColumn::make('type')->label('Type')->visibleFrom('sm')->toggleable(),
                 TextColumn::make('status_label')->label('Status')->badge()->color(fn (array $record) => $record['status_color'])->url(fn (array $record) => $record['status_url'] ?? null)
+                    ->description(fn (array $record) => $record['detail'])->wrap()
                     ->extraCellAttributes(fn (array $record) => ['data-backups-tone' => $record['status_tone']])->visibleFrom('sm')->toggleable(),
-                TextColumn::make('detail')->label('Note')->wrap()->visibleFrom('sm')->toggleable(),
-                TextColumn::make('size_label')->label('Size')->alignEnd()->extraCellAttributes(['class' => 'tabular-nums'])->toggleable(),
-                TextColumn::make('location')->label('Location')->toggleable(),
-                TextColumn::make('origin')->label('Started by')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('location')->label('Where')->description(fn (array $record) => $record['location_note'] ?? null)->visibleFrom('sm')->toggleable(),
+                TextColumn::make('size_label')->label('Size')->alignEnd()->extraCellAttributes(['class' => 'tabular-nums'])->visibleFrom('sm')->toggleable(),
+                TextColumn::make('origin')->label('Started by')->visibleFrom('sm')->toggleable(isToggledHiddenByDefault: true),
             ])
+            // Restore steps on every backup that can be restored, and at most one button for what the backup needs now.
             ->recordActions([
-                Action::make('download')->label('Download')->icon('ri-download-2-line')->button()->color('gray')
-                    ->url(fn (array $record) => static::downloadUrl($record['run_id']))
-                    ->visible(fn (array $record) => $isRun($record) && $record['run']['download'] === 'ready'),
-                Action::make('prepareDownload')->label('Get from S3')->icon('ri-download-cloud-2-line')->button()->color('gray')
+                $this->restoreStepsAction('restoreSteps')->icon('ri-history-line')->button()->outlined()->size(Size::Small)
+                    ->visible(fn (array $record) => $isRun($record) && self::restorable($record['run'])),
+                Action::make('prepareDownload')->label('Get from S3')->icon('ri-download-cloud-2-line')->button()->outlined()->size(Size::Small)->color('gray')
                     ->visible(fn (array $record) => $isRun($record) && $record['run']['download'] === 'retrieve'
                         && !$this->activeRequest('retrieve', $record['run_id']))
-                    ->action(fn (array $record) => $this->queue('retrieve', ['run_id' => $record['run_id']], 'Get from S3 queued',
-                        'Copying it from S3 to this server. ' . $this->startLine() . ' Download appears here when it\'s ready and stays available for 24 hours.')),
-                Action::make('retryUpload')->label('Upload to S3')->icon('ri-upload-cloud-2-line')->button()->color('gray')
+                    ->action(fn (array $record) => $this->getFromS3($record['run_id'])),
+                Action::make('retryUpload')->label('Upload to S3')->icon('ri-upload-cloud-2-line')->button()->outlined()->size(Size::Small)->color('gray')
+                    ->disabled(fn () => $this->s3Unreachable())->tooltip(fn () => $this->s3Unreachable() ? 'Test storage must pass first.' : null)
                     ->visible(fn (array $record) => $isRun($record) && ($record['run']['remote'] ?? null) === 'failed' && $record['run']['status'] === 'ready'
                         && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                     ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
-                Action::make('verifyFirst')->label('Verify')->icon('ri-shield-check-line')->button()->color('gray')
+                Action::make('verifyFirst')->label('Verify')->icon('ri-shield-check-line')->button()->outlined()->size(Size::Small)->color('gray')
                     ->tooltip('Checks the backup against its checksums.')
                     ->visible(fn (array $record) => $isRun($record) && self::verifiesOnRow($record['run']) && !$this->activeRequest('verify', $record['run_id']))
                     ->action(fn (array $record) => $this->queue('verify', ['run_id' => $record['run_id']], 'Verification queued')),
-                Action::make('cancelQueued')->label('Cancel')->icon('ri-close-line')->button()->color('gray')
+                Action::make('cancelQueued')->label('Cancel')->icon('ri-close-line')->button()->outlined()->size(Size::Small)->color('gray')
                     ->visible(fn (array $record) => $record['kind'] === 'request' && $record['cancel_request'] !== null)
                     ->requiresConfirmation()->modalHeading('Cancel this backup?')->modalDescription('It hasn\'t started. Scheduled backups still run.')
                     ->modalSubmitActionLabel('Cancel backup')->modalCancelActionLabel('Keep')
@@ -250,13 +254,15 @@ trait BuildsHistoryTable
                         ->modalDescription(fn (array $record) => $this->detailsLine($record))
                         ->modalWidth('2xl')->modalSubmitAction(false)->modalCancelActionLabel('Close')
                         ->extraAttributes(['x-on:click.capture' => 'close()'])
-                        ->extraModalFooterActions(fn (array $record) => [
-                            Action::make('detailsDownload')->label('Download')->icon('ri-download-2-line')->color('gray')
-                                ->visible($isRun($record) && $record['run']['download'] === 'ready')
-                                ->url($isRun($record) ? static::downloadUrl($record['run_id']) : null),
-                        ])
+                        ->extraModalFooterActions(fn (array $record) => $isRun($record) ? [
+                            $this->downloadAction('detailsDownload', $record['run']),
+                            $this->restoreStepsAction('detailsRestoreSteps')->visible(self::restorable($record['run'])),
+                        ] : [])
                         ->extraModalWindowAttributes(['class' => 'backups-details'])
-                        ->schema(fn (array $record) => [Sheet::make($this->detailsSchema($record))]),
+                        ->schema(fn (array $record) => $this->detailsRows($record)),
+                    Action::make('download')->label('Download')->icon('ri-download-2-line')
+                        ->url(fn (array $record) => static::downloadUrl($record['run_id']))
+                        ->visible(fn (array $record) => $isRun($record) && $record['run']['download'] === 'ready'),
                     Action::make('verify')->label('Verify')->icon('ri-shield-check-line')
                         ->visible(fn (array $record) => $isRun($record) && self::verifiesInMenu($record['run']) && !$this->activeRequest('verify', $record['run_id']))
                         ->action(fn (array $record) => $this->queue('verify', ['run_id' => $record['run_id']], 'Verification queued')),
@@ -265,6 +271,7 @@ trait BuildsHistoryTable
                         ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$record['run']['in_s3']
                             && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
                             && !in_array($record['run']['remote'], ['failed', 'scope-changed'], true) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
+                        ->disabled(fn () => $this->s3Unreachable())
                         ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
                     Action::make('cancelTask')->label(fn (array $record) => 'Cancel ' . strtolower($this->pendingTaskLabel($record)))->icon('ri-close-circle-line')
                         ->visible(fn (array $record) => $isRun($record) && $record['cancel_request'] !== null)
@@ -277,27 +284,21 @@ trait BuildsHistoryTable
                         // A plain form dialog, not Filament's centered confirmation with its warning icon.
                         ->modalWidth('lg')->modalAlignment(Alignment::Start)->modalFooterActionsAlignment(Alignment::End)
                         ->modalHeading('Delete this backup?')
-                        ->modalDescription('This can\'t be undone.')
+                        ->modalDescription(fn (array $record) => $this->backupLine($record))
                         ->fillForm(fn (array $record) => ['location' => $this->defaultDeletionLocation($record)])
                         ->schema(fn (array $record) => [
-                            Group::make(Sheet::rows([
-                                TextEntry::make('delete_backup')->label('Backup')->state(new HtmlString(e(Messages::type($record['run']['mode']) . ', ') . $this->moment($record['created_at']))),
-                                TextEntry::make('delete_size')->label('Size')->state(Messages::bytes($record['run']['size'])),
-                            ]))->extraAttributes(['class' => 'backups-facts']),
                             // A choice appears only when the backup is in more than one place.
-                            Radio::make('location')->label('Delete from')->inline()->required()->live()
-                                ->options($places = array_filter([
-                                    'all' => $record['run']['local'] && $record['run']['in_s3'] ? 'This server and S3' : null,
-                                    'local' => $record['run']['local'] ? 'This server' : null,
-                                    's3' => !$record['run']['local'] || $record['run']['in_s3'] ? 'S3' : null,
-                                ]))
+                            Radio::make('location')->label('Delete from')->required()->live()
+                                ->options($places = $this->deletionPlaces($record['run']))
+                                ->descriptions($this->newestInS3($record['run_id']) ? array_map(Sheet::reason(...), $this->deletionNotes($record['run'])) : $this->deletionNotes($record['run']))
+                                ->disableOptionWhen(fn (string $value) => $value !== 'local' && $this->newestInS3($record['run_id']))
                                 ->visible(count($places) > 1)
                                 ->rule('in:all,local,s3'),
+                            Text::make($this->deletionNotes($record['run'])[array_key_first($places)])->visible(count($places) === 1),
                             Callout::make('Can\'t delete')->danger()
-                                ->footer(fn () => [$this->bullets($this->deleteLines($record['run_id'], $this->currentDeletionLocation($record)))])
+                                ->description(fn () => Codes::error($this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal']))
                                 ->visible(fn () => (bool) $this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal']),
-                            Group::make(fn () => [$this->bullets($this->deleteLines($record['run_id'], $this->currentDeletionLocation($record)))])
-                                ->hidden(fn () => (bool) $this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal']),
+                            Text::make('This can\'t be undone.'),
                         ])
                         ->modalSubmitAction(fn (Action $action, array $record) => $this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal'] ? false : $action)
                         ->modalSubmitActionLabel('Delete backup')->modalCancelActionLabel('Keep')
@@ -343,7 +344,7 @@ trait BuildsHistoryTable
 
     private function defaultDeletionLocation(array $record): string
     {
-        return $record['run']['local'] && $record['run']['s3_usable'] ? 'all' : ($record['run']['local'] ? 'local' : 's3');
+        return $record['run']['local'] && $record['run']['s3_usable'] && !$this->newestInS3($record['run_id']) ? 'all' : ($record['run']['local'] ? 'local' : 's3');
     }
 
     private function currentDeletionLocation(array $record): string
@@ -366,154 +367,144 @@ trait BuildsHistoryTable
         return $this->deletePreviews[$key] = $preview;
     }
 
-    /** What a deletion removes and what stays, one fact per line. */
-    private function deleteLines(string $runId, string $location = 'all'): array
+    /** @return array<string, string> Where this backup can be deleted from. */
+    private function deletionPlaces(array $run): array
     {
-        $preview = $this->deletePreview($runId, $location);
-        if ($preview['refusal']) { return [Codes::error($preview['refusal'])]; }
-        $lines = [];
-        if ($preview['local_copy']) { $lines[] = 'The file on this server.'; }
-        if ($preview['remote_copy']) { $lines[] = 'The copy in S3 bucket ' . $preview['remote_copy']['bucket'] . '. If versioning is on, old versions stay.'; }
-        $lines[] = 'Another verified backup stays in each place. If none would, nothing is deleted.';
-        return $lines;
+        return array_filter([
+            'local' => $run['local'] ? ($run['in_s3'] ? 'This server only' : 'This server') : null,
+            'all' => $run['local'] && $run['in_s3'] ? 'This server and S3' : null,
+            's3' => !$run['local'] || $run['in_s3'] ? ($run['local'] ? 'S3 only' : 'S3') : null,
+        ]);
     }
 
-    /** The status line under a backup's title. */
+    /** What each choice leaves behind. */
+    private function deletionNotes(array $run): array
+    {
+        $versions = 'If the bucket keeps old versions, they stay there.';
+        $kept = $this->newestInS3($run['run_id']) ? Codes::error('delete-latest-remote-copy') : null;
+        return array_intersect_key(['local' => $run['in_s3'] ? 'The S3 copy stays.' : 'Deletes the only copy of this backup.', 'all' => $kept ?? $versions,
+            's3' => $kept ?? ($run['local'] ? 'The copy on this server stays. ' : 'Deletes the only copy of this backup. ') . $versions], $this->deletionPlaces($run));
+    }
+
+    /** The engine never deletes the newest copy in S3. */
+    private function newestInS3(string $runId): bool { return ($this->overview()['last_good']['s3'] ?? null) === $runId; }
+
+    /** "Full backup, Dec 28, 2026, 3:00 AM UTC, 154 MiB" under a dialog's title. */
+    private function backupLine(array $record): HtmlString
+    {
+        return new HtmlString(e(Messages::mode($record['run']['mode'])) . ', ' . e($this->moment($record['created_at'])) . ($record['run']['size'] === null ? '' : ', ' . e(Messages::bytes($record['run']['size']))));
+    }
+
+    /** The status line under a backup's title. What went wrong has its own row, so only progress gets a sentence. */
     private function detailsLine(array $record): Htmlable
     {
-        $run = $record['run'];
-        $took = $run === null ? null : $this->took($run);
-        $sentence = match (true) {
-            $run === null => $record['detail'],
-            $record['status_label'] === 'Verified' && $run['verified_at'] => new HtmlString(e($run['verification_source'] === 'capture' ? 'Checked when it was made, ' : 'Checked ') . $this->moment($run['verified_at']) . '.'),
-            $run['status'] === 'failed' && $took !== null => 'Stopped after ' . $took . '.',
-            // What went wrong says it, right below.
-            ($record['failed_task'] ?? $run['delete_error'] ?? null) !== null => null,
-            default => $record['detail'],
-        };
-        return Head::make('Details', Reader::Staff)->badge($record['status_label'], $record['status_color'], $sentence)->line();
+        $quiet = $record['run'] !== null && ($this->failureCode($record) !== null || $record['status_color'] === 'success');
+        return Head::make('Details', Reader::Staff)->badge($record['status_label'], $record['status_color'], $quiet ? null : $record['detail'])->line();
     }
 
-    /** "41 seconds" between start and finish, or null when the finish wasn't recorded. */
-    /** What cleanup does to this backup in each place it is stored. S3 has its own policy per type. */
-    private function keepRows(array $run): array
+    private function failureCode(array $record): ?string
+    {
+        $run = $record['run'];
+        return $record['failed_task']['error'] ?? $run['delete_error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
+    }
+
+    /** What cleanup does to the copy in one place, by the saved limits. */
+    private function keepLine(array $run, bool $s3): string
     {
         $values = $this->formValues();
-        $kind = $run['mode'] === 'full-quiesced' ? 'full' : 'database';
+        $kind = self::KINDS[$run['mode']];
         $type = strtolower(Messages::type($run['mode']));
-        $below = static fn (?string $text) => $text === null ? [] : [Text::make($text)];
-        $rows = [];
         $automatic = $values['automatic_retention'] ?? true;
         $keepsHere = $values['keep_local'] ?? true;
-        // Off only stops the automatic run: Run cleanup still applies each place's rule below, and an upload still removes its own copy.
-        if (!$automatic) {
-            $rows[] = Sheet::row(TextEntry::make('d_keep')->label('Cleanup')->state(Messages::CLEANUP_OFF)
-                ->belowContent($below($keepsHere ? Messages::MANUAL_CLEANUP : Messages::CLEANUP_AFTER_UPLOAD)),
-                [$this->link('detailsKeep', 'Change', $this->settingsUrl('storage'))]);
-        }
         $local = (int) ($values['retention_keep_' . $kind] ?? 0);
-        if ($run['local']) {
-            // With Keep backups here off no limit applies: a copy goes once its S3 copy is proven, and a download is protected first.
-            $state = match (true) {
-                $keepsHere => ($run['awaits_upload'] ?? false) ? Messages::WAIT_FOR_UPLOAD : Messages::deletedAfter($local, $type),
-                ($run['local_download_until'] ?? 0) > time() => Messages::DOWNLOADED_COPY,
+        $limit = static fn (string $rule) => $rule . ($automatic ? '' : ', when you run cleanup');
+        if (!$s3) {
+            // With Keep backups here off no limit applies: a copy goes once its S3 copy is proven.
+            return match (true) {
+                $keepsHere => ($run['awaits_upload'] ?? false) ? Messages::WAIT_FOR_UPLOAD : $limit(Messages::deletedAfter($local, $type)),
                 !$automatic && $run['s3_usable'] => Messages::VERIFY_BEFORE_CLEANUP,
                 default => Messages::WAIT_FOR_S3,
             };
-            $rows[] = Sheet::row(TextEntry::make('d_keep_local')->label('This server')->state($state)
-                ->belowContent($below('Or delete it yourself from the row menu.')),
-                [$this->link('detailsKeepLocal', 'Change', $this->settingsUrl('storage'))]);
         }
-        if ($run['s3_usable']) {
-            $policy = $values['s3_retention_policy_' . $kind] ?? 'local-count';
-            $state = match ($policy) {
-                'count' => Messages::deletedAfter((int) ($values['s3_retention_keep_' . $kind] ?? 0), $type),
-                'age' => 'Deleted ' . (int) ($values['s3_retention_days_' . $kind] ?? 0) . ' days after it was made',
-                'keep-all' => 'Kept. Cleanup never deletes it',
-                default => Messages::deletedAfter($local, $type),
-            };
-            $rows[] = Sheet::row(TextEntry::make('d_keep_s3')->label('S3')->state($state)
-                ->belowContent($below(($policy === 'keep-all' ? '' : 'The newest backup in S3 is always kept. ') . 'Bucket lifecycle rules can also delete it.')),
-                [$this->link('detailsKeepS3', 'Change', $this->settingsUrl('s3'))]);
-        }
-        return $rows;
+        return match ($values['s3_retention_policy_' . $kind] ?? 'local-count') {
+            'count' => $limit(Messages::deletedAfter((int) ($values['s3_retention_keep_' . $kind] ?? 0), $type)),
+            'age' => $limit('Deleted ' . (int) ($values['s3_retention_days_' . $kind] ?? 0) . ' days after it was made'),
+            'keep-all' => 'Kept. Cleanup never deletes it',
+            default => $limit(Messages::deletedAfter($local, $type)),
+        };
     }
 
+    /** "41 seconds" between start and finish, or null when the finish wasn't recorded. */
     private function took(array $run): ?string
     {
         if (($run['finished_at'] ?? null) === null || $run['created_at'] === null) { return null; }
         return Messages::duration($run['finished_at'] - $run['created_at']);
     }
 
-    private function detailsSchema(array $record): array
+    /** One list: what went wrong and what to do first, then when, where and how it was checked. */
+    private function detailsRows(array $record): array
     {
+        $row = static fn (string $name, string $label, string|HtmlString|null $value, string|HtmlString|null $below = null, array $actions = []) => Sheet::row(
+            TextEntry::make('d_' . $name)->label($label)->state($value)->belowContent(blank($below) ? [] : [Text::make($below)]), $actions);
+        $mono = static fn (string $name, string $label, string $value) => Sheet::row(TextEntry::make('d_' . $name)->label($label)->state($value)
+            ->fontFamily(FontFamily::Mono)->copyable(request()->isSecure())->copyMessage('Copied'));
         if ($record['kind'] !== 'run') {
-            return [Sheet::section('Backup')->schema(Sheet::rows([
-                TextEntry::make('d_task')->label('Task ID')->state($record['request_id'])->fontFamily(FontFamily::Mono)->copyable(request()->isSecure()),
-                TextEntry::make('d_type')->label('Type')->state($record['type']),
-                TextEntry::make('d_origin')->label('Started by')->state($record['origin']),
-                TextEntry::make('d_created')->label('Queued')->state($this->moment($record['created_at'])),
-            ]))];
+            return [$row('created', 'Queued', $this->moment($record['created_at'])), $row('type', 'Type', $record['type']),
+                $row('origin', 'Started by', $record['origin']), $mono('task', 'Task ID', $record['request_id'])];
         }
         $run = $record['run'];
-        $code = $record['failed_task']['error'] ?? $run['delete_error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
+        $code = $this->failureCode($record);
         [$reason, $next] = Codes::reasonAndNext($code);
         $action = $code ? (Readiness::readinessItem($code, [])['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);
         $took = $this->took($run);
+        $kept = !$stopped && $run['status'] !== 'running' && $run['status'] !== 'deleted';
         $format = Statuses::remoteFormat($run['remote_format'] ?? null, $run['key_short'] ?? null);
-        $s3 = match (true) {
-            $run['s3_usable'] => ['Uploaded', trim(($format ?? '') . (($run['ciphertext_size'] ?? null) !== null ? ', ' . Messages::bytes($run['ciphertext_size']) : '') . '.'
-                . ($run['remote_checked_at'] ? ' Checked ' . $this->ago($run['remote_checked_at']) . '.' : ''), ' .')],
-            $run['remote'] === 'failed' => ['Upload failed', Codes::error($run['delivery_error'] ?: 's3-delivery-failed')],
+        [$s3, $below] = match (true) {
+            $run['s3_usable'] => ['Yes' . ($format ? ', ' . lcfirst($format) : ''), ($run['remote_checked_at'] ? 'Checked ' . $this->ago($run['remote_checked_at']) . '. ' : '') . $this->keepLine($run, true)],
+            $run['remote'] === 'failed' => ['No, the upload failed', null],
             $run['remote'] !== 'none' => [Statuses::s3State($run), Statuses::runDetail(['local' => false, 'delete_error' => null] + $run)],
             $this->uploadsToS3() => ['Not uploaded yet', null],
-            default => ['Off', 'Optional. Add a bucket to keep a copy off this server.'],
+            default => ['Off', null],
         };
-        $below = static fn (?string $text) => $text ? [Text::make($text)] : [];
-        return [
-            Sheet::section('What went wrong')->schema([
-                Sheet::row(TextEntry::make('d_reason')->label('Reason')->state($reason)),
-                Sheet::row(TextEntry::make('d_next')->label('Next step')->state($next)->visible($next !== null),
-                    $action && $action['kind'] === 'settings' ? [$this->link('detailsFix', $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))] : []),
-                Sheet::row(TextEntry::make('d_code')->label('Error code')->state($code)->fontFamily(FontFamily::Mono)->belowContent($below('For support and the command line.'))),
-            ])->visible($code !== null),
-            Sheet::section('Backup')->schema(Sheet::rows([
-                TextEntry::make('d_id')->label('Backup ID')->state($run['run_id'])->fontFamily(FontFamily::Mono)
-                    ->copyable(request()->isSecure())->copyMessage('Copied')
-                    ->suffixAction(Action::make('copyBackupId')->label('Copy')->icon('ri-file-copy-line')
-                        ->visible(request()->isSecure())
-                        ->alpineClickHandler('window.navigator.clipboard.writeText(' . \Illuminate\Support\Js::from($run['run_id']) . ')')),
-                Sheet::hint(TextEntry::make('d_type')->label('Type'), Messages::TYPE_HINTS[$run['mode']] ?? '')->state(Messages::type($run['mode'])),
-                TextEntry::make('d_origin')->label('Started by')->state($record['origin'] ?? 'Not recorded'),
-                TextEntry::make('d_created')->label('Started')->state($this->moment($run['created_at'])),
-                TextEntry::make('d_finished')->label($stopped ? 'Stopped' : 'Finished')
-                    ->state(($run['finished_at'] ?? null) !== null ? $this->moment($run['finished_at']) : 'Not recorded')
-                    ->belowContent($below($took !== null && !$stopped ? 'Took ' . $took : null))
-                    ->visible($run['status'] !== 'running'),
-                TextEntry::make('d_size')->label('Size')->state($run['size'] === null && $stopped ? 'None' : Messages::bytes($run['size']))
-                    ->belowContent($below($run['size'] === null && $stopped ? 'Nothing was kept.' : null)),
-            ])),
-            Sheet::section('Location')->schema(Sheet::rows([
-                TextEntry::make('d_local')->label('This server')->state($run['local'] ? 'Stored' : 'Not stored')
-                    ->belowContent($below($run['local'] ? 'Not encrypted. It holds customer data' . ($run['mode'] === 'full-quiesced' ? ', .env and APP_KEY' : '') . ', so keep downloads private.' : null)),
-                TextEntry::make('d_retrieved')->label('Copy from S3 kept until')->state(fn () => $this->moment($run['local_download_until'] ?? null))
-                    ->visible((bool) ($run['local_download_until'] ?? null)),
-                TextEntry::make('d_s3')->label('S3')->state($s3[0])->belowContent($below($s3[1])),
-            ], ['d_s3' => $run['remote'] === 'none' && !$this->uploadsToS3() ? [$this->link('detailsSetUpS3', 'Set up S3', $this->settingsUrl('s3'))] : []]))->visible(!$stopped),
-            Sheet::section('Check')->schema(Sheet::rows([
-                TextEntry::make('d_verified')->label('Last verified')->state($run['verified_at'] ? $this->moment($run['verified_at']) : 'Not verified yet')
-                    ->belowContent($below($run['verified_at'] && $run['verification_source'] === 'capture'
-                        ? 'When it was made. Verify checks the file against its checksums again.' : 'Verify checks the file against its checksums.')),
-            ], ['d_verified' => [Action::make('detailsVerify')->label('Verify')->button()->outlined()->size(Size::Small)->color('gray')
-                ->visible((self::verifiesOnRow($run) || self::verifiesInMenu($run)) && !$this->activeRequest('verify', $run['run_id']))
-                ->action(fn () => $this->queue('verify', ['run_id' => $run['run_id']], 'Verification queued'))]]))->visible($run['status'] === 'ready' || $run['status'] === 'damaged'),
-            Sheet::section('Restore')->schema(Sheet::contentRows([
-                Text::make('Restore into a new folder and a new database, never over the running site. As the site user, this copies the backup out:'),
-                $this->command('paymenter_backups export ' . self::shell($run['run_id']) . ' --output /new/folder'),
-                Actions::make([$this->link('detailsRestoreSteps', 'Full restore steps', static::getUrl(['tab' => 'help']) . '#restoring')]),
-            ]))->visible($run['status'] === 'ready'),
-            Sheet::section('Keep')->schema(fn () => $this->keepRows($run))->visible($run['status'] === 'ready'),
-        ];
+        $rows = [];
+        if ($code !== null) {
+            $rows[] = $row('reason', 'What went wrong', $reason);
+            $rows[] = $row('next', 'What to do', $next ?? 'Create a new backup. If it fails the same way, show the error code to whoever runs this server.', null,
+                $action && $action['kind'] === 'settings' ? [$this->link('detailsFix', $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))] : []);
+        }
+        if ($stopped) { $rows[] = $row('kept', 'Kept', 'Nothing. There is no file to restore.'); }
+        $rows[] = $row('created', 'Started', $this->moment($run['created_at']), $took === null ? null : ($stopped ? 'Stopped after ' : 'Took ') . $took);
+        $rows[] = $row('origin', 'Started by', $record['origin'] ?? 'Not recorded');
+        if ($kept) {
+            $rows[] = $row('size', 'Size', Messages::bytes($run['size']));
+            $rows[] = $row('local', 'On this server', $run['local'] ? 'Yes, not encrypted' : 'No', match (true) {
+                !$run['local'] => null,
+                // Cleanup leaves a fetched copy alone until then, whatever the limits say.
+                ($run['local_download_until'] ?? 0) > time() => new HtmlString('Fetched from S3. Kept here until ' . e($this->moment($run['local_download_until']))),
+                default => $this->keepLine($run, false),
+            });
+            $rows[] = $row('s3', 'In S3', $s3, $below, $run['remote'] === 'none' && !$this->uploadsToS3() ? [$this->link('detailsSetUpS3', 'Set up S3', $this->settingsUrl('s3'))] : []);
+            $rows[] = $row('verified', 'Last verified', $run['verified_at'] ? $this->moment($run['verified_at']) : 'Not verified yet',
+                $run['verified_at'] ? 'The file matched its checksums. That isn\'t a test restore.' : 'Verify checks the file against its checksums.', [
+                Action::make('detailsVerify')->label('Verify')->button()->outlined()->size(Size::Small)->color('gray')
+                    ->visible((self::verifiesOnRow($run) || self::verifiesInMenu($run)) && !$this->activeRequest('verify', $run['run_id']))
+                    ->action(fn () => $this->queue('verify', ['run_id' => $run['run_id']], 'Verification queued'))]);
+        }
+        $rows[] = $mono('id', 'Backup ID', $run['run_id']);
+        if ($code !== null) { $rows[] = $mono('code', 'Error code', $code); }
+        return $rows;
+    }
+
+    private function downloadAction(string $name, array $run): Action
+    {
+        return Action::make($name)->label('Download')->icon('ri-download-2-line')->color('gray')
+            ->visible($run['download'] === 'ready')->url($run['download'] === 'ready' ? static::downloadUrl($run['run_id']) : null);
+    }
+
+    private function getFromS3(string $runId): void
+    {
+        $this->queue('retrieve', ['run_id' => $runId], 'Get from S3 queued',
+            'Copying it from S3 to this server. ' . $this->startLine() . ' It stays here for 24 hours.');
     }
 }

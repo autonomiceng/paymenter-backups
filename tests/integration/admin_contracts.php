@@ -326,10 +326,13 @@ try {
         $needs = static fn (): array => array_column(Paymenter\Extensions\Others\Backups\Reads::needsStaff(), 'code');
         testCheck(rename($root, $root . '-away'), 'The data folder could not be moved away');
         try {
-            testCheck($needs() === ['observer-unavailable'], 'A data folder that is gone is not reported');
             Illuminate\Support\Facades\DB::beginTransaction();
+            Paymenter\Extensions\Others\Backups\SettingsWriter::write($record, ['no_concurrent_ddl_acknowledged' => true]);
+            testCheck($needs() === ['observer-unavailable'], 'A data folder that is gone is not reported');
+            // What installing the extension leaves: every setting, at its default.
             $record->settings()->delete();
-            testCheck($needs() === [], 'A shop that never set Backups up is told its data folder is gone');
+            (new Paymenter\Extensions\Others\Backups\Backups)->installed();
+            testCheck($record->settings()->count() > 0 && $needs() === [], 'A shop that never set Backups up is told its data folder is gone');
         } finally {
             if (Illuminate\Support\Facades\DB::transactionLevel()) { Illuminate\Support\Facades\DB::rollBack(); }
             rename($root . '-away', $root);
@@ -524,8 +527,11 @@ PHP;
             testCheck(Filament\Support\Facades\FilamentView::hasSpaMode($class::getUrl()), 'Render fixture did not enable SPA for ordinary admin links');
             $action = $page->instance()->getTable()->getAction('download');
             testCheck($action instanceof Filament\Actions\Action, 'Native download action is missing');
-            $action->record(['__key' => 'test-owned', 'key' => 'test-owned', 'kind' => 'run', 'run_id' => 'test-owned',
-                             'run' => ['status' => 'ready', 'download' => 'ready']]);
+            // The table binds a record to the row menu, and the menu to its items.
+            $row = ['__key' => 'test-owned', 'key' => 'test-owned', 'kind' => 'run', 'run_id' => 'test-owned', 'created_at' => time(), 'cancel_request' => null,
+                'run' => ['mode' => 'database-online', 'status' => 'ready', 'download' => 'ready', 'local' => true, 'remote' => 'none', 'in_s3' => false, 's3_usable' => false, 'size' => 1]];
+            $action->getGroup()->record($row);
+            $action->record($row);
             $html = $action->toHtml();
             $document = new DOMDocument;
             $previousErrors = libxml_use_internal_errors(true);
@@ -541,8 +547,9 @@ PHP;
             }
             testCheck(!str_contains(strtolower($found->getAttribute('x-on:click')), 'navigate'), 'Download link has an Alpine SPA handler');
             testCheck($found->getAttribute('target') !== '_blank', 'Download unnecessarily opens a new tab');
-            $action->record(['__key' => 'test-owned', 'key' => 'test-owned', 'kind' => 'run', 'run_id' => 'test-owned',
-                             'run' => ['status' => 'delete-interrupted', 'download' => 'ready']]);
+            $row['run']['status'] = 'delete-interrupted';
+            $action->getGroup()->record($row);
+            $action->record($row);
             testCheck($action->isVisible(), 'Usable local Download is hidden by an unrelated S3-only deletion failure');
             $retrieve = $page->instance()->getTable()->getAction('prepareDownload');
             testCheck($retrieve instanceof Filament\Actions\Action, 'Native S3 retrieval action is missing');
@@ -568,7 +575,7 @@ PHP;
         testCheck($action instanceof Filament\Actions\Action, 'Native Delete action is missing');
         $runId = 'test-delete-gate';
         $action->record(['__key' => $runId, 'key' => $runId, 'kind' => 'run', 'run_id' => $runId, 'created_at' => time(),
-            'run' => ['mode' => 'database-online', 'status' => 'ready', 'local' => true, 'remote' => 'changed', 'in_s3' => false, 's3_usable' => false, 'size' => 1024]]);
+            'run' => ['run_id' => $runId, 'mode' => 'database-online', 'status' => 'ready', 'local' => true, 'remote' => 'changed', 'in_s3' => false, 's3_usable' => false, 'size' => 1024]]);
         $action->nestingIndex(0);
         $instance->mountedActions = [['name' => 'delete', 'arguments' => [], 'context' => ['table' => true, 'recordKey' => $runId],
             'data' => ['location' => 'local']]];
@@ -583,6 +590,7 @@ PHP;
         $allowed = ['refusal' => null, 'local_copy' => true, 'remote_copy' => null, 'survivors' => ['test-survivor']];
         $refused = array_replace($allowed, ['refusal' => 'delete-remote-scope-changed']);
         $previews->setValue($instance, [$runId . ':local' => $allowed, $runId . ':all' => $refused, $runId . ':s3' => $refused]);
+        $refusal = e(Paymenter\Extensions\Others\Backups\Messages\Codes::error('delete-remote-scope-changed'));
         $requestsBefore = count(glob($root . '/requests/*'));
         $action->data(['location' => 'local']);
         testCheck($action->getModalSubmitAction() instanceof Filament\Actions\Action,
@@ -590,12 +598,12 @@ PHP;
         foreach ([[], ['location' => 'all']] as $staleActionData) {
             $action->data($staleActionData);
             $instance->mountedActions[0]['data']['location'] = 'local';
-            testCheck(str_contains($schema->toHtml(), 'The file on this server.'), 'Local form selection did not produce its allowed preview');
+            testCheck(!str_contains($schema->toHtml(), $refusal), 'Local form selection did not produce its allowed preview');
             $submit = $action->getModalSubmitAction();
             testCheck($submit instanceof Filament\Actions\Action && str_contains($submit->toHtml(), 'Delete'),
                 'Allowed local-only preview hides Submit because unvalidated Action data still defaults to all');
             $instance->mountedActions[0]['data']['location'] = 'all';
-            testCheck($action->getModalSubmitAction() === null, 'Refused all-copy selection exposes Submit');
+            testCheck(str_contains($schema->toHtml(), $refusal) && $action->getModalSubmitAction() === null, 'Refused all-copy selection exposes Submit or hides why');
             $instance->mountedActions[0]['data']['location'] = 's3';
             testCheck($action->getModalSubmitAction() === null, 'Refused S3 selection exposes Submit');
         }

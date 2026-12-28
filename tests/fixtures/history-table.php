@@ -38,6 +38,12 @@ namespace Illuminate\Pagination {
 }
 namespace {
     function filled($value) { return !($value === null || $value === [] || (is_string($value) && trim($value) === '')); }
+    // The restore steps name the site user. The CLI that runs this may lack the extension.
+    if (!function_exists('posix_geteuid')) {
+        function posix_geteuid() { return 0; } function posix_getegid() { return 0; }
+        function posix_getpwuid($id) { return ['name' => 'site']; } function posix_getgrgid($id) { return ['name' => 'site']; }
+    }
+    function blank($value) { return !filled($value); }
     function e($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
     function request() { return new class { public function isSecure() { return true; } }; }
     // The head line renders as its badge word and sentence, enough to read the status line.
@@ -51,9 +57,15 @@ namespace {
     }
     require $root . '/extension/Backups/Admin/Pages/Concerns/BuildsHistoryTable.php';
     require $root . '/extension/Backups/Admin/Pages/Concerns/BuildsCommands.php';
+    require $root . '/extension/Backups/Admin/Pages/Concerns/BuildsRestoreSteps.php';
+    function base_path($path = '') { return '/var/www/paymenter/' . $path; }
     class HistoryPage {
         use \Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns\BuildsHistoryTable;
         use \Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns\BuildsCommands;
+        use \Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns\BuildsRestoreSteps;
+        private const KINDS = ['full-quiesced' => 'full', 'database-online' => 'database'];
+        private function s3Unreachable(): bool { return false; }
+        private function checks(): array { return []; }
         private const ACTIVE = ['pending', 'deferred', 'launching', 'running'];
         public bool $showDeleted = false;
         public array $fixture;
@@ -72,36 +84,18 @@ namespace {
         private function ago(?float $timestamp): string { return $timestamp === null ? '' : 'ago ' . $timestamp; }
         private function backupAction(string $name) { return \Filament\Actions\Action::make($name); }
         public static function getUrl(array $parameters = []): string { return '/admin/backups?' . http_build_query($parameters); }
+        public static function downloadUrl(string $id): string { return '/admin/backups/download/' . $id; }
     }
 
-    /** Sections of a schema as {title: {label: [state, below]}}; hidden sections and entries are left out. */
-    function sections(array $components): array
+    /** Every entry of a schema as {label: state}, and every text in order. */
+    function read($value, array &$entries, array &$texts): void
     {
-        $visible = static function ($item) {
-            $hidden = $item->options['hidden'][0] ?? false;
-            $shown = $item->options['visible'][0] ?? true;
-            return !($hidden instanceof \Closure ? $hidden() : $hidden) && ($shown instanceof \Closure ? $shown() : $shown);
-        };
-        $entries = function ($value) use (&$entries, $visible) {
-            $found = [];
-            if ($value instanceof \Closure) { $value = $value(); }
-            if (is_array($value)) { foreach ($value as $item) { $found += $entries($item); } return $found; }
-            if (!$value instanceof \Test\Fluent || !$visible($value)) { return []; }
-            if ($value instanceof \Filament\Infolists\Components\TextEntry) {
-                $state = $value->options['state'][0] ?? null;
-                $below = array_map(static fn ($text) => (string) $text->args[0], $value->options['belowContent'][0] ?? []);
-                return [(string) ($value->options['label'][0] ?? $value->args[0]) => [(string) ($state instanceof \Closure ? $state() : $state), $below]];
-            }
-            static $texts = 0;
-            if ($value instanceof \Filament\Schemas\Components\Text) { $text = $value->args[0]; return ['text:' . $texts++ => [strip_tags((string) ($text instanceof \Closure ? $text() : $text)), []]]; }
-            foreach ([$value->args, $value->options['schema'] ?? []] as $children) { $found += $entries($children); }
-            return $found;
-        };
-        $result = [];
-        foreach ($components as $section) {
-            if ($visible($section)) { $result[(string) $section->args[0]] = $entries($section->options['schema'] ?? []); }
-        }
-        return $result;
+        if (is_array($value)) { foreach ($value as $item) { read($item, $entries, $texts); } return; }
+        if (!$value instanceof \Test\Fluent) { return; }
+        $plain = static fn ($text) => html_entity_decode(strip_tags((string) ($text instanceof \Closure ? $text() : $text)), ENT_QUOTES);
+        if ($value instanceof \Filament\Infolists\Components\TextEntry) { $entries[$value->options['label'][0]] = $plain($value->options['state'][0]); return; }
+        if ($value instanceof \Filament\Schemas\Components\Text) { $texts[] = $plain($value->args[0]); return; }
+        read([$value->args, $value->options['schema'] ?? []], $entries, $texts);
     }
 
     $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
@@ -113,22 +107,12 @@ namespace {
     $result = $records($input['page'] ?? 1, $input['perPage'] ?? 25, $input['search'] ?? null, 'created_at', $input['direction'] ?? null);
     // Linked notes are HTML; tests read their markup.
     $plain = array_map(static fn ($row) => array_map(static fn ($value) => $value instanceof \Illuminate\Contracts\Support\Htmlable ? $value->toHtml() : $value, $row), $result->items);
-    $output = ['page' => new \Illuminate\Pagination\LengthAwarePaginator($plain, $result->total, $result->perPage, $result->currentPage), 'paging' => $table->options['paginated'][0]];
-    $output['classes'] = array_map($table->options['recordClasses'][0] ?? static fn () => null, $result->items);
-    // Whether phones stack each row instead of scrolling the table inside its card.
-    $output['stacked'] = array_key_exists('stackedOnMobile', $table->options);
-    // The smallest screen each column shows on; null shows everywhere.
-    $output['columns'] = array_map(static fn ($column) => ['name' => $column->args[0], 'from' => $column->options['visibleFrom'][0] ?? null], $table->options['columns'][0]);
-    // Filament draws a cell's status and note only when the cell has a state.
-    $phone = array_values(array_filter($table->options['columns'][0], static fn ($column) => $column->args[0] === 'phone'))[0];
-    $output['phone'] = array_map(static fn ($row) => $phone->options['state'][0]($row) !== null, $result->items);
-    // The rows whose menu offers an upload.
-    $menu = array_values(array_filter($table->options['recordActions'][0], static fn ($action) => $action instanceof \Filament\Actions\ActionGroup))[0]->args[0];
-    $upload = array_values(array_filter($menu, static fn ($action) => $action->args[0] === 'copy'))[0]->options['visible'][0];
-    $output['uploads'] = array_column(array_filter($result->items, $upload), '__key');
-    if (isset($input['details'])) {
-        $record = array_values(array_filter($result->items, static fn ($row) => $row['__key'] === $input['details']))[0];
-        $output['details'] = (fn () => ['line' => (string) $this->detailsLine($record), 'sections' => sections($this->detailsSchema($record))])->call($page);
+    $output = ['items' => $plain, 'classes' => array_map($table->options['recordClasses'][0], $result->items)];
+    $record = array_values(array_filter($result->items, static fn ($row) => $row['__key'] === $input['details']))[0];
+    foreach (['details' => fn () => $this->detailsRows($record), 'steps' => fn () => $this->restoreSteps($record['run'])] as $key => $build) {
+        $entries = $texts = [];
+        read($build->call($page), $entries, $texts);
+        $output[$key] = ['entries' => $entries, 'texts' => $texts];
     }
     echo json_encode($output, JSON_THROW_ON_ERROR);
 }

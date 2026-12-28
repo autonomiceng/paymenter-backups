@@ -13,6 +13,24 @@ final class ObserveCommand extends Command
     protected $signature = 'backups:observe';
     protected $description = 'Check backup incidents and send staff mail without using the queue';
 
+    /** The ledger the last check of this installation saved. Throws when there is none, or when it can't be one. */
+    public static function ledger(string $path, string $installation): array
+    {
+        $ledger = PrivateStore::read($path);
+        if (($ledger['schema_version'] ?? null) !== 1 || ($ledger['installation_uuid'] ?? null) !== $installation
+            || !is_int($ledger['checked_at'] ?? null) || !is_array($ledger['active'] ?? null)) {
+            throw new \RuntimeException('private-file-invalid');
+        }
+        foreach ($ledger['active'] as $key => $incident) {
+            if (!is_array($incident) || !is_string($incident['id'] ?? null) || !is_string($incident['reason'] ?? null)
+                || !is_int($incident['opened_at'] ?? null) || !is_int($incident['sent_at'] ?? 0)) {
+                throw new \RuntimeException('private-file-invalid');
+            }
+            Messages::incidentMail((string) $key, $incident['reason']); // Refuses a problem it doesn't know.
+        }
+        return $ledger;
+    }
+
     public function handle(): int
     {
         $lock = null;
@@ -33,14 +51,11 @@ final class ObserveCommand extends Command
             chmod($lockPath, 0600);
             if (!flock($lock, LOCK_EX | LOCK_NB)) { return self::SUCCESS; }
             $path = $root . '/incidents.json';
-            try { $ledger = file_exists($path) ? PrivateStore::read($path) : []; }
-            catch (\Throwable) { $ledger = []; }
-            // A ledger this user can't read, as a restore can leave it, must not silence the checks. The save below
-            // replaces it, and an incident still open is mailed once more.
-            if (($ledger['schema_version'] ?? null) !== 1 || !is_array($ledger['active'] ?? null)
-                || ($ledger['installation_uuid'] ?? null) !== $identity['installation_uuid']) {
-                $ledger = ['schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => []];
-            }
+            // A ledger file that can't be read, as a restore can leave it, must not silence the checks. The save below
+            // replaces it, and an incident still open is mailed once more. A link or folder of that name stops the save
+            // until someone removes it.
+            try { $ledger = self::ledger($path, $identity['installation_uuid']); }
+            catch (\Throwable) { $ledger = ['schema_version' => 1, 'installation_uuid' => $identity['installation_uuid'], 'active' => []]; }
             try {
                 $result = Runtime::command(['observe'], null, 30);
                 if (($result['installation_uuid'] ?? null) !== $identity['installation_uuid'] || !is_array($result['checks'] ?? null)) {
@@ -73,7 +88,7 @@ final class ObserveCommand extends Command
             // failure remains pending for the next invocation, never forgotten.
             PrivateStore::atomic($path, $ledger);
             foreach ($active as $key => $incident) {
-                if ($incident['sent_at'] !== null || ($key === 'observer' && time() - $incident['opened_at'] < self::OBSERVER_GRACE)) { continue; }
+                if (($incident['sent_at'] ?? null) !== null || ($key === 'observer' && time() - $incident['opened_at'] < self::OBSERVER_GRACE)) { continue; }
                 $email = config('settings.system_email_address');
                 if (config('settings.mail_disable') || !is_string($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                     throw new \RuntimeException('staff-mail-not-configured');

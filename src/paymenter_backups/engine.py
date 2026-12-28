@@ -230,6 +230,18 @@ SHOW GRANTS FOR CURRENT_USER;"""
             "scope": "Zero visible under recorded current-user grants; hidden objects are unknown. Routines and events are not exported; native trigger default retained."}
 
 
+def database_updates(envelope, defaults, timeout, register):
+    """One mark for the updates this database had, so the page can tell which files fit it. None when it can't be read."""
+    try:
+        names = run_tool("mysql", [envelope["tools"]["mysql"], "--defaults-file=" + str(defaults), "--batch", "--skip-column-names", "--", envelope["database"]["name"]],
+                         timeout, input_bytes=b"SELECT migration FROM migrations ORDER BY migration;", register=register)
+    except BackupError as error:
+        if error.code == "capture-interrupted":
+            raise
+        return None
+    return hashlib.sha256(names).hexdigest() if names else None
+
+
 def external_symlinks(app):
     # DirEntry uses the filesystem's directory metadata for ordinary files;
     # constructing a Path and lstat-ing every vendor file made page readiness
@@ -475,6 +487,7 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
                 journal["phase"] = "capturing"
                 state.save(journal)
                 database_inventory = inventory(envelope, defaults, remaining(), register)
+                journal["updates"] = database_updates(envelope, defaults, remaining(), register)
                 command = [envelope["tools"]["dump"], "--defaults-file=" + str(defaults),
                            "--single-transaction", "--quick", "--hex-blob", "--skip-comments",
                            "--skip-dump-date", "--", envelope["database"]["name"]]

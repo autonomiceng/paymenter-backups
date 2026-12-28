@@ -31,6 +31,7 @@ class Backups extends Page implements HasTable
     use Concerns\LoadsOverview;
     use Concerns\BuildsReadiness;
     use Concerns\BuildsPageContent;
+    use Concerns\BuildsRestoreSteps;
     use Concerns\BuildsHelp;
     use Concerns\BuildsCommands;
     use Concerns\BuildsSettingsForm;

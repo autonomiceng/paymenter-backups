@@ -57,7 +57,7 @@ final class Statuses
                     ($run['remote_error'] ?? null) !== null => Codes::reasonAndNext($run['remote_error'])[0],
                     default => null,
                 },
-                'retrieve' => 'Only in S3. Use Get from S3, then Download.',
+                'retrieve' => null,
                 'verify' => 'Verify it before you download.',
                 default => Codes::error($run['download']),
             },
@@ -79,11 +79,11 @@ final class Statuses
         if (!$run['local']) {
             return match (true) {
                 $run['status'] === 'deleted' => '—',
-                $run['in_s3'], $run['remote'] === 'damaged' => 'S3',
-                default => match ($run['remote']) { 'scope-changed' => 'Old S3 folder', default => '—' },
+                $run['in_s3'], $run['remote'] === 'damaged' => 'S3 only',
+                default => match ($run['remote']) { 'scope-changed' => 'Old S3 folder', 'missing' => 'None', default => '—' },
             };
         }
-        return $run['in_s3'] ? 'This server, S3' : match ($run['remote']) {
+        return $run['in_s3'] ? 'This server and S3' : match ($run['remote']) {
             'damaged' => 'This server (S3 copy damaged)',
             'scope-changed' => 'This server, old S3 folder',
             default => 'This server',

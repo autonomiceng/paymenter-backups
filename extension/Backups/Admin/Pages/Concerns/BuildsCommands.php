@@ -91,7 +91,7 @@ trait BuildsCommands
         // on the native Text wrapper would also show the template's indentation.
         // A line breaks at spaces, and inside a long path only where it can't fit.
         // The Copy word stays top right and is not copied: copyableState() sets the exact command.
-        $copy = '<span class="backups-copy" aria-hidden="true" style="flex-shrink: 0; margin-left: auto; padding-left: 1rem; font-family: var(--font-sans, inherit); font-weight: 600; color: var(--primary-600)">Copy</span>';
+        $copy = '<span class="backups-copy" aria-hidden="true" style="flex: none; margin-left: auto; padding-left: 1rem; font-family: var(--font-sans, inherit); font-weight: 600; color: var(--primary-600)">Copy</span>';
         return Text::make(static fn () => new \Illuminate\Support\HtmlString('<span style="min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap">' . e($plain()) . '</span>' . (request()->isSecure() ? $copy : '')))->fontFamily(FontFamily::Mono)
             ->copyable(fn () => request()->isSecure())->copyableState($plain)->copyMessage('Copied')
             ->tooltip(fn () => request()->isSecure() ? 'Copy' : null)
@@ -139,6 +139,27 @@ trait BuildsCommands
     private function settingsUrl(string $anchor = 'settings'): string
     {
         return static::getUrl(['tab' => 'settings']) . ($anchor !== 'settings' ? '#' . $anchor : '');
+    }
+
+    private function button(string $name, string $label, string $url): Action
+    {
+        return Action::make($name)->label($label)->url($url)->button()->outlined()->size(Size::Small)->color('gray');
+    }
+
+    /** The restore guide as a link inside a sentence. */
+    private function guideLink(string $label = 'Restore guide', string $part = ''): string
+    {
+        return '<a class="underline" href="' . Messages::RESTORE_GUIDE . $part . '" target="_blank" rel="noopener noreferrer">' . e($label) . '</a>';
+    }
+
+    /** Where backups on this server are, even when the engine can't say. */
+    private function backupFolder(): string
+    {
+        $folder = $this->storage()['local_path'] ?? $this->storage()['default_local_path'] ?? null;
+        if (filled($folder)) { return $folder; }
+        $saved = $this->formValues()['local_path'] ?? '';
+        if ($saved !== '') { return $saved; }
+        return ($this->safePrivateRoot() ?? '/path/to/paymenter-backups-private') . '/backups';
     }
 
     private function link(string $name, string $label, string $url): Action
