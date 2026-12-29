@@ -64,7 +64,7 @@ try {
             $target = $document->getElementById($anchor);
             testCheck($target !== null, 'Repair link points to a hidden or missing target: ' . $anchor);
             if ($xpath->evaluate('boolean(ancestor::*[@id="cannot-start"])', $link)) {
-                $folders = $xpath->evaluate('boolean(.//textarea[contains(@id, "extra_docroots")])', $target);
+                $folders = $xpath->evaluate('boolean(descendant-or-self::textarea[@*="settings.extra_docroots"])', $target);
             }
         }
         testCheck(!$expectPublicFolders || $folders, 'Startup repair does not lead to the public web folders field');

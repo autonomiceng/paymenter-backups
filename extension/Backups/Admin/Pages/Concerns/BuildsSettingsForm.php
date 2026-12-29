@@ -180,7 +180,7 @@ trait BuildsSettingsForm
                     TextEntry::make('data_folder')->label($label('private_root'))->state(fn () => $this->dataFolder())
                         ->afterLabel($tip(Messages::DATA_FOLDER_LOCKED))->visible(fn () => $this->initialized()),
                     $lineList('job_lock_paths', 'Leave empty to use the lock files your cron jobs use. One full path per line.')->id('job-lock-paths'),
-                    $lineList('extra_docroots', $webFolders)->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
+                    $lineList('extra_docroots', $webFolders)->id('public-folder-paths')->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                 ])->description('Time limits, programs and folders')->collapsible()->collapsed(),
             ]),
                 // While something waits for Save, it says so and stays in view on this long form.

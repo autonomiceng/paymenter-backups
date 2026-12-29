@@ -29,7 +29,7 @@ trait BuildsReadiness
             'tools' => $this->checks()['tools'] ?? [],
             'unsupported_stores' => array_values(array_filter($this->checks()['stores'] ?? [], static fn ($store) => is_array($store) && ($store['supported'] ?? null) === false && ($store['kind'] ?? null) !== 'maintenance')),
             'env_path' => base_path('.env'),
-            'public_folders' => in_array('extra_docroots', $this->malformedKeys, true) ? 'public-folders' : ($this->initialized() ? 'advanced' : 'first-time-setup'),
+            'public_folders' => in_array('extra_docroots', $this->malformedKeys, true) ? 'public-folders' : ($this->initialized() ? 'public-folder-paths' : 'first-time-setup'),
             'data_folder' => $this->dataFolder(),
             'set_aside' => fn (string $record) => $this->terminalCommand('set-aside', $record),
             'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
