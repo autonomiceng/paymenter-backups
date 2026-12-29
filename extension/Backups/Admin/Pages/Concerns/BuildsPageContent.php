@@ -590,11 +590,12 @@ trait BuildsPageContent
             ['state' => $state, 'code' => $code] = ($this->configuration()['installation']['checks'][$key] ?? []) + ['state' => 'ready', 'code' => null];
             // The backup folder shows only when it needs something: Storage already names what is in it.
             if ($state === 'ready' && $key === 'local_storage') { continue; }
+            $fixHere = $state !== 'ready' && !$this->hasItem($this->setupGroups(), (string) $code);
             $tools = count($this->checks()['tools'] ?? []);
             $add(Messages::INSTALLATION_CHECKS[$key], match (true) { $state === 'ready' => 'OK', $code === 'observer-not-run' => 'Not running', $code === 'backup-folder-not-created' => 'Not created yet', default => 'Failed' },
                 $state === 'ready' ? 'success' : ($state === 'pending' || $code === 'observer-not-run' ? 'warning' : 'danger'),
-                $state === 'ready' ? match ($key) { 'tools' => $tools ? 'All ' . $tools . ' found' : null, 'private_state' => $this->safePrivateRoot(), default => 'Emails you when backups fail or are late' } : Codes::error($code),
-                $state !== 'ready' && !$this->hasItem($this->setupGroups(), (string) $code));
+                $state === 'ready' ? match ($key) { 'tools' => $tools ? 'All ' . $tools . ' found' : null, 'private_state' => $this->safePrivateRoot(), default => 'Emails you when backups fail or are late' } : ($fixHere ? Codes::error($code) : null),
+                $fixHere);
         }
         foreach ($this->checks()['stores'] ?? [] as $store) {
             if (!is_array($store) || ($store['kind'] ?? null) === 'maintenance') { continue; }

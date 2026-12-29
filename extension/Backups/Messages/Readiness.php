@@ -12,20 +12,25 @@ final class Readiness
      * only display data the page already holds: detected jobs and
      * stores, the crontab user, the data folder, the command that sets a record aside and the last cron check-in.
      *
-     * @return array{title: string, text: string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
+     * @return array{title: non-empty-string, text: non-empty-string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
      */
     public static function readinessItem(string $code, array $detail, array $context): array
     {
         $field = is_string($context['field'] ?? null) ? $context['field'] : null;
         $user = $context['crontab_user'] ?? null;
         $settings = static fn (string $label, string $target) => ['kind' => 'settings', 'label' => $label, 'target' => $target];
-        $item = static fn (string $title, string $text, array $fixes = [], ?array $action = null, string $tone = 'warning') => compact('title', 'text', 'fixes', 'action', 'tone');
+        $item = static function (string $title, ?string $text, array $fixes = [], ?array $action = null, string $tone = 'warning'): array {
+            // Even an empty error or a one-line notice from another engine version needs a heading and a next step.
+            $title = trim($title) ?: 'Backups couldn’t finish the check';
+            $text = $text ?: Codes::CHECK_TASK;
+            return compact('title', 'text', 'fixes', 'action', 'tone');
+        };
         // Engine names for the same conditions.
         $code = ['continuous-worker-present' => 'worker-continuous', 'job-command-unsupported' => 'job-unparseable', 'job-discovery-failed' => 'discovery-failed',
             'job-discovery-stale' => 'discovery-stale'][$code] ?? $code;
         if (in_array($code, ['private-root-invalid', 'private-root-unavailable'], true)
             && is_string($context['private_root_problem'] ?? null)) {
-            return $item('Fix the data folder', $context['private_root_problem'], [], $settings('Go to Data folder', 'first-time-setup'));
+            return $item($code === 'private-root-invalid' ? 'Invalid data folder' : 'Data folder unavailable', $context['private_root_problem'], [], $settings('Go to Data folder', 'first-time-setup'));
         }
         // A history record the engine can't use, named by its family and ID.
         if (is_string($record = $detail['record'] ?? null)) {
@@ -93,7 +98,25 @@ final class Readiness
             case 'job-lock-override-mismatch':
                 return $item('Lock files (override) don’t match', 'Compare the list under Advanced with the lock files the scheduler and queue jobs actually use.', [], $settings('Check lock files', 'job-lock-paths'));
             case 'tool-capability-unsupported':
-                return $item('A backup program lacks a required feature', Codes::error($code), [], $settings('Go to Programs', 'programs'));
+            case 'tool-path-invalid':
+            case 'tool-unavailable':
+                // The first failure also arrives as a settings error, with just the field name.
+                $tool = is_string($detail['tool'] ?? null) ? $detail['tool'] : $field;
+                $name = match ($tool) {
+                    'dump' => 'Database export program',
+                    'mysql' => 'Database client',
+                    default => Settings::LABELS[$tool][0] ?? 'Backup program',
+                };
+                $path = $detail['path'] ?? $context['tools'][$tool]['resolved'] ?? $context['tools'][$tool]['configured'] ?? null;
+                $needed = Codes::requiredProgram($tool);
+                $action = $settings('Go to Programs', 'programs');
+                return match ($code) {
+                    'tool-capability-unsupported' => $item($name . ' is incompatible', 'Enter the full path to ' . $needed . '.', [], $action),
+                    'tool-path-invalid' => $item($name . ' path is invalid', Codes::error($code), [], $action),
+                    default => $item($name . ' not found', is_string($path) && $path !== ''
+                        ? 'Check the path ' . $path . ' or clear it to detect the program automatically.'
+                        : 'Install ' . $needed . ' or enter its full path.', [], $action),
+                };
             case 'app-key-not-in-backup':
                 return $item('The app keys don’t match', 'Compare ' . ($context['env_path'] ?? 'Paymenter’s .env')
                     . ' with the running site. APP_KEY must match its current key and APP_PREVIOUS_KEYS its previous keys, separated by commas. Preserve the original keys.');
@@ -117,27 +140,26 @@ final class Readiness
             case 'no-concurrent-ddl-acknowledgement-required':
                 return $item('Confirm updates don\'t run during backups', 'A Paymenter update or migration during a backup can leave the copy unusable.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 's3-credentials-required':
-                return $item('Add your S3 access keys', 'Backups can\'t upload to S3 without keys.', [], $settings('Go to S3 settings', 's3'));
+                return $item('S3 access keys missing', 'Enter the access key ID and secret access key from your provider.', [], $settings('Go to S3 settings', 's3'));
             case 'remote-configuration-required':
-                return $item('Enter your S3 bucket', 'Backups can\'t upload to S3 without a bucket name.', [], $settings('Go to S3 settings', 's3'));
+                return $item('S3 bucket missing', 'Enter the name of the bucket that will hold your backups.', [], $settings('Go to S3 settings', 's3'));
             case 'plaintext-offsite-acknowledgement-required':
-                return $item('Confirm unencrypted uploads', 'Encryption is off, so backups in S3 won\'t be encrypted. Confirm this, or turn encryption on.', [], $settings('Go to S3 settings', 's3'));
+                return $item('Upload encryption is off', 'Turn on encryption or confirm you want to upload unencrypted backups.', [], $settings('Go to S3 settings', 's3'));
             case 'archive-key-required':
-                return $item('Create a recovery key', 'Backups in S3 are encrypted with a recovery key. Save settings with "Encrypt backups in S3" on to create one.', [], $settings('Go to S3 settings', 's3'));
+                return $item('Create a recovery key', 'Save settings with "Encrypt uploads" on.', [], $settings('Go to S3 settings', 's3'));
+            case 'archive-key-mismatch':
+                return $item('Recovery key mismatch', 'Compare the saved key and fingerprint with the original recovery key file.');
+            case 'archive-key-invalid':
+                return $item('Invalid recovery key record', 'Check the key and fingerprint on this server against the original recovery key file.');
             case 'archive-key-save-required':
                 return $item('Save your recovery key', ($context['uploads_wait_for_key'] ?? true) ? 'Uploads start after you do. Without this key, backups in S3 can\'t be restored if this server is lost.'
                     : 'Uploads use the old key until you save the new one and confirm.', [], ['kind' => 'recovery-key', 'label' => '', 'target' => null]);
             case 'archive-encryption-tool-missing':
+                return $item('GnuPG not found', 'Install GnuPG on the server or enter the full path to gpg.', [], $settings('Go to Programs', 'programs'));
             case 'archive-encryption-tool-unusable':
-                $path = $detail['path'] ?? ($context['tools']['gpg']['resolved'] ?? null) ?? ($context['tools']['gpg']['configured'] ?? null);
-                return $item('Install GnuPG', 'Backups use gpg with gpg-agent and gpgconf to encrypt uploads to S3' . (is_string($path) && $path !== '' ? '. It wasn\'t usable at ' . $path : ', and it wasn\'t found') . '. Install the complete gnupg package, or set its path under Programs.', [], $settings('Go to Programs', 'programs'));
-            case 'tool-unavailable':
-                $tool = is_string($detail['tool'] ?? null) ? $detail['tool'] : null;
-                $name = Settings::LABELS[$tool][0] ?? 'A required program';
-                $path = is_string($detail['path'] ?? null) && $detail['path'] !== '' ? $detail['path'] : null;
-                return $item($name . ' not found', ($path ? 'Nothing usable at ' . $path . '. ' : '') . 'Fix the path under Programs, or leave it empty to detect it.', [], $settings('Go to Programs', 'programs'));
+                return $item('GnuPG can’t encrypt uploads', 'Install the complete gnupg package, including gpg-agent and gpgconf.', [], $settings('Go to Programs', 'programs'));
             case 'gzip-busybox':
-                return $item('Install GNU gzip', Codes::error($code), [], $settings('Go to Programs', 'programs'));
+                return $item('BusyBox gzip is incompatible', 'Enter the full path to GNU gzip.', [], $settings('Go to Programs', 'programs'));
             case 'disk-reserve-exceeded':
                 return $item('Too little free disk space', 'Free space on the server until it exceeds the Keep free limit.', [], $settings('Check space limits', 'storage'));
             case 'archive-key-unavailable':
@@ -146,14 +168,13 @@ final class Readiness
             case 'document-roots-invalid':
                 return $item('Public web folders need correction', 'List every other public web folder, one full path per line.', [], $settings('Check public folders', $context['public_folders']));
             case 's3-tls-required':
+                return $item('S3 requires HTTPS', Codes::error($code), [], $settings('Go to S3 settings', 's3'));
             case 's3-endpoint-invalid':
                 return $item('Invalid S3 endpoint', Codes::error($code), [], $settings('Go to S3 settings', 's3'));
             case 's3-prefix-invalid':
                 return $item('Invalid folder in bucket', Codes::error($code), [], $settings('Go to S3 settings', 's3'));
             case 'schedule-overlaps-billing':
                 return $item('Full backups overlap billing', 'Choose a time outside the billing window.', [], $settings('Change schedule', 'schedule'));
-            case 'tool-path-invalid':
-                return $item('Invalid program path', Codes::error($code), [], $settings('Go to Programs', 'programs'));
             case 'storage-required':
                 return $item('No storage selected', Codes::error($code), [], $settings('Go to Settings', 'storage'));
             case 'billing-settings-unreadable':
@@ -161,17 +182,24 @@ final class Readiness
             case 'recovery-required':
             case 'maintenance-ownership-uncertain':
             case 'process-state-uncertain':
-                return $item('A full backup didn\'t finish cleanly', 'The site may still be in maintenance mode. As the site user, see what needs fixing (this changes nothing):',
+                $title = match ($code) {
+                    'maintenance-ownership-uncertain' => 'The site may still be in maintenance mode',
+                    'process-state-uncertain' => 'A backup process may still be running',
+                    default => 'A full backup didn’t finish cleanly',
+                };
+                return $item($title, ($code === 'recovery-required' ? 'The site may still be in maintenance mode. ' : '') . 'As the site user, check what needs fixing (this changes nothing):',
                     [['lead' => null, 'code' => 'paymenter_backups recover']], ['kind' => 'help', 'label' => 'Recovery steps', 'target' => 'command-line'], 'danger');
             case 'billing-window-protected':
                 return $item('Waiting for the billing run', Codes::error($code), [], null, 'info');
             case 'job-lock-busy':
+                return $item('Waiting for a scheduled job', 'Backups will try again next minute.', [], null, 'info');
             case 'busy':
                 return $item('Waiting for a running task', Codes::error($code), [], null, 'info');
             case 'schedule-field-invalid':
                 return $item('Invalid schedule', 'Check the days and times selected for backups.', [], $settings('Change schedule', 'schedule'));
             case 'config-invalid':
-                return $item('Invalid backup settings', 'Review the saved settings and correct any errors.', [], $settings('Go to Settings', 'settings'));
+                $label = isset(Settings::LABELS[$field]) ? Settings::name($field) : null;
+                return $item('Invalid backup settings', $label ? 'Check the saved value for “' . $label . '”.' : 'Check the saved values in Settings.', [], $settings('Go to Settings', 'settings'));
         }
         // Use the same cause and next step as Details. Never turn an unknown engine value into page text.
         [$reason, $next] = Codes::reasonAndNext($code);
@@ -182,7 +210,7 @@ final class Readiness
             'destination-unsafe', 'destination-inside-docroot', 'local-byte-budget-exceeded' => 'storage',
             default => $field ? 'settings' : null,
         };
-        return $item(rtrim($reason, '.'), $next ?? '', [], $target ? $settings(Messages::GO_TO_SETTINGS, $target) : null);
+        return $item(rtrim($reason, '.'), $next, [], $target ? $settings(Messages::GO_TO_SETTINGS, $target) : null);
     }
 
     /** Give each reason once, both before submission and if readiness changes while the dialog is open. */

@@ -254,8 +254,10 @@ class ClickReview(unittest.TestCase):
             self.assertEqual(problem['fixes'], [])
 
     def test_distinct_blockers_keep_their_own_reasons_and_fixes(self):
-        items = self.items(('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}))
-        self.assertEqual(len({item['title'] for item in items}), 2)
+        problems = [('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}), ('archive-key-mismatch', {}),
+                    ('tool-capability-unsupported', {'tool': 'dump'}), ('tool-capability-unsupported', {'tool': 'tar'})]
+        items = self.items(*problems)
+        self.assertEqual(len({item['title'] for item in items}), len(problems))
         self.assertTrue(all(item['title'] and item['text'] for item in items))
 
     def test_a_failed_configuration_read_still_explains_the_block(self):
