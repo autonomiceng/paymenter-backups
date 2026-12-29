@@ -78,7 +78,7 @@ trait BuildsHelp
                 'A new or changed schedule starts at its next time.',
                 'If a backup was missed in the last 8 days, one backup of that type runs once the cron job is back.',
                 'When both types are due together, the full backup runs and counts as the database backup too.',
-                'Full backups never start close to Paymenter\'s daily billing run.',
+                'Full backups never start close to the daily billing run.',
                 'If extension files change during a full backup, it tries again at the next full backup time.',
                 'After changing the bucket or folder, use Upload to S3 to restart an unfinished upload from its verified local copy. Completed copies stay in their original location, marked “old S3 folder” in history.',
                 'When the clocks change, a skipped time doesn\'t run that day and a repeated time runs once.',
@@ -92,7 +92,7 @@ trait BuildsHelp
                 Group::make([
                     $text(new HtmlString('<strong>Also for full backups:</strong>')),
                     $this->bullets(['Keep cache, sessions, queue and files in the database or on this server. Data in Redis isn\'t in the backup.',
-                        'Let nothing else write to Paymenter\'s database or files, such as a sync script or manual SQL.']),
+                        'Let nothing else write to the site’s database or files, such as a sync script or manual SQL.']),
                 ])->dense()->id('full-backups'),
                 Text::make('Copying needs HTTPS. Over HTTP, select the text to copy it.')->visible(fn () => !request()->isSecure()),
             ]),
@@ -112,7 +112,7 @@ trait BuildsHelp
                     ['Let new backups start, if you fixed the site by hand:', 'recover acknowledge --run BACKUP-ID'],
                 ]),
                 Text::make(fn () => 'BACKUP-ID is under Details of a backup. Installation ID: ' . ($this->overview()['installation_uuid'] ?? 'not created yet') . '.'),
-            ])->description('Works even when Paymenter won\'t start'),
+            ])->description('Works even when the site won’t start'),
         ];
     }
 

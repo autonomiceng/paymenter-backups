@@ -162,7 +162,7 @@ final class Messages
 
     public const WAIT_FOR = [
         'billing-window-protected' => 'After the daily billing run',
-        'billing-guard-stale' => 'When Paymenter\'s scheduler confirms the billing time',
+        'billing-guard-stale' => 'When the scheduler confirms the billing time',
         'job-lock-busy' => 'After the current job finishes',
         'busy' => 'After the current task finishes',
     ];

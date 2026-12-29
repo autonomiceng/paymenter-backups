@@ -40,7 +40,7 @@ trait BuildsPageContent
                 if (section) $dispatch('expand-section', { id: section.id })
                 $nextTick(() => requestAnimationFrame(() => {
                     const anchor = target.querySelector('header') || target
-                    anchor.scrollIntoView({ block: 'center' })
+                    anchor.scrollIntoView({ block: target.id === 'programs' ? 'start' : 'center' })
                 }))
             })
             JS;
@@ -116,6 +116,9 @@ trait BuildsPageContent
             }) + ['step' => $step];
         }
         if ($this->spaceFull()) { return $state('danger', 'Backup space is full'); }
+        if ($this->hasItem($this->setupGroups(), 'archive-key-mismatch')) {
+            return $state('warning', 'Recovery key mismatch', ['Check fingerprint', static::getUrl(['tab' => 'backups']) . '#compare-recovery-key']);
+        }
         if ($this->uploadProblem() !== null) { return $state('danger', 'Uploads to S3 failed'); }
         if ($this->storageTestState() === 'failed') { return $state('danger', $this->uploadsToS3() ? 'S3 can\'t be used' : 'Storage test failed'); }
         if (!$this->schedulerFresh()) { return $state('warning', 'Backups aren\'t running'); }
@@ -217,7 +220,8 @@ trait BuildsPageContent
             })
             ->schema(function () {
                 $items = $this->serverItems();
-                $rows = array_map(fn ($item) => $this->setupItem($item), $items);
+                $rows = array_map(fn ($item) => ($item['in_header'] ?? false)
+                    ? Sheet::contentRow(Text::make($item['text'])) : $this->setupItem($item), $items);
                 if (array_column($items, 'job')) { $rows[] = Sheet::contentRow(Text::make($this->jobGuide())); }
                 return $rows;
             })
@@ -261,12 +265,12 @@ trait BuildsPageContent
             }
         }
         if ($this->overview()['job_wait_overdue'] ?? false) {
-            $items[] = $this->issue('job-wait', 'Database backups have waited a day', 'A Paymenter scheduler or queue worker has held its lock file since then. Find the job that never finishes. Waiting backups then start by themselves.');
+            $items[] = $this->issue('job-wait', 'Database backups have waited a day', 'A scheduler or queue worker has held its lock file since then. Find the job that never finishes. Waiting backups then start by themselves.');
         }
         $coordination = $this->overview()['database_job_coordination'] ?? [];
         $locks = match ($coordination['state'] ?? null) {
             'unverified' => Codes::error($coordination['error'] ?? null),
-            'absent' => 'Database backups run without them and can overlap Paymenter\'s jobs.',
+            'absent' => 'Database backups run without them and can overlap scheduled jobs.',
             default => null,
         };
         if ($locks !== null) { $items[] = $this->issue('job-locks', 'Check the job locks', $locks); }
@@ -280,13 +284,15 @@ trait BuildsPageContent
     {
         $name = 'setup' . preg_replace('/[^A-Za-z0-9]/', '', ucwords($item['code'], '-'));
         $action = $item['action'];
-        return $this->issue($item['id'] ?? $item['code'], $item['title'], $item['text'], $item['fixes'], match ($action['kind'] ?? null) {
+        $row = $this->issue($item['id'] ?? $item['code'], $item['title'], $item['text'], $item['fixes'], match ($action['kind'] ?? null) {
             'settings' => [$this->button($name, $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))],
             'help' => [$this->button($name, $action['label'], static::getUrl(['tab' => 'help']) . '#' . ($action['target'] ?? 'help'))],
+            'guide' => [$this->button($name, $action['label'], Messages::RESTORE_GUIDE . '#' . $action['target'])->openUrlInNewTab()],
             'recovery-key' => [$this->showRecoveryKeyAction()],
             'storage-test' => [$this->testStorageAction()],
             default => [],
         });
+        return $item['code'] === 'archive-key-mismatch' ? $row->extraAttributes(['id' => 'compare-recovery-key'], merge: true) : $row;
     }
 
     /** One problem: what is wrong, what it means, the exact fix and its buttons. */
@@ -590,11 +596,15 @@ trait BuildsPageContent
             ['state' => $state, 'code' => $code] = ($this->configuration()['installation']['checks'][$key] ?? []) + ['state' => 'ready', 'code' => null];
             // The backup folder shows only when it needs something: Storage already names what is in it.
             if ($state === 'ready' && $key === 'local_storage') { continue; }
+            // The installation check excludes GnuPG. Delivery can still require a program repair.
+            if ($key === 'tools' && $this->setupHasAction('programs')) {
+                $add(Messages::INSTALLATION_CHECKS[$key], 'Failed', 'danger');
+                continue;
+            }
             $fixHere = $state !== 'ready' && !$this->hasItem($this->setupGroups(), (string) $code);
-            $tools = count($this->checks()['tools'] ?? []);
             $add(Messages::INSTALLATION_CHECKS[$key], match (true) { $state === 'ready' => 'OK', $code === 'observer-not-run' => 'Not running', $code === 'backup-folder-not-created' => 'Not created yet', default => 'Failed' },
                 $state === 'ready' ? 'success' : ($state === 'pending' || $code === 'observer-not-run' ? 'warning' : 'danger'),
-                $state === 'ready' ? match ($key) { 'tools' => $tools ? 'All ' . $tools . ' found' : null, 'private_state' => $this->safePrivateRoot(), default => 'Emails you when backups fail or are late' } : ($fixHere ? Codes::error($code) : null),
+                $state === 'ready' ? match ($key) { 'tools' => null, 'private_state' => $this->safePrivateRoot(), default => 'Emails you when backups fail or are late' } : ($fixHere ? Codes::error($code) : null),
                 $fixHere);
         }
         foreach ($this->checks()['stores'] ?? [] as $store) {

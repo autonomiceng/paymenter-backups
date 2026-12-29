@@ -56,7 +56,7 @@ final class Readiness
             'job-discovery-incomplete' => 'Job check incomplete',
             'job-discovery-unknown' => 'Jobs haven’t been checked yet',
             'discovery-stale' => 'The job check is out of date',
-            'scheduler-missing' => ($context['cron_fresh'] ?? false) ? 'Scheduler not identified' : 'Paymenter’s scheduler hasn’t checked in',
+            'scheduler-missing' => ($context['cron_fresh'] ?? false) ? 'Scheduler not identified' : 'The scheduler hasn’t checked in',
             default => null,
         };
         if ($jobTitle !== null) {
@@ -88,9 +88,9 @@ final class Readiness
             case 'installation-missing':
                 return $item('Save your settings', 'This creates the private data folder for backup history and saved keys.', [], $settings('Go to Settings', 'settings'), 'info');
             case 'billing-guard-stale':
-                return $item('Paymenter’s billing check is out of date', 'Full backups wait for the scheduler to record Paymenter’s billing time again. Check its last run and the Laravel log.');
+                return $item('The billing check is out of date', 'Check the scheduler’s last run and the Laravel log. Full backups wait until the scheduler records the billing time again.');
             case 'storage-untested':
-                return $item('Storage hasn’t been tested', 'A test must pass before you set or change the schedule.', [], ['kind' => 'storage-test', 'label' => '', 'target' => null], 'info');
+                return $item(($detail['stale'] ?? false) ? 'Storage settings changed since the last test' : 'Storage hasn’t been tested', 'A test must pass before you set or change the schedule.', [], ['kind' => 'storage-test', 'label' => '', 'target' => null], 'info');
             case 'job-lock-unsafe':
                 $lock = is_string($detail['lock'] ?? null) ? $detail['lock'] : null;
                 return $item('A lock file is missing or unsafe', 'Use a regular file owned by ' . ($user ?: 'the site user') . ' with permissions 0600. Do not use a symbolic link.',
@@ -112,7 +112,7 @@ final class Readiness
                 $action = $settings('Go to Programs', 'programs');
                 return match ($code) {
                     'tool-capability-unsupported' => $item($name . ' is incompatible', 'Enter the full path to ' . $needed . '.', [], $action),
-                    'tool-path-invalid' => $item($name . ' path is invalid', Codes::error($code), [], $action),
+                    'tool-path-invalid' => $item($name . ' path is invalid', 'Enter the full path to ' . $needed . ' or clear the field for automatic detection.', [], $action),
                     default => $item($name . ' not found', is_string($path) && $path !== ''
                         ? 'Check the path ' . $path . ' or clear it to detect the program automatically.'
                         : 'Install ' . $needed . ' or enter its full path.', [], $action),
@@ -126,7 +126,7 @@ final class Readiness
                 $named = $drivers === ['redis'] ? 'Redis' : ($drivers ? implode(', ', $drivers) : 'the outside service');
                 $kinds = array_values(array_unique(array_filter(array_map(static fn ($store) => strtolower(Messages::STORES[$store['kind'] ?? ''] ?? ''), $stores))));
                 $last = array_pop($kinds);
-                $moved = $last === null ? 'Paymenter\'s data' : 'the ' . ($kinds ? implode(', ', $kinds) . ' and ' : '') . $last;
+                $moved = $last === null ? 'the site’s data' : 'the ' . ($kinds ? implode(', ', $kinds) . ' and ' : '') . $last;
                 $lines = [];
                 foreach ($stores as $store) {
                     if (is_string($store['env'] ?? null) && is_string($store['suggest'] ?? null)) { $lines[] = $store['env'] . '=' . $store['suggest']; }
@@ -134,11 +134,11 @@ final class Readiness
                 $fixes = array_map(static fn ($line, $index) => ['lead' => $index === 0 ? 'Plan the data migration first. Check these settings in ' . ($context['env_path'] ?? '.env') . ' against the running configuration.' . (in_array('session', array_column($stores, 'kind'), true) ? ' Changing session storage signs users out.' : '') : null, 'code' => $line], $lines, array_keys($lines));
                 return $item('Backups can’t copy ' . $moved . ' in ' . $named, 'Full backups need this data on the server or in the database.', $fixes);
             case 'maintenance-driver-unsupported':
-                return $item('Use file-based maintenance mode', 'Full backups show Paymenter\'s maintenance page and need it stored as a file.', [['lead' => 'Check this setting in ' . ($context['env_path'] ?? '.env') . ':', 'code' => 'APP_MAINTENANCE_DRIVER=file']]);
+                return $item('Use file-based maintenance mode', 'Full backups need the maintenance page stored as a file.', [['lead' => 'Check this setting in ' . ($context['env_path'] ?? '.env') . ':', 'code' => 'APP_MAINTENANCE_DRIVER=file']]);
             case 'full-host-assumptions-acknowledgement-required':
-                return $item('Confirm nothing else writes to Paymenter', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'before-backups-run'));
+                return $item('Check what else writes to the site', 'Cron jobs and workers are paused during a full backup. Other programs aren\'t.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 'no-concurrent-ddl-acknowledgement-required':
-                return $item('Confirm updates don\'t run during backups', 'A Paymenter update or migration during a backup can leave the copy unusable.', [], $settings('Confirm in Settings', 'before-backups-run'));
+                return $item('Confirm updates don\'t run during backups', 'An update or database migration during a backup can leave the copy unusable.', [], $settings('Confirm in Settings', 'before-backups-run'));
             case 's3-credentials-required':
                 return $item('S3 access keys missing', 'Enter the access key ID and secret access key from your provider.', [], $settings('Go to S3 settings', 's3'));
             case 'remote-configuration-required':
@@ -148,16 +148,25 @@ final class Readiness
             case 'archive-key-required':
                 return $item('Create a recovery key', 'Save settings with "Encrypt uploads" on.', [], $settings('Go to S3 settings', 's3'));
             case 'archive-key-mismatch':
-                return $item('Recovery key mismatch', 'Compare the saved key and fingerprint with the original recovery key file.');
             case 'archive-key-invalid':
-                return $item('Invalid recovery key record', 'Check the key and fingerprint on this server against the original recovery key file.');
+                $short = $context['key_short'] ?? null;
+                $find = is_string($short) && preg_match('/^[a-f0-9]{16}$/D', $short)
+                    ? 'Find the original recovery key file whose fingerprint starts with ' . $short . '.'
+                    : 'Find the original recovery key file saved outside this server.';
+                return $item($code === 'archive-key-mismatch' ? 'The saved key failed its fingerprint check' : 'Invalid recovery key record',
+                    $find . ' The server owner can check it by restoring a separate copy.', [],
+                    ['kind' => 'guide', 'label' => 'Recovery steps', 'target' => 'recovery-key-mismatch']);
             case 'archive-key-save-required':
                 return $item('Save your recovery key', ($context['uploads_wait_for_key'] ?? true) ? 'Uploads start after you do. Without this key, backups in S3 can\'t be restored if this server is lost.'
                     : 'Uploads use the old key until you save the new one and confirm.', [], ['kind' => 'recovery-key', 'label' => '', 'target' => null]);
             case 'archive-encryption-tool-missing':
-                return $item('GnuPG not found', 'Install GnuPG on the server or enter the full path to gpg.', [], $settings('Go to Programs', 'programs'));
             case 'archive-encryption-tool-unusable':
-                return $item('GnuPG can’t encrypt uploads', 'Install the complete gnupg package, including gpg-agent and gpgconf.', [], $settings('Go to Programs', 'programs'));
+                $path = $context['tools']['gpg']['configured'] ?? null;
+                $fix = is_string($path) && $path !== ''
+                    ? 'Replace ' . $path . ' with the full path to gpg or clear the field for automatic detection. GnuPG needs gpg-agent and gpgconf.'
+                    : 'Install the complete gnupg package on the server, including gpg-agent and gpgconf.';
+                return $item($code === 'archive-encryption-tool-missing' ? 'GnuPG not found' : 'GnuPG can’t encrypt uploads',
+                    $fix, [], $settings('Go to Programs', 'programs'));
             case 'gzip-busybox':
                 return $item('BusyBox gzip is incompatible', 'Enter the full path to GNU gzip.', [], $settings('Go to Programs', 'programs'));
             case 'disk-reserve-exceeded':
@@ -178,7 +187,7 @@ final class Readiness
             case 'storage-required':
                 return $item('No storage selected', Codes::error($code), [], $settings('Go to Settings', 'storage'));
             case 'billing-settings-unreadable':
-                return $item('Set Paymenter\'s billing time', 'Backups avoid Paymenter\'s daily billing run and need its time. Save "Cron Job Time" in Paymenter\'s settings.');
+                return $item('Set the billing time', 'Full backups avoid the daily billing run. Save "Cron Job Time" in Paymenter\'s settings.');
             case 'recovery-required':
             case 'maintenance-ownership-uncertain':
             case 'process-state-uncertain':

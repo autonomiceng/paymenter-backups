@@ -75,7 +75,7 @@ trait BuildsHistoryTable
                 'pending' => $schedulerFresh ? ($running ? 'Starts after the running backup.' : 'Starts within a minute.') : $this->schedulerWaitLine(),
                 'deferred' => $schedulerFresh ? Codes::error($request['error']) : $this->schedulerWaitLine(),
                 'launching' => 'Starting.', 'running' => 'Running.',
-                'expired' => 'Expired: Paymenter\'s scheduler didn\'t run in time.',
+                'expired' => 'Expired because the scheduler didn’t run in time.',
                 default => Codes::error($request['error']),
             };
             $rows[] = ['__key' => 'request-' . $request['request_id'], 'kind' => 'request', 'request_id' => $request['request_id'],

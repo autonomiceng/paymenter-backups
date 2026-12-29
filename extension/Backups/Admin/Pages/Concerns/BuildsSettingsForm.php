@@ -169,12 +169,12 @@ trait BuildsSettingsForm
                 $section('Advanced', 'advanced', [
                     $subhead('Time limits'),
                     $integer('capture_timeout', 'seconds')->afterLabel($tip('Limits the database export, extension checks and file copy while cron jobs are paused.')),
-                    $integer('lock_timeout', 'seconds', 'If a Paymenter cron job is running, wait this long before trying again next minute.'),
-                    $integer('billing_margin_seconds', 'seconds', 'Extra time kept clear before and after Paymenter\'s daily billing run.'),
+                    $integer('lock_timeout', 'seconds', 'If a cron job is running, wait this long before trying again next minute.'),
+                    $integer('billing_margin_seconds', 'seconds', 'Extra time kept clear before and after the daily billing run.'),
                     $integer('request_max_age', 'seconds', 'Tasks that haven\'t started after this long are dropped.'),
                     $integer('s3_timeout', 'seconds', 'Per request.'),
                     $integer('s3_retries', 'attempts', 'Per request, including the first.'),
-                    Group::make([$subhead('Programs'), Text::make('Leave empty to use the path shown.')])->dense()->id('programs'),
+                    Group::make([$subhead('Programs'), Text::make('Leave empty to use the path shown.')])->dense()->id('programs')->extraAttributes(['style' => 'scroll-margin-top: 6rem']),
                     ...array_map($tool, ['python', 'php', 'dump', 'mysql', 'tar', 'gzip', 'gpg']),
                     $subhead('Folders'),
                     TextEntry::make('data_folder')->label($label('private_root'))->state(fn () => $this->dataFolder())

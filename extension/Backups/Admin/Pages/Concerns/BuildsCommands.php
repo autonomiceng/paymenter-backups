@@ -79,7 +79,7 @@ trait BuildsCommands
     private function billingSentence(): ?string
     {
         $window = $this->billingWindow();
-        return $window ? 'Paymenter bills daily at ' . $window['time'] . ' ' . $window['timezone'] . '. Full backups won\'t start between ' . $window['start'] . ' and ' . $window['end'] . '.' : null;
+        return $window ? 'Daily billing runs at ' . $window['time'] . ' ' . $window['timezone'] . '. Full backups won\'t start between ' . $window['start'] . ' and ' . $window['end'] . '.' : null;
     }
 
     /** One command in a box: exact escaped text that wraps in the box, copyable over HTTPS with click, Enter or Space, which the Copy word says. */
