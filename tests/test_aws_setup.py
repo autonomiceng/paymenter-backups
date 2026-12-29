@@ -17,6 +17,13 @@ import json, os, pathlib, sys
 store = pathlib.Path(os.environ['FAKE_AWS'])
 account = json.loads(store.read_text())
 service, call, *words = sys.argv[1:]
+profile = account.get('profiles', {}).get(os.environ.get('AWS_PROFILE', 'default'), {})
+if (service, call) == ('configure', 'get'):
+    assert words == ['region']
+    if 'region' not in profile:
+        sys.exit(1)
+    print(profile['region'])
+    sys.exit(0)
 if (service, call) == ('iam', 'wait'):
     call += ' ' + words.pop(0)
 options = dict(zip(words[::2], words[1::2]))
@@ -27,8 +34,12 @@ found = account['buckets' if service == 's3api' else 'users'].get(name)
 
 def refuse(code):
     operation = ''.join(part.title() for part in call.split('-'))
+    error_format = os.environ.get('AWS_CLI_ERROR_FORMAT', profile.get('cli_error_format'))
+    if error_format == 'json':
+        sys.exit(json.dumps({'Code': code, 'Operation': operation, 'Message': 'Fixture refusal'}))
     lead = 'aws: [ERROR]: ' if account.get('cli_error_prefix') else '\n'
-    sys.exit(lead + 'An error occurred (' + code + ') when calling the ' + operation + ' operation: Fixture refusal')
+    retry = ' (reached max retries: 0)' if account.get('retry_note') else ''
+    sys.exit(f'{lead}An error occurred ({code}) when calling the {operation} operation{retry}: Fixture refusal')
 
 if call in account.get('refused', []): refuse('403' if call == 'head-bucket' else 'AccessDenied')
 if call == 'get-user' and 'get_user_error' in account:
@@ -39,6 +50,7 @@ elif found is None:
     refuse('404' if call == 'head-bucket' else 'NoSuchEntity')
 if call == 'create-bucket':
     region = os.environ['AWS_REGION']
+    assert os.environ.get('AWS_DEFAULT_REGION', region) == region
     if options.pop('--create-bucket-configuration', None) != (None if region == 'us-east-1' else 'LocationConstraint=' + region):
         refuse('IllegalLocationConstraintException')
     account['buckets'][name] = {'region': region}
@@ -62,8 +74,16 @@ elif call == 'list-access-keys':
     print(found['keys'])
 elif call == 'create-access-key':
     assert query == 'AccessKey.[AccessKeyId,SecretAccessKey]'
-    found['keys'] += 1
-    print('FAKE-KEY-ID\tFAKE+SECRET/KEY')
+    failure = account.get('key_failure')
+    attempts = int(os.environ.get('AWS_MAX_ATTEMPTS', '3'))
+    if failure == 'lost response':
+        found['keys'] += min(attempts, 2)
+        store.write_text(json.dumps(account))
+        if attempts == 1:
+            sys.exit('Read timeout while creating key')
+    else:
+        found['keys'] += 1
+    print('FAKE-KEY-ID\tNone' if failure == 'empty secret' else 'FAKE-KEY-ID\tFAKE+SECRET/KEY')
 elif call not in ('get-user', 'wait user-exists'):
     refuse('unexpected ' + call)
 if options: refuse('unexpected ' + ' '.join(options))
@@ -86,8 +106,10 @@ class AwsSetupTests(unittest.TestCase):
 
     def account(self): return json.loads(self.store.read_text())
 
-    def paste(self, script=SCRIPT.replace('INSTALLATION_ID', ID, 1), region='us-west-2'):
-        environment = {'PATH': str(self.base) + ':/usr/bin:/bin', 'FAKE_AWS': str(self.store), 'AWS_REGION': region}
+    def paste(self, script=SCRIPT.replace('INSTALLATION_ID', ID, 1), region='us-west-2', **aws_environment):
+        environment = {'PATH': str(self.base) + ':/usr/bin:/bin', 'FAKE_AWS': str(self.store), **aws_environment}
+        if region is not None:
+            environment['AWS_REGION'] = region
         return subprocess.run(['bash'], input=script, env=environment, capture_output=True, text=True, timeout=60)
 
     def test_a_paste_makes_a_private_bucket_and_a_key_for_this_installation_only(self):
@@ -159,6 +181,47 @@ class AwsSetupTests(unittest.TestCase):
                 self.assertEqual(result.stderr.strip(), diagnostic)
                 self.assertEqual(self.account()['users'], {})
                 self.assertNotIn('FAKE+SECRET/KEY', result.stdout)
+
+    def test_an_unconfirmed_key_create_stops_after_one_attempt_and_explains_recovery(self):
+        for failure, keys in (('lost response', 1), ('empty secret', 1), ('denied', 0)):
+            with self.subTest(failure=failure):
+                refused = ['create-access-key'] if failure == 'denied' else []
+                self.write({'buckets': {}, 'users': {}, 'key_failure': failure, 'refused': refused})
+                result = self.paste(AWS_MAX_ATTEMPTS='4')
+                self.assertEqual(self.account()['users'][NAME]['keys'], keys)
+                self.assertNotEqual(result.returncode, 0)
+                if failure == 'lost response':
+                    self.assertIn('Read timeout while creating key', result.stderr)
+                self.assertIn('IAM > Users > ' + NAME, result.stderr)
+                self.assertRegex(result.stderr, r'(?is)key created just now.*delete it before.*paste')
+                self.assertNotIn('Fix the error above, then paste this again', result.stdout + result.stderr)
+                self.assertNotIn('FAKE-KEY-ID', result.stdout + result.stderr)
+                self.assertNotIn('FAKE+SECRET/KEY', result.stdout + result.stderr)
+
+    def test_lookup_errors_use_a_known_format_and_accept_a_retry_note(self):
+        for settings in ({}, {'AWS_CLI_ERROR_FORMAT': 'json'}):
+            with self.subTest(settings=settings):
+                self.write({'buckets': {}, 'users': {}, 'retry_note': True,
+                            'profiles': {'backup': {'cli_error_format': 'json'}}})
+                result = self.paste(AWS_PROFILE='backup', **settings)
+                self.assertEqual((result.returncode, result.stderr), (0, ''))
+                self.assertEqual(self.account()['users'][NAME]['keys'], 1)
+
+    def test_region_uses_environment_then_the_selected_profile_then_the_default(self):
+        for region, default, profile, expected in (
+            ('eu-west-1', 'us-west-2', 'eu-central-1', 'eu-west-1'),
+            (None, 'us-west-2', 'eu-central-1', 'us-west-2'),
+            (None, None, 'eu-central-1', 'eu-central-1'),
+            (None, None, None, 'us-east-1'),
+        ):
+            with self.subTest(region=region, default=default, profile=profile):
+                self.write({'buckets': {}, 'users': {}, 'profiles': {
+                    'default': {'region': 'ap-southeast-1'}, 'backup': {'region': profile} if profile else {},
+                }})
+                settings = {'AWS_DEFAULT_REGION': default} if default else {}
+                result = self.paste(region=region, AWS_PROFILE='backup', **settings)
+                self.assertEqual((result.returncode, result.stderr), (0, ''))
+                self.assertEqual(self.account()['buckets'][NAME]['region'], expected)
 
     def test_without_an_installation_id_nothing_is_made(self):
         result = self.paste(SCRIPT)
