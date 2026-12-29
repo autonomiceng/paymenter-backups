@@ -118,7 +118,7 @@ final class ObserveCommand extends Command
             return self::SUCCESS;
         } catch (\Throwable $error) {
             // Neither transport errors nor engine stderr belong in public logs.
-            $this->error('Backup incident check failed. Check private storage access and Paymenter system mail settings, then run backups:observe again.');
+            $this->error('Backup incident check failed. Check private storage access and outgoing email settings, then run backups:observe again.');
             return self::FAILURE;
         } finally {
             if (is_resource($lock)) { fclose($lock); }

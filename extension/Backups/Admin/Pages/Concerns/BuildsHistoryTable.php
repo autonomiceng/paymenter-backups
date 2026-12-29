@@ -39,9 +39,10 @@ trait BuildsHistoryTable
         return $scheduled;
     }
 
-    /** The newest finished backup broke. A running one doesn't hide it. */
-    private function lastFailedBackup(): ?array
+    /** When a higher priority problem takes the header, the failure and its repair stay on the history row. */
+    private function failureInHeader(): ?array
     {
+        if (!($this->configuration()['available'] ?? false) || ($this->overview()['unreadable'] ?? [])) { return null; }
         $last = null;
         foreach ($this->overview()['runs'] as $run) {
             if (in_array($run['status'], ['deleted', 'running'], true)) { continue; }
@@ -210,8 +211,8 @@ trait BuildsHistoryTable
             ->records(function (int|string $page, int|string $recordsPerPage, ?string $search, ?string $sortColumn = null, ?string $sortDirection = null) {
                 $result = $this->historyPage(max(1, (int) $page), max(1, (int) $recordsPerPage), $search, $sortDirection === 'asc');
                 // A failure explained above the list is still searchable. Keep separate task errors on the row.
-                $failed = $this->lastFailedBackup();
-                if (($failed['status'] ?? null) !== 'failed' || ($this->overview()['unreadable'] ?? []) || !($this->configuration()['available'] ?? false)) { return $result; }
+                $failed = $this->failureInHeader();
+                if (($failed['status'] ?? null) !== 'failed') { return $result; }
                 return $result->through(static function ($row) use ($failed) {
                     if (($row['run_id'] ?? null) === $failed['run_id'] && !$row['failed_task'] && !$row['cancel_request']) { $row['detail'] = null; }
                     return $row;

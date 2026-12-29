@@ -186,8 +186,6 @@ final class Readiness
                 return $item('Full backups overlap billing', 'Choose a time outside the billing window.', [], $settings('Change schedule', 'schedule'));
             case 'storage-required':
                 return $item('No storage selected', Codes::error($code), [], $settings('Go to Settings', 'storage'));
-            case 'billing-settings-unreadable':
-                return $item('Set the billing time', 'Full backups avoid the daily billing run. Save "Cron Job Time" in Paymenter\'s settings.');
             case 'recovery-required':
             case 'maintenance-ownership-uncertain':
             case 'process-state-uncertain':

@@ -283,6 +283,13 @@ class ClickReview(unittest.TestCase):
         self.assertTrue(self.page('blocked', overview=overview))
         self.assertEqual(self.page('attention', overview=overview), 1)
 
+    def test_a_paused_page_keeps_the_failed_backup_repair_on_its_row(self):
+        failed = dict(run_id='failed', remote='none', status='failed', error='database-changed-during-capture', created_at=1)
+        unreadable = {'unreadable': [dict(id='broken', family='runs', code='state-unreadable')]}
+        self.assertEqual(self.page('attention', runs=[failed]), self.page('attention') + 1)
+        self.assertEqual(self.page('attention', runs=[failed], overview=unreadable),
+                         self.page('attention', overview=unreadable))
+
     def test_full_backup_space_is_shown_once(self):
         full = [{'code': 'local-byte-budget-exceeded', 'detail': {}, 'field': None}]
         def attention(state, items):
