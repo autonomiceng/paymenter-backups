@@ -59,7 +59,7 @@ trait BuildsSettingsForm
             ->rules(['array'])->nestedRecursiveRules(['in:0,1,2,3,4,5,6'])
             ->validationMessages(['required' => 'Choose at least one day.'])
             ->visibleJs("\$get('{$schedule}') === 'weekly'");
-        $tool = fn (string $key) => $path($key)->belowContent(fn () => $this->toolHelp($key));
+        $tool = fn (string $key) => $path($key)->id('program-' . $key)->belowContent(fn () => $this->toolHelp($key));
         $select = static fn (string $key) => Select::make($key)->label($label($key))->hiddenLabel()->options(Settings::SELECTS[$key])->required()->selectablePlaceholder(false);
         // Several inputs that make one setting: one label, one frame, one help line.
         $one = static fn (string $name, array $fields, array $columns) => FusedGroup::make($fields)->label($name)->columns($columns);
@@ -174,13 +174,13 @@ trait BuildsSettingsForm
                     $integer('request_max_age', 'seconds', 'Tasks that haven\'t started after this long are dropped.'),
                     $integer('s3_timeout', 'seconds', 'Per request.'),
                     $integer('s3_retries', 'attempts', 'Per request, including the first.'),
-                    Group::make([$subhead('Programs'), Text::make('Leave empty to use the path shown.')])->dense(),
+                    Group::make([$subhead('Programs'), Text::make('Leave empty to use the path shown.')])->dense()->id('programs'),
                     ...array_map($tool, ['python', 'php', 'dump', 'mysql', 'tar', 'gzip', 'gpg']),
                     $subhead('Folders'),
                     TextEntry::make('data_folder')->label($label('private_root'))->state(fn () => $this->dataFolder())
                         ->afterLabel($tip(Messages::DATA_FOLDER_LOCKED))->visible(fn () => $this->initialized()),
-                    $lineList('job_lock_paths', 'Leave empty to use the lock files your cron jobs use. One full path per line.'),
-                    $lineList('extra_docroots', $webFolders)->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
+                    $lineList('job_lock_paths', 'Leave empty to use the lock files your cron jobs use. One full path per line.')->id('job-lock-paths'),
+                    $lineList('extra_docroots', $webFolders)->id('public-folder-paths')->visible(fn () => $this->initialized() && !in_array('extra_docroots', $this->malformedKeys, true)),
                 ])->description('Time limits, programs and folders')->collapsible()->collapsed(),
             ]),
                 // While something waits for Save, it says so and stays in view on this long form.
@@ -201,6 +201,8 @@ trait BuildsSettingsForm
     private function recoveryKeyRow(): Component
     {
         return TextEntry::make('recovery_key')->label('Recovery key')->inlineLabel()
+            // A same-tab fragment jump must also clear the fixed navigation bar.
+            ->extraEntryWrapperAttributes(['id' => 'recovery-key', 'style' => 'scroll-margin-top: 8rem'])
             ->state(fn () => $this->keyState() === 'active' ? $this->keyInfo()['short'] : 'Not saved yet')
             ->fontFamily(fn () => $this->keyState() === 'active' ? FontFamily::Mono : null)->color(fn () => $this->keyState() === 'active' ? null : 'warning')
             ->belowContent(fn () => [Group::make([Text::make($this->recoveryKeySentence()),

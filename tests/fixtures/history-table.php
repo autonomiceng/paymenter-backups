@@ -65,12 +65,13 @@ namespace {
         use \Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns\BuildsRestoreSteps;
         private const KINDS = ['full-quiesced' => 'full', 'database-online' => 'database'];
         private function s3Unreachable(): bool { return $this->fixture['s3_unreachable'] ?? false; }
+        private function readinessContext(): array { return $this->fixture['context'] ?? []; }
         private function checks(): array { return []; }
         private const ACTIVE = ['pending', 'deferred', 'launching', 'running'];
         public bool $showDeleted = false;
         public array $fixture;
         private function overview(): array { return $this->fixture; }
-        private function configuration(): array { return []; }
+        private function configuration(): array { return $this->fixture['configuration'] ?? []; }
         private function skippedRuns(): array { return $this->fixture['skipped'] ?? []; }
         // The codes that Setup shows.
         private function setupGroups(): array { return $this->fixture['setup'] ?? []; }
@@ -109,6 +110,9 @@ namespace {
     $plain = array_map(static fn ($row) => array_map(static fn ($value) => $value instanceof \Illuminate\Contracts\Support\Htmlable ? $value->toHtml() : $value, $row), $result->items);
     $output = ['items' => $plain, 'classes' => array_map($table->options['recordClasses'][0], $result->items)];
     $record = array_values(array_filter($result->items, static fn ($row) => $row['__key'] === $input['details']))[0];
+    foreach ($table->options['recordActions'][0] as $action) {
+        if ($action->args[0] === 'retryUpload') { $output['retryVisible'] = $action->options['visible'][0]($record); }
+    }
     foreach (['details' => fn () => $this->detailsRows($record), 'steps' => fn () => $this->restoreSteps($record['run'])] as $key => $build) {
         $entries = $texts = [];
         read($build->call($page), $entries, $texts);

@@ -51,6 +51,24 @@ try {
     function testCheck(bool $condition, string $message): void {
         if (!$condition) { throw new RuntimeException($message); }
     }
+    /** Hidden form sections are absent from the rendered page. Check each link against that same render. */
+    function checkRepairLinks(string $html, bool $expectPublicFolders = false): void {
+        $document = new DOMDocument;
+        $document->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($document);
+        $folders = false;
+        foreach ($document->getElementsByTagName('a') as $link) {
+            $href = $link->getAttribute('href');
+            $anchor = parse_url($href, PHP_URL_FRAGMENT);
+            if (!$anchor || (!str_starts_with($href, '#') && !str_contains($href, '?tab='))) { continue; }
+            $target = $document->getElementById($anchor);
+            testCheck($target !== null, 'Repair link points to a hidden or missing target: ' . $anchor);
+            if ($xpath->evaluate('boolean(ancestor::*[@id="cannot-start"])', $link)) {
+                $folders = $xpath->evaluate('boolean(descendant-or-self::textarea[@*="settings.extra_docroots"])', $target);
+            }
+        }
+        testCheck(!$expectPublicFolders || $folders, 'Startup repair does not lead to the public web folders field');
+    }
     $selected = $argv[2] ?? 'all';
     testCheck(in_array($selected, ['all', 'permission', 'validation', 'recovery_key', 'cron_fallback', 'root', 'baseline', 'repair', 'download', 'download_anchor', 'delete_gate', 'modals', 'field_help', 'presentation', 'render_performance', 'first_use'], true), 'Unknown test phase');
     function testPhase(string $name): bool {
@@ -164,6 +182,8 @@ try {
         testCheck(Paymenter\Extensions\Others\Backups\SettingsWriter::snapshot($record) === $freshNativeRows
             && !file_exists($freshRoot) && !file_exists($freshRoot . '-forged'), 'Native lifecycle Save initialized fresh private storage or changed settings');
         testCheck(mkdir($freshRoot, 0700), 'Could not create empty first-use fixture folder');
+        $record->settings()->where('key', 'extra_docroots')->update(['value' => json_encode([$work . '/missing-web-folder'])]);
+        checkRepairLinks(Livewire\Livewire::test($class)->html(), true);
         $record->settings()->where('key', 'extra_docroots')->update(['value' => 'invalid-json']);
         $repairRoot = $freshRoot . '-replacement';
         $brokenRows = rowValues($record);
@@ -356,6 +376,9 @@ try {
             && str_contains($item['body'] ?? '', Paymenter\Extensions\Others\Backups\Settings::LABELS['retention_keep_full'][0])) !== [],
             'Repair silently replaced the saved value without warning about its field');
         $record->settings()->where('key', 'retention_keep_full')->update(['value' => $initialRows['retention_keep_full']]);
+        // A missing folder leaves the saved list readable and editable under Advanced.
+        $record->settings()->where('key', 'extra_docroots')->update(['value' => json_encode([$work . '/missing-web-folder'])]);
+        checkRepairLinks(Livewire\Livewire::test($class)->html(), true);
         // Ordinary Save cannot default the public-directory guard; repair requires
         // an explicit complete replacement and confirmation on Backups settings.
         foreach (['', 'null', 'false', '0', '{}', '{"0":"/tmp"}', '"/tmp"', 'invalid-json'] as $invalidRoots) {
@@ -367,6 +390,7 @@ try {
                 testCheck($error->getMessage() === 'document-roots-invalid', 'Malformed public-directory guard gave a misleading startup error');
             }
         }
+        checkRepairLinks(Livewire\Livewire::test($class)->html(), true);
         $page = submitSettings($class, []);
         testCheck($page->instance()->getErrorBag()->has('settings.confirm_public_directories')
             || $page->instance()->getErrorBag()->has('settings.extra_docroots'), 'Malformed public-directory guard did not require confirmation');
@@ -619,6 +643,7 @@ PHP;
         // Help is inline text, and Help sections carry ids that setup items link to.
         $page = Livewire\Livewire::test($class);
         $html = $page->html();
+        checkRepairLinks($html);
         testCheck(!str_contains($html, "mountAction('cronLockHelp'") && !str_contains($html, 'Help for '), 'A field still opens a help dialog');
         foreach (['storage', 'before-backups-run', 'advanced', 'how-backups-run', 'full-backups', 'restoring', 'command-line'] as $anchor) {
             testCheck(str_contains($html, 'id="' . $anchor . '"'), 'Deep-link target missing: ' . $anchor);

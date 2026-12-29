@@ -10,6 +10,7 @@ final class Messages
     public const STORAGE_TEST = ['passed' => ['Passed', 'success'], 'failed' => ['Failed', 'danger'], 'waiting' => ['Queued', 'info'],
         'stale' => ['Settings changed since', 'warning'], 'none' => ['Not tested yet', 'gray']];
     /** The restore guide on the web: the copy on this server is lost with it. */
+    public const JOB_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/INSTALL.md#scheduler-and-job-locks';
     public const RESTORE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md';
 
     public const STORAGE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/STORAGE.md';
@@ -46,7 +47,7 @@ final class Messages
     {
         $url = htmlspecialchars($url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         return new \Illuminate\Support\HtmlString(
-            'Waits for the cron job. <a class="underline" href="' . $url . '">See the fix</a>'
+            'Waits for the scheduler. <a class="underline" href="' . $url . '">See the fix</a>'
         );
     }
 
@@ -161,8 +162,8 @@ final class Messages
 
     public const WAIT_FOR = [
         'billing-window-protected' => 'After the daily billing run',
-        'billing-guard-stale' => 'When Paymenter\'s cron job confirms the billing time',
-        'job-lock-busy' => 'After the current cron job finishes',
+        'billing-guard-stale' => 'When Paymenter\'s scheduler confirms the billing time',
+        'job-lock-busy' => 'After the current job finishes',
         'busy' => 'After the current task finishes',
     ];
 

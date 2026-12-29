@@ -17,6 +17,12 @@ use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 
 trait BuildsHelp
 {
+    private function jobGuide(): HtmlString
+    {
+        return new HtmlString('For full backups, run one scheduler every minute (Artisan schedule:run) and only workers that finish between runs, each directly under an exclusive flock lock. '
+            . '<a class="underline" href="' . Messages::JOB_GUIDE . '" target="_blank" rel="noopener noreferrer">Scheduler and worker guide</a>');
+    }
+
     /** What to keep today, then how to restore, then reference sections that stay closed. */
     private function helpSections(): array
     {
@@ -27,6 +33,7 @@ trait BuildsHelp
         $s3 = $this->uploadsToS3();
         // Turning uploads off leaves what is already in the bucket.
         $bucket = $this->formValues()['s3_bucket'] ?? null;
+        $backupsUrl = static::getUrl(['tab' => 'backups']) . ($this->readable() && !$this->noBackups() ? '#history' : '');
         $opens = ' Follow the restore guide' . ($this->keyState() === 'none' ? '.' : ', which opens them with your recovery key.');
         return [
             Sheet::section('Before you need it')->id('before-you-need-it')->schema([
@@ -39,7 +46,7 @@ trait BuildsHelp
                 ...($s3 || filled($bucket) ? [$row('provider', 'S3 provider login', 'Your own login to the provider', 'The S3 keys saved here are lost with the server.')] : []),
             ]),
             Sheet::section('Restore a backup')->id('restoring')->schema([
-                $row('works', 'This page works', 'Choose Restore steps beside a backup.', null, [$this->link('helpBackups', 'Go to Backups', static::getUrl(['tab' => 'backups']) . '#history')]),
+                $row('works', 'This page works', 'Choose Restore steps beside a backup.', null, [$this->link('helpBackups', 'Go to Backups', $backupsUrl)]),
                 $row('down', 'The shop is down', fn () => 'Backups are files in ' . $this->backupFolder() . '. Follow the restore guide.'),
                 $row('lost', 'The server is lost', match (true) {
                     $s3 => 'Get a backup\'s files from S3.' . $opens,
@@ -73,14 +80,14 @@ trait BuildsHelp
                 'When both types are due together, the full backup runs and counts as the database backup too.',
                 'Full backups never start close to Paymenter\'s daily billing run.',
                 'If extension files change during a full backup, it tries again at the next full backup time.',
-                'A failed upload sends the same backup again. It needs the same S3 destination and recovery key.',
+                'After changing the bucket or folder, use Upload to S3 to restart an unfinished upload from its verified local copy. Completed copies stay in their original location, marked “old S3 folder” in history.',
                 'When the clocks change, a skipped time doesn\'t run that day and a repeated time runs once.',
                 'Cleanup always keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also keeps backups waiting for upload, backups that failed verification, backups in an old S3 folder, and copies fetched from S3 in the last 24 hours.',
             ])]),
-            $more('how-backups-run', 'Cron job and queue worker', [
-                $text(fn () => new HtmlString('<strong>Cron job.</strong> Every backup starts from Paymenter\'s cron job. Add this line with crontab -e as ' . e($this->siteUser()) . ', in place of any Paymenter scheduler line already there:')),
+            $more('how-backups-run', 'Scheduler and queue worker', [
+                $text($this->jobGuide()),
+                $text('Cron examples only. Keep the site’s paths and options. Never add a second scheduler.'),
                 $this->command(fn () => $this->schedulerLine()),
-                $text(fn () => new HtmlString('<strong>Queue worker.</strong> Full backups pause it, so it can\'t run all the time. Stop the service, then add this line with crontab -e as ' . e($this->siteUser()) . ':')),
                 $this->command(fn () => $this->queueLine()),
                 Group::make([
                     $text(new HtmlString('<strong>Also for full backups:</strong>')),
@@ -92,6 +99,10 @@ trait BuildsHelp
             $more('command-line', 'Command line', [
                 $text(fn () => 'Run these on the server as ' . $this->siteUser() . '. First, once per login:'),
                 $this->command(fn () => $this->terminalFunction()),
+                Group::make([
+                    $text(new HtmlString('Before importing, ' . $this->guideLink('check for a pending key', '#recovery-keys-and-encrypted-s3-copies') . '. Use the private JSON export or convert your text download to JSON.')),
+                    $this->command('paymenter_backups encryption-key import < /private/key.json'),
+                ])->dense()->id('import-key'),
                 ...array_map(fn ($line) => Group::make([$text($line[0]), $this->command('paymenter_backups ' . $line[1])])->dense(), [
                     ['See backups and queued tasks:', 'overview --offline'],
                     ['Copy a backup out, with its manifest. This needs the live database:', 'export BACKUP-ID --output /new/folder'],

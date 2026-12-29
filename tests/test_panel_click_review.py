@@ -52,6 +52,7 @@ $values = array_replace(Paymenter\Extensions\Others\Backups\Settings::DEFAULTS, 
 (new ReflectionProperty($class, 'storedForm'))->setValue($page, $values);
 $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($page, ...$args);
 echo json_encode(match ($input['case']) {
+    'copies' => array_map('strval', $call('newestRow', 'database-online')),
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
     'first' => collect(Filament\Schemas\Schema::make($page)->components([$call('noBackupsSection')])->getFlatComponents())
@@ -59,11 +60,11 @@ echo json_encode(match ($input['case']) {
     'create-links' => collect($page->createBackupAction()->getSchema(Filament\Schemas\Schema::make($page))->getFlatComponents())
         ->filter(fn ($component) => $component instanceof Filament\Actions\Action)->map(fn ($action) => $action->getUrl())->values(),
     'cron' => $call('serverChecks')[0]['color'],
-    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
+    'items' => array_map(fn ($item) => ['title' => $item['title'], 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
     'create' => [$call('startLine', 'database-online'), $call('startLine', 'full-quiesced'), $call('cleanupWarning')],
     'blocked' => $call('nothingCanStart'),
-    'attention' => count($call('attentionItems')),
+    'attention' => count($call('attentionItems')) + count($call('serverItems')),
     'unreadable' => $call('historyRows', false)[0]['status_tone'],
     's3' => [$call('s3Unreachable'), $call('uploadsWaitForKey'), $call('goesTo'),
         array_column($call('setupGroups')['all'], 'text', 'code')['archive-key-save-required'] ?? null],
@@ -202,7 +203,8 @@ class ClickReview(unittest.TestCase):
         # The engine's readiness reads no task records, so it stays ready here.
         records = [('requests', 'fixture-task', 'state-unreadable'), ('runs', 'fixture-run', 'history-identity-mismatch'), ('runs', 'fixture-owner', 'private-state-permissions')]
         items = unreadable('items', *records)
-        self.assertEqual([item['named'] for item in items], [True] * 3)
+        self.assertEqual(len(items), 3)
+        self.assertTrue(all(item['title'] for item in items))
         # A backup's record can be put back. An old copy of a task could run it again. Wrong permissions need neither.
         for item, expected in zip(items, (['cli.py .* set-aside requests/fixture-task'],
                                           ['^/.+/runs/fixture-run/journal.json', 'cli.py .* set-aside runs/fixture-run'], ['^/.+/runs/fixture-owner/journal.json'])):
@@ -219,10 +221,47 @@ class ClickReview(unittest.TestCase):
         named = {mode: {'state': 'needs-setup', 'items': [{'code': 'state-unreadable', 'detail': {'record': 'runs/fixture-run'}, 'field': None}]} for mode in ready}
         self.assertEqual(len(unreadable('items', ('runs', 'fixture-run', 'state-unreadable'), readiness=named)), 1)
 
-    def test_problems_without_a_title_are_all_shown(self):
+    def test_incomplete_inventory_and_unidentified_process_are_not_crontab_failures(self):
+        problems = self.items(('job-discovery-incomplete', {}), ('job-discovery-failed', {}),
+                              ('continuous-worker-present', {}))
+        self.assertEqual(len({p['title'] for p in problems}), 3)
+        self.assertNotIn('crontab', problems[0]['title'].lower())
+        self.assertIn('crontab', problems[1]['title'].lower())
+        self.assertFalse(any(p['fixes'] for p in problems))
+
+    def test_settings_failure_keeps_local_date_and_qualifies_the_s3_receipt(self):
+        run = dict(run_id='copy', mode='database-online', status='ready', local=True, remote='present',
+                   download='ready', created_at=1000)
+        summary = self.page('copies', runs=[run], overview={'last_good': {'s3_database': 'copy'},
+                            'configuration': {'available': False, 'valid': False, 'error': 'credentials-unreadable'}})
+        self.assertIn('<time', summary['server'])
+        self.assertIn('Unchecked', summary['s3'])
+        self.assertIn('<time', summary['s3'])
+
+    def test_service_repairs_do_not_install_a_second_scheduler_or_guess_the_manager(self):
+        jobs = [
+            dict(id='timer', source='systemd', label='shop.service', kind='scheduler', coordination='unsupported'),
+            dict(id='worker', source='systemd', label=r'shop\x2dworker.service', kind='queue-worker', coordination='continuous'),
+        ]
+        items = [dict(code='job-command-unsupported', detail={'job': 'timer'}),
+                 dict(code='continuous-worker-present', detail={'job': 'worker'})]
+        problems = self.page('items', checks={'jobs': {'state': 'ok', 'items': jobs}},
+                             overview={'configuration': {'readiness': {mode: {'state': 'needs-setup', 'items': items}
+                                       for mode in ('database-online', 'full-quiesced')}}})
+        self.assertEqual(len(problems), 2)
+        for problem, job in zip(problems, jobs):
+            self.assertIn(job['label'], problem['title'] + problem['text'])
+            self.assertEqual(problem['fixes'], [])
+
+    def test_distinct_blockers_keep_their_own_reasons_and_fixes(self):
         items = self.items(('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}))
-        self.assertEqual([item['named'] for item in items], [False, False])
-        self.assertEqual(len({item['text'] for item in items}), 2)
+        self.assertEqual(len({item['title'] for item in items}), 2)
+        self.assertTrue(all(item['title'] and item['text'] for item in items))
+
+    def test_a_failed_configuration_read_still_explains_the_block(self):
+        overview = {'configuration': {'available': False, 'valid': False, 'error': 'credentials-unreadable'}}
+        self.assertTrue(self.page('blocked', overview=overview))
+        self.assertEqual(self.page('attention', overview=overview), 1)
 
     def test_full_backup_space_is_shown_once(self):
         full = [{'code': 'local-byte-budget-exceeded', 'detail': {}, 'field': None}]

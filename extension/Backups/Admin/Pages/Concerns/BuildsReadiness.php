@@ -21,13 +21,15 @@ trait BuildsReadiness
         foreach ($this->checks()['jobs']['items'] ?? [] as $job) {
             if (is_array($job) && is_string($job['id'] ?? null)) { $jobs[$job['id']] = $job + ['command' => null, 'label' => null, 'kind' => null, 'source' => null]; }
         }
+        $rootProblem = $this->privateRootProblem();
         return [
-            'suggestions' => ['scheduler' => $this->schedulerLine(), 'queue' => $this->queueLine()],
+            'private_root_problem' => $rootProblem ? Codes::privateRootProblem($rootProblem) : null,
             'crontab_user' => $this->checks()['jobs']['crontab_user'] ?? null,
             'jobs' => $jobs,
             'tools' => $this->checks()['tools'] ?? [],
             'unsupported_stores' => array_values(array_filter($this->checks()['stores'] ?? [], static fn ($store) => is_array($store) && ($store['supported'] ?? null) === false && ($store['kind'] ?? null) !== 'maintenance')),
             'env_path' => base_path('.env'),
+            'public_folders' => in_array('extra_docroots', $this->malformedKeys, true) ? 'public-folders' : ($this->initialized() ? 'public-folder-paths' : 'first-time-setup'),
             'data_folder' => $this->dataFolder(),
             'set_aside' => fn (string $record) => $this->terminalCommand('set-aside', $record),
             'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
@@ -54,7 +56,7 @@ trait BuildsReadiness
         $configuration = $this->configuration();
         $privateRootProblem = $this->privateRootProblem();
         if ($privateRootProblem !== null) {
-            $problem = Readiness::readinessItem($privateRootProblem['code'], [], ['private_root_problem' => Codes::privateRootProblem($privateRootProblem)]);
+            $problem = Readiness::readinessItem($privateRootProblem['code'], [], $this->readinessContext());
             // After setup the folder is plain text, so the fix is on the server and there is nothing to open.
             if ($this->initialized()) { $problem['action'] = null; }
             $groups['all'][] = $problem + ['code' => $privateRootProblem['code'], 'id' => 'private-root-problem', 'page' => true, 'advisory' => false];
@@ -64,16 +66,16 @@ trait BuildsReadiness
         $context = $this->readinessContext();
         $render = static function (array $item) use ($context): array {
             $rendered = Readiness::readinessItem($item['code'], is_array($item['detail'] ?? null) ? $item['detail'] : [], $context + ['field' => $item['field'] ?? null]);
-            // The one place that decides an item is about Paymenter's cron job: its own codes, a finding on the
-            // scheduler's line (such as its lock file) or a fix that is the scheduler line. The Cron job check reads it.
             $job = $item['detail']['job'] ?? null;
-            $scheduler = in_array($item['code'], self::CRON_CODES, true) || (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler')
-                || in_array($context['suggestions']['scheduler'], array_column($rendered['fixes'], 'code'), true);
+            $scheduler = in_array($item['code'], self::CRON_CODES, true)
+                || (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler');
             return $rendered + ['scheduler' => $scheduler, 'code' => $item['code'], 'id' => $item['code'] . ':' . md5(json_encode($item['detail'] ?? [])), 'page' => $item['page'] ?? false, 'advisory' => $item['advisory'] ?? false];
         };
-        if (!$this->initialized()) {
+        if (!($configuration['available'] ?? false)) {
+            $groups['all'][] = $render(['code' => $configuration['error'] ?? 'engine-unavailable', 'page' => true]);
+        } elseif (!$this->initialized()) {
             $groups['all'][] = $render(['code' => 'installation-not-initialized', 'page' => true]);
-        } elseif (($configuration['available'] ?? false) && !($configuration['valid'] ?? false)) {
+        } elseif (!($configuration['valid'] ?? false)) {
             $groups['all'][] = $render(['code' => $configuration['error'] ?: 'config-invalid',
                 'field' => $configuration['error_field'] ?? Codes::field((string) $configuration['error']), 'page' => true]);
         }
@@ -124,19 +126,24 @@ trait BuildsReadiness
             uasort($items, static fn ($a, $b) => ($a['tone'] === 'info') <=> ($b['tone'] === 'info'));
             $groups[$group] = $items;
         }
-        // Items with the same title and fixes are shown once, and without a title only the same text. A fix line (such as the cron line) is shown once per
-        // group, under its first item.
+        // Keep distinct causes. Share commands within a group and actions across the page.
+        $actions = $this->storageAlerts();
         foreach ($groups as $group => $items) {
             $seen = [];
             $kept = [];
             foreach ($items as $id => $item) {
-                $key = ($item['title'] ?? $item['text']) . "\0" . json_encode(array_column($item['fixes'], 'code'));
+                $key = $item['title'] . "\0" . $item['text'] . "\0" . json_encode(array_column($item['fixes'], 'code'));
                 if (isset($kept[$key])) {
                     $groups[$group][$kept[$key]]['scheduler'] = ($groups[$group][$kept[$key]]['scheduler'] ?? false) || ($item['scheduler'] ?? false);
                     unset($groups[$group][$id]);
                     continue;
                 }
                 $kept[$key] = $id;
+                if ($action = $item['action']) {
+                    $target = $action['target'] ?? $action['kind'];
+                    if (isset($actions[$target])) { $groups[$group][$id]['action'] = null; }
+                    $actions[$target] = true;
+                }
                 $groups[$group][$id]['fixes'] = array_values(array_filter($item['fixes'], static function ($fix) use (&$seen) {
                     if (isset($seen[$fix['code']])) { return false; }
                     return $seen[$fix['code']] = true;
@@ -170,9 +177,7 @@ trait BuildsReadiness
     {
         $configuration = $this->configuration();
         if ($this->overviewError !== null || !($configuration['available'] ?? false)) {
-            $problem = $this->privateRootProblem();
-            return [Readiness::readinessItem($problem['code'] ?? ($configuration['error'] ?? 'engine-unavailable'), [],
-                $problem ? ['private_root_problem' => Codes::privateRootProblem($problem)] : [])];
+            return [Readiness::readinessItem($this->overviewError ?? $configuration['error'] ?? 'engine-unavailable', [], $this->readinessContext())];
         }
         $groups = $this->setupGroups();
         $items = [...$groups['all'], ...$groups[$mode]];
@@ -180,12 +185,12 @@ trait BuildsReadiness
         if ($page) { return $page; }
         $admission = $configuration['admission'][$mode] ?? null;
         if (!is_array($admission) || !array_is_list($admission) || array_filter($admission, static fn ($code) => !is_string($code))) {
-            return [Readiness::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
+            return [Readiness::readinessItem('config-invalid', [], $this->readinessContext()) + ['code' => 'config-invalid']];
         }
         $admission = array_values(array_filter($admission, static fn ($code) => !in_array($code, self::TRANSIENT, true)));
         if (!$admission) { return []; }
         $blocking = array_values(array_filter($items, static fn ($item) => in_array($item['code'], $admission, true)));
-        return $blocking ?: array_map(static fn ($code) => Readiness::readinessItem($code, []) + ['code' => $code], $admission);
+        return $blocking ?: array_map(fn ($code) => Readiness::readinessItem($code, [], $this->readinessContext()) + ['code' => $code], $admission);
     }
 
     private function nothingCanStart(): bool

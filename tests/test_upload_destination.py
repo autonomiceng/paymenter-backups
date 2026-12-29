@@ -3,8 +3,9 @@ import os
 import unittest
 
 import test_encryption
+import test_history_states
 
-from paymenter_backups import artifacts, retention, storage
+from paymenter_backups import artifacts, presentation, retention, storage
 from paymenter_backups.common import atomic_json
 
 
@@ -89,6 +90,29 @@ class UploadDestination(unittest.TestCase):
         retention.delete_run(self.state, self.envelope, 'part-sent', location='local')
         self.assertEqual((state_of('part-sent'), used()), ((None, False, []), 1))
         self.assertTrue(artifacts.journal(self.state, 'part-sent')['retained_deleted'])
+
+    @unittest.skipUnless(test_history_states.PHP, 'PHP CLI required')
+    def test_retry_can_publish_the_manifest_without_the_local_upload_file(self):
+        self.s3.fail = '.manifest.json'
+        self.own_upload('resume')
+        (self.state.run_path('resume') / 'delivery.archive.gpg').unlink()
+        self.s3.fail = None
+        row = presentation.run_entry(self.state, artifacts.journal(self.state, 'resume'), set(), self.envelope)
+        self.assertTrue(test_history_states.history_page([row], 'resume')['retryVisible'])
+        self.assertTrue(storage.deliver(self.state, self.envelope, 'resume')['remote_delivered'])
+        storage.checked_remote(self.state, self.envelope, artifacts.journal(self.state, 'resume'))
+
+    def test_missing_encrypted_upload_file_does_not_block_a_new_bucket(self):
+        from paymenter_backups.common import BackupError
+        self.s3.fail = '.tar.gz.gpg'
+        self.own_upload('move')
+        (self.state.run_path('move') / 'delivery.archive.gpg').unlink()
+        self.s3.fail = None
+        with self.assertRaisesRegex(BackupError, 'delivery-ciphertext-unavailable'):
+            storage.deliver(self.state, self.envelope, 'move')
+        self.envelope['settings']['s3_bucket'] = 'replacement'
+        self.assertTrue(storage.deliver(self.state, self.envelope, 'move')['remote_delivered'])
+        self.assertEqual(self.upload_state('move'), ('replacement', True, []))
 
     def cleanup(self):
         return retention.retention(self.state, self.envelope, execute=True)
