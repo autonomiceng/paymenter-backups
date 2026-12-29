@@ -14,7 +14,7 @@ final class Readiness
      *
      * @return array{title: string, text: string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
      */
-    public static function readinessItem(string $code, array $detail, array $context = []): array
+    public static function readinessItem(string $code, array $detail, array $context): array
     {
         $field = is_string($context['field'] ?? null) ? $context['field'] : null;
         $user = $context['crontab_user'] ?? null;
@@ -144,8 +144,7 @@ final class Readiness
                 return $item('Recovery key missing', 'Import the original recovery key and fingerprint on the server.',
                     [], ['kind' => 'help', 'label' => 'Import instructions', 'target' => 'import-key']);
             case 'document-roots-invalid':
-                $section = $context['public_folders'] ?? 'public-folders';
-                return $item('Public web folders need correction', 'List every other public web folder, one full path per line.', [], $settings('Check public folders', $section));
+                return $item('Public web folders need correction', 'List every other public web folder, one full path per line.', [], $settings('Check public folders', $context['public_folders']));
             case 's3-tls-required':
             case 's3-endpoint-invalid':
                 return $item('Invalid S3 endpoint', Codes::error($code), [], $settings('Go to S3 settings', 's3'));

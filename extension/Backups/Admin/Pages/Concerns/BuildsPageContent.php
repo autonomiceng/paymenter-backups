@@ -304,9 +304,10 @@ trait BuildsPageContent
     /** The engine gave no answer. The page then says so, and where the backup files are, instead of showing none. */
     private function cannotStartSection(): Section
     {
-        return Sheet::section(fn () => Readiness::readinessItem($this->overviewError ?? 'engine-unavailable', [])['title'])->id('cannot-start')
-            ->schema(function () {
-                $problem = Readiness::readinessItem($this->overviewError ?? 'engine-unavailable', []);
+        $startupProblem = fn () => Readiness::readinessItem($this->overviewError ?? 'engine-unavailable', [], $this->readinessContext());
+        return Sheet::section(fn () => $startupProblem()['title'])->id('cannot-start')
+            ->schema(function () use ($startupProblem) {
+                $problem = $startupProblem();
                 $action = $problem['action'];
                 return [Sheet::contentRow(Group::make([
                     Text::make($problem['text']),

@@ -21,7 +21,9 @@ trait BuildsReadiness
         foreach ($this->checks()['jobs']['items'] ?? [] as $job) {
             if (is_array($job) && is_string($job['id'] ?? null)) { $jobs[$job['id']] = $job + ['command' => null, 'label' => null, 'kind' => null, 'source' => null]; }
         }
+        $rootProblem = $this->privateRootProblem();
         return [
+            'private_root_problem' => $rootProblem ? Codes::privateRootProblem($rootProblem) : null,
             'crontab_user' => $this->checks()['jobs']['crontab_user'] ?? null,
             'jobs' => $jobs,
             'tools' => $this->checks()['tools'] ?? [],
@@ -54,7 +56,7 @@ trait BuildsReadiness
         $configuration = $this->configuration();
         $privateRootProblem = $this->privateRootProblem();
         if ($privateRootProblem !== null) {
-            $problem = Readiness::readinessItem($privateRootProblem['code'], [], ['private_root_problem' => Codes::privateRootProblem($privateRootProblem)]);
+            $problem = Readiness::readinessItem($privateRootProblem['code'], [], $this->readinessContext());
             // After setup the folder is plain text, so the fix is on the server and there is nothing to open.
             if ($this->initialized()) { $problem['action'] = null; }
             $groups['all'][] = $problem + ['code' => $privateRootProblem['code'], 'id' => 'private-root-problem', 'page' => true, 'advisory' => false];
@@ -175,9 +177,7 @@ trait BuildsReadiness
     {
         $configuration = $this->configuration();
         if ($this->overviewError !== null || !($configuration['available'] ?? false)) {
-            $problem = $this->privateRootProblem();
-            return [Readiness::readinessItem($problem['code'] ?? ($configuration['error'] ?? 'engine-unavailable'), [],
-                $problem ? ['private_root_problem' => Codes::privateRootProblem($problem)] : [])];
+            return [Readiness::readinessItem($this->overviewError ?? $configuration['error'] ?? 'engine-unavailable', [], $this->readinessContext())];
         }
         $groups = $this->setupGroups();
         $items = [...$groups['all'], ...$groups[$mode]];
@@ -185,12 +185,12 @@ trait BuildsReadiness
         if ($page) { return $page; }
         $admission = $configuration['admission'][$mode] ?? null;
         if (!is_array($admission) || !array_is_list($admission) || array_filter($admission, static fn ($code) => !is_string($code))) {
-            return [Readiness::readinessItem('config-invalid', []) + ['code' => 'config-invalid']];
+            return [Readiness::readinessItem('config-invalid', [], $this->readinessContext()) + ['code' => 'config-invalid']];
         }
         $admission = array_values(array_filter($admission, static fn ($code) => !in_array($code, self::TRANSIENT, true)));
         if (!$admission) { return []; }
         $blocking = array_values(array_filter($items, static fn ($item) => in_array($item['code'], $admission, true)));
-        return $blocking ?: array_map(static fn ($code) => Readiness::readinessItem($code, []) + ['code' => $code], $admission);
+        return $blocking ?: array_map(fn ($code) => Readiness::readinessItem($code, [], $this->readinessContext()) + ['code' => $code], $admission);
     }
 
     private function nothingCanStart(): bool

@@ -474,7 +474,7 @@ trait BuildsHistoryTable
         $run = $record['run'];
         $code = $this->failureCode($record);
         [$reason, $next] = Codes::reasonAndNext($code);
-        $action = $code ? (Readiness::readinessItem($code, [])['action'] ?? null) : null;
+        $action = $code ? (Readiness::readinessItem($code, [], $this->readinessContext())['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);
         $took = $this->took($run);
         $kept = !$stopped && $run['status'] !== 'running' && $run['status'] !== 'deleted';

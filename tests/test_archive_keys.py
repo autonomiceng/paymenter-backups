@@ -208,6 +208,7 @@ class ArchiveKeyTests(unittest.TestCase):
         self.assertIsNone(stored['active_fingerprint'])
         self.assert_error('archive-key-acknowledge', {'fingerprint': 'f' * 64}, 'archive-key-mismatch')
         self.assert_error('archive-key-generate', {}, 'archive-key-pending-exists')
+        self.assert_error('archive-key-import', {'passphrase': SECRET}, 'archive-key-pending-exists')
         active = self.call('archive-key-acknowledge', {'fingerprint': first['fingerprint'], 'actor': 4})
         self.assertEqual(active['state'], 'active')
         second = self.call('archive-key-import', {'passphrase': SECRET})

@@ -33,6 +33,7 @@ trait BuildsHelp
         $s3 = $this->uploadsToS3();
         // Turning uploads off leaves what is already in the bucket.
         $bucket = $this->formValues()['s3_bucket'] ?? null;
+        $backupsUrl = static::getUrl(['tab' => 'backups']) . ($this->readable() && !$this->noBackups() ? '#history' : '');
         $opens = ' Follow the restore guide' . ($this->keyState() === 'none' ? '.' : ', which opens them with your recovery key.');
         return [
             Sheet::section('Before you need it')->id('before-you-need-it')->schema([
@@ -45,7 +46,7 @@ trait BuildsHelp
                 ...($s3 || filled($bucket) ? [$row('provider', 'S3 provider login', 'Your own login to the provider', 'The S3 keys saved here are lost with the server.')] : []),
             ]),
             Sheet::section('Restore a backup')->id('restoring')->schema([
-                $row('works', 'This page works', 'Choose Restore steps beside a backup.', null, [$this->link('helpBackups', 'Go to Backups', static::getUrl(['tab' => 'backups']) . '#history')]),
+                $row('works', 'This page works', 'Choose Restore steps beside a backup.', null, [$this->link('helpBackups', 'Go to Backups', $backupsUrl)]),
                 $row('down', 'The shop is down', fn () => 'Backups are files in ' . $this->backupFolder() . '. Follow the restore guide.'),
                 $row('lost', 'The server is lost', match (true) {
                     $s3 => 'Get a backup\'s files from S3.' . $opens,
@@ -99,7 +100,7 @@ trait BuildsHelp
                 $text(fn () => 'Run these on the server as ' . $this->siteUser() . '. First, once per login:'),
                 $this->command(fn () => $this->terminalFunction()),
                 Group::make([
-                    $text(new HtmlString('Import the private JSON file from recovery-key export. For a text download, ' . $this->guideLink('convert the key first', '#recovery-keys-and-encrypted-s3-copies') . '.')),
+                    $text(new HtmlString('Before importing, ' . $this->guideLink('check for a pending key', '#recovery-keys-and-encrypted-s3-copies') . '. Use the private JSON export or convert your text download to JSON.')),
                     $this->command('paymenter_backups encryption-key import < /private/key.json'),
                 ])->dense()->id('import-key'),
                 ...array_map(fn ($line) => Group::make([$text($line[0]), $this->command('paymenter_backups ' . $line[1])])->dense(), [
