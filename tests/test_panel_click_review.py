@@ -63,7 +63,7 @@ echo json_encode(match ($input['case']) {
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
     'create' => [$call('startLine', 'database-online'), $call('startLine', 'full-quiesced'), $call('cleanupWarning')],
     'blocked' => $call('nothingCanStart'),
-    'attention' => count($call('attentionItems')),
+    'attention' => count($call('attentionItems')) + count($call('serverItems')),
     'unreadable' => $call('historyRows', false)[0]['status_tone'],
     's3' => [$call('s3Unreachable'), $call('uploadsWaitForKey'), $call('goesTo'),
         array_column($call('setupGroups')['all'], 'text', 'code')['archive-key-save-required'] ?? null],
@@ -219,6 +219,21 @@ class ClickReview(unittest.TestCase):
         # Readiness names the first backup record too. It is still one item.
         named = {mode: {'state': 'needs-setup', 'items': [{'code': 'state-unreadable', 'detail': {'record': 'runs/fixture-run'}, 'field': None}]} for mode in ready}
         self.assertEqual(len(unreadable('items', ('runs', 'fixture-run', 'state-unreadable'), readiness=named)), 1)
+
+    def test_service_repairs_do_not_install_a_second_scheduler_or_guess_the_manager(self):
+        jobs = [
+            dict(id='timer', source='systemd', label='shop.service', kind='scheduler', coordination='unsupported'),
+            dict(id='worker', source='systemd', label=r'shop\x2dworker.service', kind='queue-worker', coordination='continuous'),
+        ]
+        items = [dict(code='job-command-unsupported', detail={'job': 'timer'}),
+                 dict(code='continuous-worker-present', detail={'job': 'worker'})]
+        problems = self.page('items', checks={'jobs': {'state': 'ok', 'items': jobs}},
+                             overview={'configuration': {'readiness': {mode: {'state': 'needs-setup', 'items': items}
+                                       for mode in ('database-online', 'full-quiesced')}}})
+        self.assertEqual(len(problems), 2)
+        for problem, job in zip(problems, jobs):
+            self.assertIn(job['label'], problem['title'] + problem['text'])
+            self.assertEqual(problem['fixes'], [])
 
     def test_distinct_blockers_keep_their_own_reasons_and_fixes(self):
         items = self.items(('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}))

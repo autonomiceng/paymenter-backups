@@ -57,6 +57,13 @@ class HistoryStates(unittest.TestCase):
             self.assertIsNotNone(away[run_id]['detail'])
             self.assertEqual(away[run_id]['detail'], there[run_id]['detail'])
 
+    def test_a_failed_storage_test_does_not_hide_a_backup_that_cannot_be_reuploaded(self):
+        runs = [run(code, remote='failed', delivery_error=code)
+                for code in ('delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked')]
+        offline = self.render(runs, runs[0]['run_id'], [], s3_unreachable=True)[0]
+        for entry in runs:
+            self.assertTrue(offline[entry['run_id']]['detail'])
+
     def steps(self, runs):
         """The backups the restore command names, and everything the steps say."""
         texts = self.render(runs, 'database')[2]['steps']['texts']

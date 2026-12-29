@@ -36,6 +36,11 @@ final class Statuses
         };
     }
 
+    public static function needsNewCapture(?string $error): bool
+    {
+        return in_array($error, ['delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked'], true);
+    }
+
     /** One short sentence under a backup's status, or null. */
     public static function runDetail(array $run): ?string
     {
@@ -50,6 +55,7 @@ final class Statuses
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => match (true) {
+                    $run['remote'] === 'failed' && self::needsNewCapture($run['delivery_error'] ?? null) => Codes::error($run['delivery_error']),
                     $run['remote'] === 'failed' && ($run['s3_unreachable'] ?? false) => null,
                     $run['remote'] === 'failed' => 'Kept on this server. ' . (Codes::reasonAndNext($run['delivery_error'] ?: 's3-delivery-failed')[1] ?? Codes::error($run['delivery_error'])),
                     // The copy here is good, so only what happened to the S3 copy, not "use another backup".

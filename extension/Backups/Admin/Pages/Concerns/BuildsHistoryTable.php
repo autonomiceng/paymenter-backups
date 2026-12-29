@@ -103,7 +103,12 @@ trait BuildsHistoryTable
                 $done = array_filter($tasks, static fn ($task) => in_array($task['status'], ['complete', 'failed'], true));
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
                 $note = ($done[0]['status'] ?? null) === 'failed' ? Statuses::failedTask($done[0], $run) : null;
-                if ($note !== null && !($unchecked && $done[0]['action'] === 'deliver')) { [$detail, $failed] = [$note, $done[0]]; }
+                if ($note !== null && $done[0]['action'] === 'deliver') {
+                    if (Statuses::needsNewCapture($done[0]['error'])) {
+                        $note = Codes::error($done[0]['error']);
+                    } elseif ($unchecked || Statuses::needsNewCapture($run['delivery_error'] ?? null)) { $note = null; }
+                }
+                if ($note !== null) { [$detail, $failed] = [$note, $done[0]]; }
             }
             if ($unchecked && !$run['local'] && $run['in_s3']) { [$label, $color, $tone] = Statuses::S3_COPY['unknown']; }
             if ($run['remote'] === 'missing' && !$run['local'] && !$active && ($run['remote_checked_at'] ?? null)) { $detail = new HtmlString('Last checked ' . e($this->moment($run['remote_checked_at'])) . '.'); }
@@ -246,7 +251,8 @@ trait BuildsHistoryTable
                 Action::make('retryUpload')->label('Upload to S3')->icon('ri-upload-cloud-2-line')->button()->outlined()->size(Size::Small)->color('gray')
                     ->disabled(fn () => $this->s3Unreachable())->tooltip(fn () => $this->s3Unreachable() ? 'Test storage must pass first.' : null)
                     ->visible(fn (array $record) => $isRun($record) && ($record['run']['remote'] ?? null) === 'failed' && $record['run']['status'] === 'ready'
-                        && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
+                        && !Statuses::needsNewCapture($record['run']['delivery_error'] ?? null)
+                        && !Statuses::needsNewCapture($record['failed_task']['error'] ?? null) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                     ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
                 Action::make('verifyFirst')->label('Verify')->icon('ri-shield-check-line')->button()->outlined()->size(Size::Small)->color('gray')
                     ->tooltip('Checks the backup against its checksums.')
@@ -279,6 +285,7 @@ trait BuildsHistoryTable
                     Action::make('copy')->label('Upload to S3')->icon('ri-upload-cloud-2-line')
                         // A new upload never replaces an encrypted copy, so it can't repair one or move one out of an old folder.
                         ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$record['run']['in_s3']
+                            && !Statuses::needsNewCapture($record['failed_task']['error'] ?? null)
                             && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
                             && !in_array($record['run']['remote'], ['failed', 'scope-changed'], true) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                         ->disabled(fn () => $this->s3Unreachable())

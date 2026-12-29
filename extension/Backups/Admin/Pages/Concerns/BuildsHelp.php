@@ -78,9 +78,9 @@ trait BuildsHelp
                 'Cleanup always keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also keeps backups waiting for upload, backups that failed verification, backups in an old S3 folder, and copies fetched from S3 in the last 24 hours.',
             ])]),
             $more('how-backups-run', 'Cron job and queue worker', [
-                $text(fn () => new HtmlString('<strong>Cron job.</strong> Every backup starts from Paymenter\'s cron job. Add this line with crontab -e as ' . e($this->siteUser()) . ', in place of any Paymenter scheduler line already there:')),
+                $text('Check the site user’s cron jobs and systemd timers first. Exactly one scheduler should run every minute. Full backups need exclusive flock locks and queue workers that finish between runs.'),
+                $text('For cron only, compare the existing scheduler and worker with these examples. Preserve the site’s paths and options. Never add a second scheduler.'),
                 $this->command(fn () => $this->schedulerLine()),
-                $text(fn () => new HtmlString('<strong>Queue worker.</strong> Full backups pause it, so it can\'t run all the time. Stop the service, then add this line with crontab -e as ' . e($this->siteUser()) . ':')),
                 $this->command(fn () => $this->queueLine()),
                 Group::make([
                     $text(new HtmlString('<strong>Also for full backups:</strong>')),
@@ -92,9 +92,12 @@ trait BuildsHelp
             $more('command-line', 'Command line', [
                 $text(fn () => 'Run these on the server as ' . $this->siteUser() . '. First, once per login:'),
                 $this->command(fn () => $this->terminalFunction()),
+                Group::make([
+                    $text(new HtmlString('Import the private JSON file from recovery-key export. For a text download, ' . $this->guideLink('convert the key first', '#recovery-keys-and-encrypted-s3-copies') . '.')),
+                    $this->command('paymenter_backups encryption-key import < /private/key.json'),
+                ])->dense()->id('import-key'),
                 ...array_map(fn ($line) => Group::make([$text($line[0]), $this->command('paymenter_backups ' . $line[1])])->dense(), [
                     ['See backups and queued tasks:', 'overview --offline'],
-                    [new HtmlString('Import the private JSON file from recovery-key export. For a text download, ' . $this->guideLink('convert the key first', '#recovery-keys-and-encrypted-s3-copies') . '.'), 'encryption-key import < /private/key.json'],
                     ['Copy a backup out, with its manifest. This needs the live database:', 'export BACKUP-ID --output /new/folder'],
                     ['Check a backup on this server and show its contents:', 'verify BACKUP-ID --show'],
                     ['After an interrupted full backup, see what needs fixing. Changes nothing:', 'recover'],

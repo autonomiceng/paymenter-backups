@@ -28,20 +28,24 @@ plain copies after use. Never attach them to tickets or commit them to a reposit
 ## Layout
 
 One page with three native tabs: Backups, Settings and Help. **Create backup** is the
-only header action. Backups shows Needs attention (only while something is wrong), the
-newest verified backups, the history, Storage and Server checks. Settings is one form with
+only header action. Backups starts with the newest verified copies or why they cannot be shown.
+Next come any problems, then history, Storage and Server checks. Server instructions
+stay folded under a heading that names who can carry them out. Settings is one form with
 one Save: Schedule, This server, S3, How many to keep and Advanced. Help starts with what
 to keep outside this server and how to restore; the rest is closed until someone needs it.
 
 The status under the title never claims more than the engine has proven. It says "Backed
 up" only when every scheduled type has a verified backup and an S3 copy, neither is overdue,
 and nothing needs attention. When S3 couldn't be reached at the last test, copies there
-are marked "S3 copy unchecked". When the engine can't start, the page says so and names the
+show "Unchecked" above the date. When the engine can't start, the page says so and names the
 folder that holds the backup files instead of showing an empty list.
 
-A failed backup shows its cause and next step under the title unless Needs attention
-already covers it. History still finds the cause in a search. If settings cannot be read,
-history stays available but the page makes no claims about schedules or storage.
+A failed backup shows its cause under the title unless a setup problem already covers it. History still finds the cause in a search. If settings cannot be read,
+readable copies and history stay available without guessing the schedule or storage policy.
+
+Server advice identifies the affected service, file or setting. A systemd service name
+does not identify its manager. Only show a cron example for a job detected in cron,
+and keep the existing scheduler and live files intact.
 
 Needs attention shows each cause once, with its fix, broken things first. Actions shown
 there take the place of the same actions under Storage or the schedule. It uses the

@@ -535,7 +535,8 @@ if ($mode === 'upload') {
             throw new RuntimeException('relative Python command accepted');
         } catch (RuntimeException $error) { check($error->getMessage() === 'python-binary-invalid', 'relative Python refusal not explicit'); }
         $broken = Livewire\Livewire::test($page);
-        check(str_contains($text($broken), 'Backups can\'t start') && str_contains($broken->html(), 'tab=settings#advanced')
+        check(str_contains($text($broken), 'Backups can\'t start') && str_contains($broken->html(), 'tab=settings#program-python')
+            && str_contains($broken->html(), 'id="program-python"')
             && str_contains($text($broken), 'paymenter_backups overview --offline') && !str_contains($broken->html(), 'CREDENTIAL-CANARY'), 'engine failure not explained');
     } finally {
         $record->settings()->where('key', 'python')->update(['value' => $configuredPython]);
