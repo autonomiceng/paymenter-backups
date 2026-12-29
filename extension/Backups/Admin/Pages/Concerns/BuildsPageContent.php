@@ -1,6 +1,7 @@
 <?php
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
+use App\Admin\Pages\Settings as ShopSettings;
 use Filament\Actions\Action;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
@@ -18,6 +19,7 @@ use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\Text;
 use Filament\Schemas\Schema;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
@@ -101,7 +103,7 @@ trait BuildsPageContent
         if (!$this->initialized()) { return $state('warning', 'Not set up'); }
         // What broke comes before anything that waits.
         if ($this->overview()['unreadable'] ?? []) { return $state('danger', 'Backups paused'); }
-        if ($failed = $this->lastFailedBackup()) {
+        if ($failed = $this->failureInHeader()) {
             $step = null;
             if ($failed['status'] === 'failed' && !$this->hasItem($this->setupGroups(), $failed['error'] ?? '')
                 && !(($failed['error'] ?? null) === 'local-byte-budget-exceeded' && $this->spaceFull())) {
@@ -201,7 +203,7 @@ trait BuildsPageContent
                 if (self::serverWork($item) && ($item['page'] || $this->configured())) { $items[] = $item; }
             }
         }
-        $failed = $this->lastFailedBackup();
+        $failed = $this->failureInHeader();
         $code = $failed['error'] ?? '';
         if (($failed['status'] ?? null) === 'failed' && self::serverFailure($code) && !$this->hasItem($this->setupGroups(), $code)) {
             $items[] = Readiness::readinessItem($code, [], $this->readinessContext()) + ['code' => $code, 'in_header' => true];
@@ -280,11 +282,20 @@ trait BuildsPageContent
         return $items;
     }
 
+    private function withShopSettings(?string $code, string $text): string|HtmlString
+    {
+        if (!in_array($code, ['billing-settings-unreadable', 'staff-mail-not-configured'], true)) { return $text; }
+        if (!ShopSettings::canAccess() || !Route::has(ShopSettings::getRouteName())) {
+            return $text . ' This requires access to the shop settings.';
+        }
+        return new HtmlString(e($text) . ' <a class="underline" href="' . e(ShopSettings::getUrl()) . '">Open shop settings</a>');
+    }
+
     private function setupItem(array $item): Component
     {
         $name = 'setup' . preg_replace('/[^A-Za-z0-9]/', '', ucwords($item['code'], '-'));
         $action = $item['action'];
-        $row = $this->issue($item['id'] ?? $item['code'], $item['title'], $item['text'], $item['fixes'], match ($action['kind'] ?? null) {
+        $row = $this->issue($item['id'] ?? $item['code'], $item['title'], $this->withShopSettings($item['code'], $item['text']), $item['fixes'], match ($action['kind'] ?? null) {
             'settings' => [$this->button($name, $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))],
             'help' => [$this->button($name, $action['label'], static::getUrl(['tab' => 'help']) . '#' . ($action['target'] ?? 'help'))],
             'guide' => [$this->button($name, $action['label'], Messages::RESTORE_GUIDE . '#' . $action['target'])->openUrlInNewTab()],
@@ -296,7 +307,7 @@ trait BuildsPageContent
     }
 
     /** One problem: what is wrong, what it means, the exact fix and its buttons. */
-    private function issue(string $key, string $title, string $text, array $fixes = [], array $actions = []): Component
+    private function issue(string $key, string $title, string|HtmlString $text, array $fixes = [], array $actions = []): Component
     {
         $below = [];
         foreach ($fixes as $fix) {
@@ -316,7 +327,7 @@ trait BuildsPageContent
                 $problem = $startupProblem();
                 $action = $problem['action'];
                 return [Sheet::contentRow(Group::make([
-                    Text::make($problem['text']),
+                    Text::make($this->withShopSettings($this->overviewError, $problem['text'])),
                     ...(($action['kind'] ?? null) === 'settings' ? [Actions::make([$this->button('cannotStartSettings', $action['label'], $this->settingsUrl($action['target']))])] : []),
                     Text::make(new HtmlString('Restore existing copies from ' . e($this->backupFolder()) . '. ' . $this->guideLink())),
                 ]))];
@@ -604,7 +615,7 @@ trait BuildsPageContent
             $fixHere = $state !== 'ready' && !$this->hasItem($this->setupGroups(), (string) $code);
             $add(Messages::INSTALLATION_CHECKS[$key], match (true) { $state === 'ready' => 'OK', $code === 'observer-not-run' => 'Not running', $code === 'backup-folder-not-created' => 'Not created yet', default => 'Failed' },
                 $state === 'ready' ? 'success' : ($state === 'pending' || $code === 'observer-not-run' ? 'warning' : 'danger'),
-                $state === 'ready' ? match ($key) { 'tools' => null, 'private_state' => $this->safePrivateRoot(), default => 'Emails you when backups fail or are late' } : ($fixHere ? Codes::error($code) : null),
+                $state === 'ready' ? match ($key) { 'tools' => null, 'private_state' => $this->safePrivateRoot(), default => 'Emails you when backups fail or are late' } : ($fixHere ? $this->withShopSettings($code, Codes::error($code)) : null),
                 $fixHere);
         }
         foreach ($this->checks()['stores'] ?? [] as $store) {

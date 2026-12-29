@@ -306,6 +306,28 @@ try {
             }
             testSecretReset($page);
         }
+
+        // The daily run belongs to the shop. Permission to edit backups alone must not offer a route into its settings.
+        $daily = App\Models\Setting::whereNull('settingable_type')->where('key', 'cronjob_time')->sole();
+        $limited->role->permissions = ['admin.extensions.update'];
+        try {
+            $daily->updateQuietly(['key' => 'fixture_missing_daily_time']);
+            foreach ([$admin, $limited] as $staff) {
+                Illuminate\Support\Facades\Auth::login($staff);
+                takeFixtureNotifications();
+                submitSettings($class, ['retention_keep_full' => (int) $before['retention_keep_full'] + 1]);
+                $notice = collect(takeFixtureNotifications())->firstWhere('status', 'danger');
+                $body = (string) ($notice['body'] ?? '');
+                testCheck(str_contains($body, 'href="' . e(App\Admin\Pages\Settings::getUrl()) . '"') === ($staff === $admin),
+                    'Missing billing time refusal linked to the wrong settings or ignored access');
+                testCheck(str_contains(strtolower(strip_tags($body)), 'shop settings') && rowValues($record) === $before,
+                    'Missing billing time refusal lost its destination or changed backup settings');
+            }
+        } finally {
+            $daily->updateQuietly(['key' => 'cronjob_time']);
+            $limited->unsetRelation('role');
+            Illuminate\Support\Facades\Auth::login($admin);
+        }
         $results['validation_before_persistence'] = true;
         $currentPhase = 'validation:native_auditing';
         $auditBefore = App\Models\Audit::count();
