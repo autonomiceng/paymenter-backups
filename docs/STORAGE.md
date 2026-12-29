@@ -39,11 +39,12 @@ fi
 trap 'echo "Stopped. Fix the error above, then paste this again."' ERR
 export AWS_PAGER="" AWS_REGION="${AWS_REGION:-us-east-1}"
 NAME=paymenter-backups-$ID
+AWS_ERROR='^[[:space:]]*(aws: \[ERROR\]: )?An error occurred '
 
 if ANSWER=$(aws s3api head-bucket --bucket "$NAME" --query BucketRegion --output text 2>&1); then
   AWS_REGION=$ANSWER
   echo "Bucket already exists."
-elif [[ $ANSWER == *"(404)"* ]]; then
+elif [[ $ANSWER =~ $AWS_ERROR"(404) when calling the HeadBucket operation:" ]]; then
   LOCATION=()
   if [ "$AWS_REGION" != us-east-1 ]; then
     LOCATION=(--create-bucket-configuration "LocationConstraint=$AWS_REGION")
@@ -51,7 +52,7 @@ elif [[ $ANSWER == *"(404)"* ]]; then
   aws s3api create-bucket --bucket "$NAME" "${LOCATION[@]}" >/dev/null
   echo "Bucket created."
 else
-  echo "$ANSWER"
+  printf '%s\n' "$ANSWER" >&2
   false
 fi
 aws s3api put-public-access-block --bucket "$NAME" --public-access-block-configuration \
@@ -59,7 +60,7 @@ aws s3api put-public-access-block --bucket "$NAME" --public-access-block-configu
 aws s3api put-bucket-versioning --bucket "$NAME" --versioning-configuration Status=Enabled
 if ANSWER=$(aws s3api get-bucket-lifecycle-configuration --bucket "$NAME" 2>&1); then
   echo "Lifecycle rules already exist. Not changed."
-elif [[ $ANSWER == *"(NoSuchLifecycleConfiguration)"* ]]; then
+elif [[ $ANSWER =~ $AWS_ERROR"(NoSuchLifecycleConfiguration) when calling the GetBucketLifecycleConfiguration operation:" ]]; then
   aws s3api put-bucket-lifecycle-configuration --bucket "$NAME" --lifecycle-configuration '{
     "Rules": [{
       "ID": "old-versions", "Status": "Enabled", "Filter": {"Prefix": ""},
@@ -68,18 +69,18 @@ elif [[ $ANSWER == *"(NoSuchLifecycleConfiguration)"* ]]; then
     }]
   }' >/dev/null
 else
-  echo "$ANSWER"
+  printf '%s\n' "$ANSWER" >&2
   false
 fi
 
 if ANSWER=$(aws iam get-user --user-name "$NAME" 2>&1); then
   echo "User already exists."
-elif [[ $ANSWER == *"(NoSuchEntity)"* ]]; then
+elif [[ $ANSWER =~ $AWS_ERROR"(NoSuchEntity) when calling the GetUser operation:" ]]; then
   aws iam create-user --user-name "$NAME" >/dev/null
   aws iam wait user-exists --user-name "$NAME"
   echo "User created."
 else
-  echo "$ANSWER"
+  printf '%s\n' "$ANSWER" >&2
   false
 fi
 aws iam put-user-policy --user-name "$NAME" --policy-name Backups --policy-document '{

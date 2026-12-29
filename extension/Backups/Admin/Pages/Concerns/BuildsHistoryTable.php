@@ -466,8 +466,9 @@ trait BuildsHistoryTable
     {
         $row = static fn (string $name, string $label, string|HtmlString|null $value, string|HtmlString|null $below = null, array $actions = []) => Sheet::row(
             TextEntry::make('d_' . $name)->label($label)->state($value)->belowContent(blank($below) ? [] : [Text::make($below)]), $actions);
-        $mono = static fn (string $name, string $label, string $value) => Sheet::row(TextEntry::make('d_' . $name)->label($label)->state($value)
-            ->fontFamily(FontFamily::Mono)->copyable(request()->isSecure())->copyMessage('Copied'));
+        $mono = fn (string $name, string $label, string $value) => Sheet::row(
+            TextEntry::make('d_' . $name)->label($label)->state($value)->fontFamily(FontFamily::Mono),
+            [$this->copyAction('copyDetails_' . $name, 'Copy', $value)->extraAttributes(['aria-label' => 'Copy ' . lcfirst($label)])]);
         if ($record['kind'] !== 'run') {
             return [$row('created', 'Queued', $this->moment($record['created_at'])), $row('type', 'Type', $record['type']),
                 $row('origin', 'Started by', $record['origin']), $mono('task', 'Task ID', $record['request_id'])];

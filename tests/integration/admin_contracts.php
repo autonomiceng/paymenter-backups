@@ -758,12 +758,31 @@ PYTHON;
             // Execute the exact native click handler with a private clipboard
             // sink. No secret is placed in argv, output or fixture results.
             $javascript = <<<'JS'
-const fs = require('fs');
-const input = JSON.parse(fs.readFileSync(0, 'utf8'));
-let copied;
-const window = {navigator: {clipboard: {writeText: value => { copied = value; }}}};
-new Function('window', '$tooltip', '$store', input.handler)(window, () => {}, {theme: 'light'});
-if (copied !== input.expected) process.exit(1);
+const assert = require('node:assert/strict');
+const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+const click = new Function('window', 'navigator', '$tooltip', '$store', input.handler);
+
+(async () => {
+    for (const refusal of [false, true]) {
+        let finish;
+        const pending = new Promise((resolve, reject) => {
+            finish = refusal ? () => reject(new Error('Clipboard refused')) : resolve;
+        });
+        const writeText = value => {
+            assert.equal(value, input.expected);
+            return pending;
+        };
+        const messages = [];
+        const navigator = {clipboard: {writeText}};
+        click({navigator}, navigator, message => messages.push(message), {theme: 'light'});
+        assert.deepEqual(messages, []);
+        finish();
+        await new Promise(setImmediate);
+        assert.equal(messages.length, 1);
+        if (refusal) assert.match(messages[0], /select the text and copy/i);
+        else assert.equal(messages[0], 'Copied');
+    }
+})().catch(() => process.exit(1));
 JS;
             // The runner passes the Node that CI installs; PATH alone may find another one.
             $node = getenv('NODE_BINARY');
@@ -771,7 +790,7 @@ JS;
             $copy = new Symfony\Component\Process\Process([$node, '-e', $javascript], $base, null,
                 json_encode(['handler' => $handler, 'expected' => $passphrase], JSON_THROW_ON_ERROR));
             $copy->run();
-            testCheck($copy->isSuccessful(), 'Recovery key Copy changed imported passphrase bytes');
+            testCheck($copy->isSuccessful(), 'Recovery key Copy changed the passphrase or reported the wrong clipboard result');
             testCheck(!str_contains(json_encode($page->snapshot), 'TEST-SECRET-CANARY'), 'Revealed passphrase entered Livewire state');
             $results['recovery_key_show_and_copy_preserve_exact_passphrase'] = true;
         } finally { Illuminate\Support\Facades\URL::forceScheme(null); }
@@ -786,10 +805,29 @@ JS;
         try { $document->loadHTML('<?xml encoding="UTF-8">' . (modalPartial($page) ?? $page->html())); }
         finally { libxml_clear_errors(); libxml_use_internal_errors($previousErrors); }
         $scripts = (new DOMXPath($document))->query('//*[@data-backups-script]/span');
-        $installation = json_decode(file_get_contents($root . '/installation.json'), true)['installation_uuid'];
-        testCheck($scripts->length === 1 && $scripts->item(0)->textContent === str_replace("\nID=INSTALLATION_ID\n", "\nID=" . $installation . "\n",
-            file_get_contents($base . '/extensions/Others/Backups/resources/aws-setup.sh')), 'The AWS script does not name this installation');
+        $installation = json_decode($identity, true);
+        $idLine = "\nID=" . $installation['installation_uuid'] . "\n";
+        $rendered = $scripts->length === 1 ? $scripts->item(0)->textContent : '';
+        testCheck(str_contains($rendered, $idLine) && !str_contains($rendered, "\nID=INSTALLATION_ID\n")
+            && $rendered === str_replace("\nID=INSTALLATION_ID\n", $idLine,
+                file_get_contents($base . '/extensions/Others/Backups/resources/aws-setup.sh')),
+            'The AWS script does not name this installation');
         $results['aws_script_names_this_installation'] = true;
+
+        $identityPath = $root . '/installation.json';
+        $installation['installation_uuid'] .= "\n";
+        file_put_contents($identityPath, json_encode($installation, JSON_THROW_ON_ERROR));
+        try {
+            $invalid = Livewire\Livewire::test($class);
+            $invalid->call('mountAction', 'awsSetup');
+            $html = modalPartial($invalid) ?? $invalid->html();
+            testCheck(!str_contains($html, 'data-backups-script') && str_contains($html, 'The installation ID'),
+                'The AWS dialog showed a script with an invalid installation ID');
+            $results['aws_script_requires_valid_installation_id'] = true;
+        } finally {
+            file_put_contents($identityPath, $identity);
+        }
+
         Paymenter\Extensions\Others\Backups\Runtime::credentials([
             'access_key' => 'TEST-SECRET-CANARY-MODAL-ACCESS', 'secret_key' => 'TEST-SECRET-CANARY-MODAL-KEY',
         ]);

@@ -26,9 +26,13 @@ query = options.pop('--query', None)
 found = account['buckets' if service == 's3api' else 'users'].get(name)
 
 def refuse(code):
-    sys.exit('An error occurred (' + code + ')')
+    operation = ''.join(part.title() for part in call.split('-'))
+    lead = 'aws: [ERROR]: ' if account.get('cli_error_prefix') else '\n'
+    sys.exit(lead + 'An error occurred (' + code + ') when calling the ' + operation + ' operation: Fixture refusal')
 
 if call in account.get('refused', []): refuse('403' if call == 'head-bucket' else 'AccessDenied')
+if call == 'get-user' and 'get_user_error' in account:
+    sys.exit(account['get_user_error'])
 if call in ('create-bucket', 'create-user'):
     if found is not None: refuse('AlreadyExists')
 elif found is None:
@@ -89,7 +93,7 @@ class AwsSetupTests(unittest.TestCase):
     def test_a_paste_makes_a_private_bucket_and_a_key_for_this_installation_only(self):
         for region in ('us-west-2', 'us-east-1'):
             with self.subTest(region=region):
-                self.write({'buckets': {}, 'users': {}})
+                self.write({'buckets': {}, 'users': {}, 'cli_error_prefix': region == 'us-east-1'})
                 result = self.paste(region=region)
                 self.assertEqual((result.returncode, result.stderr), (0, ''))
                 account = self.account()
@@ -134,14 +138,27 @@ class AwsSetupTests(unittest.TestCase):
         self.paste()
         account = self.account()
         account['buckets'][NAME]['lifecycle'] = {'Rules': ['set by the owner']}
-        for call, code in (('head-bucket', '403'), ('get-user', 'AccessDenied'), ('get-bucket-lifecycle-configuration', 'AccessDenied')):
+        for call, code in (('head-bucket', '403'), ('get-bucket-lifecycle-configuration', 'AccessDenied')):
             with self.subTest(call=call):
                 refused = dict(account, refused=[call])
                 self.write(refused)
                 result = self.paste()
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('(' + code + ')', result.stdout)
+                self.assertIn('(' + code + ')', result.stderr)
                 self.assertEqual(self.account(), refused)
+
+    def test_an_unknown_user_lookup_error_is_reported_without_creating_a_user_or_key(self):
+        for diagnostic in (
+            'Unable to locate credentials. You can configure credentials by running "aws configure".',
+            'An error occurred (AccessDenied) when calling the GetUser operation: Inspect the (NoSuchEntity) policy.',
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.write({'buckets': {}, 'users': {}, 'get_user_error': diagnostic})
+                result = self.paste()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), diagnostic)
+                self.assertEqual(self.account()['users'], {})
+                self.assertNotIn('FAKE+SECRET/KEY', result.stdout)
 
     def test_without_an_installation_id_nothing_is_made(self):
         result = self.paste(SCRIPT)

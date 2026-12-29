@@ -1,17 +1,13 @@
 <?php
 namespace Paymenter\Extensions\Others\Backups\Admin\Pages\Concerns;
 
-use Filament\Actions\Action;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\RepeatableEntry\TableColumn;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Text;
-use Filament\Support\Enums\FontFamily;
-use Filament\Support\Enums\Size;
 use Illuminate\Support\HtmlString;
-use Illuminate\Support\Js;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 
@@ -39,8 +35,7 @@ trait BuildsHelp
             Sheet::section('Before you need it')->id('before-you-need-it')->schema([
                 Sheet::contentRow($text('Keep these outside this server. If it\'s lost, this page is lost too.')),
                 $row('guide', 'Restore guide', new HtmlString($this->guideLink('Open the guide')), 'Restores a backup without this page.', [
-                    Action::make('copyGuide')->label('Copy link')->icon('ri-file-copy-line')->button()->outlined()->size(Size::Small)->color('gray')
-                        ->visible(request()->isSecure())->alpineClickHandler(self::copyJs(Messages::RESTORE_GUIDE))]),
+                    $this->copyAction('copyGuide', 'Copy link', Messages::RESTORE_GUIDE, Messages::COPY_LINK_FAILED)]),
                 ...($this->keyState() === 'none' ? [] : [$row('key', 'Recovery key', fn () => $this->pendingKeyShort() ?? $this->keyInfo()['short'] ?? '',
                     'Opens the backups in S3. Its download includes the restore steps.', [$this->showRecoveryKeyAction()])]),
                 ...($s3 || filled($bucket) ? [$row('provider', 'S3 provider login', 'Your own login to the provider', 'The S3 keys saved here are lost with the server.')] : []),
@@ -114,12 +109,5 @@ trait BuildsHelp
                 Text::make(fn () => 'BACKUP-ID is under Details of a backup. Installation ID: ' . ($this->overview()['installation_uuid'] ?? 'not created yet') . '.'),
             ])->description('Works even when the site won’t start'),
         ];
-    }
-
-    /** Says Copied only once the browser copied it. Without HTTPS or permission it says what to do instead. */
-    private static function copyJs(string $text): string
-    {
-        return '(navigator.clipboard?.writeText(' . Js::from($text) . ') ?? Promise.reject())'
-            . '.then(() => $tooltip(\'Copied\', { theme: $store.theme, timeout: 2000 }), () => $tooltip(\'Not copied. Select the text and copy it.\', { theme: $store.theme, timeout: 5000 }))';
     }
 }

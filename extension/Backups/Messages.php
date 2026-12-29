@@ -13,6 +13,9 @@ final class Messages
     public const JOB_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/INSTALL.md#scheduler-and-job-locks';
     public const RESTORE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md';
 
+    public const COPY_FAILED = 'Not copied. Select the text and copy it.';
+    public const COPY_LINK_FAILED = 'Not copied. Open the link menu and copy its address.';
+
     public const STORAGE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/STORAGE.md';
 
     public static function incidentMail(string $key, string $reason): array
