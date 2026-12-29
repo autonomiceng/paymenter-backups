@@ -62,7 +62,8 @@ trait QueuesBackupActions
     protected function getHeaderActions(): array
     {
         // With no answer from the engine nothing can start, and the page says what to fix instead.
-        return [$this->createBackupAction()->visible(fn () => $this->readable())->extraAttributes(['x-cloak' => true, 'x-show' => "backupsTab === 'backups'"])];
+        return [$this->createBackupAction()->visible(fn () => $this->configured())
+            ->color(fn () => $this->nothingCanStart() ? 'gray' : 'primary')->extraAttributes(['x-cloak' => true, 'x-show' => "backupsTab === 'backups'"])];
     }
 
     /** Prefer a scheduled type that can run, then a database backup. */

@@ -94,6 +94,7 @@ trait BuildsHelp
                 $this->command(fn () => $this->terminalFunction()),
                 ...array_map(fn ($line) => Group::make([$text($line[0]), $this->command('paymenter_backups ' . $line[1])])->dense(), [
                     ['See backups and queued tasks:', 'overview --offline'],
+                    [new HtmlString('Import the private JSON file from recovery-key export. For a text download, ' . $this->guideLink('convert the key first', '#recovery-keys-and-encrypted-s3-copies') . '.'), 'encryption-key import < /private/key.json'],
                     ['Copy a backup out, with its manifest. This needs the live database:', 'export BACKUP-ID --output /new/folder'],
                     ['Check a backup on this server and show its contents:', 'verify BACKUP-ID --show'],
                     ['After an interrupted full backup, see what needs fixing. Changes nothing:', 'recover'],

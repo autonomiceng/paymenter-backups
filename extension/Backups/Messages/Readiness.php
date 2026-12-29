@@ -10,10 +10,9 @@ final class Readiness
     /**
      * A setup item from engine readiness, as words and fixes. Context carries
      * only display data the page already holds: suggestions, detected jobs and
-     * stores, the crontab user, the data folder, the command that sets a record aside and the last cron check-in. A problem without
-     * words of its own has no title, only what its error says.
+     * stores, the crontab user, the data folder, the command that sets a record aside and the last cron check-in.
      *
-     * @return array{title: ?string, text: string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
+     * @return array{title: string, text: string, fixes: list<array{lead: ?string, code: string}>, action: ?array{kind: string, label: string, target: ?string}, tone: string}
      */
     public static function readinessItem(string $code, array $detail, array $context = []): array
     {
@@ -23,7 +22,7 @@ final class Readiness
         $cronLead = 'Add this line with crontab -e as ' . ($user ?: 'the site user') . ', in place of any Paymenter scheduler line already there:';
         $scheduler = filled($suggest['scheduler'] ?? null) ? [['lead' => $cronLead, 'code' => $suggest['scheduler']]] : [];
         $settings = static fn (string $label, string $target) => ['kind' => 'settings', 'label' => $label, 'target' => $target];
-        $item = static fn (?string $title, string $text, array $fixes = [], ?array $action = null, string $tone = 'warning') => compact('title', 'text', 'fixes', 'action', 'tone');
+        $item = static fn (string $title, string $text, array $fixes = [], ?array $action = null, string $tone = 'warning') => compact('title', 'text', 'fixes', 'action', 'tone');
         // Engine names for the same conditions.
         $code = ['continuous-worker-present' => 'worker-continuous', 'job-command-unsupported' => 'job-unparseable', 'job-discovery-failed' => 'discovery-failed',
             'job-discovery-incomplete' => 'discovery-failed', 'job-discovery-stale' => 'discovery-stale'][$code] ?? $code;
@@ -36,9 +35,10 @@ final class Readiness
             $run = str_starts_with($record, 'runs/');
             $file = ($context['data_folder'] ?? '') . '/' . $record . ($run ? '/journal.json' : '.json');
             $command = ['lead' => ($run ? 'No copy? Run' : 'If a scheduled backup must not start again, turn off its schedule first. Then run') . ' this on the server as ' . ($user ?: 'the site user') . '. It sets the file aside and says what to do next:', 'code' => $context['set_aside']($record)];
-            return $item('A ' . ($run ? 'backup' : 'task') . ' record can\'t be read', 'Backups, cleanup and queued tasks wait, because it may hold unfinished work.', match (true) {
-                $code === 'private-state-permissions' => [['lead' => 'Check the owner and permissions of this file and its folder:', 'code' => $file]],
-                $run => [['lead' => 'Restore this file from a backup of the server:', 'code' => $file], $command],
+            return $item($code === 'private-state-permissions' ? 'Unsafe ' . ($run ? 'backup' : 'task') . ' record permissions'
+                : 'A ' . ($run ? 'backup' : 'task') . ' record can\'t be read', 'Backups, cleanup and queued tasks are paused.', match (true) {
+                $code === 'private-state-permissions' => [['lead' => 'The site user must own this file (0600) and its folder (0700):', 'code' => $file]],
+                $run => [['lead' => 'Restore this file from a server backup with permissions 0600:', 'code' => $file], $command],
                 // An older copy of a task could run again what was cancelled or done since.
                 default => [$command],
             });
@@ -51,8 +51,6 @@ final class Readiness
         $queueFix = filled($suggest['queue'] ?? null) ? [['lead' => 'Add this line with crontab -e as ' . ($user ?: 'the site user') . ':', 'code' => $suggest['queue']]] : [];
 
         switch ($code) {
-            case 'private-state-permissions':
-                return $item('File permissions', Codes::error($code));
             case 'installation-not-initialized':
             case 'installation-missing':
                 return $item('Save your settings', 'This creates the private data folder for backup history and saved keys.', [], $settings('Go to Settings', 'settings'), 'info');
@@ -69,7 +67,7 @@ final class Readiness
                     ? $item('Paymenter\'s cron job isn\'t running', 'It last ran ' . $last . '. Backups, uploads and checks wait until it runs again.', $scheduler)
                     : $item('Add Paymenter\'s cron job', 'Backups, uploads and checks run from it, once a minute. It hasn\'t run yet.', $scheduler);
             case 'storage-untested':
-                return $item('Test storage', 'The schedule can\'t be set or changed until a test passes. Backups you create yourself can already upload to S3.', [], ['kind' => 'storage-test', 'label' => '', 'target' => null], 'info');
+                return $item('Storage hasn’t been tested', 'A test must pass before you set or change the schedule.', [], ['kind' => 'storage-test', 'label' => '', 'target' => null], 'info');
             case 'job-uncoordinated':
                 $isQueue = ($job['kind'] ?? null) === 'queue-worker';
                 $fix = $isQueue ? $queueFix : $scheduler;
@@ -77,7 +75,7 @@ final class Readiness
                 return $item('Add a lock file to the ' . ($isQueue ? 'queue job' : 'cron job'), 'Full backups use it to pause the job while they copy.', $fix);
             case 'job-unparseable':
                 $fix = (($job['kind'] ?? null) === 'queue-worker') ? $queueFix : $scheduler;
-                if ($fix) { $fix[0]['lead'] = 'Backups can\'t read this line. Replace it with:'; }
+                if ($fix) { $fix[0]['lead'] = 'As ' . ($user ?: 'the site user') . ', replace this line in crontab -e with:'; }
                 return $item('Backups can\'t read a cron job', 'Full backups need to know which lock file each Paymenter job uses.',
                     [...($jobName ? [['lead' => 'Now:', 'code' => $jobName]] : []), ...$fix]);
             case 'worker-continuous':
@@ -85,7 +83,7 @@ final class Readiness
                 $fixes = [];
                 if ($unit) { $fixes[] = ['lead' => null, 'code' => 'systemctl disable --now ' . $unit]; }
                 elseif ($jobName) { $fixes[] = ['lead' => 'Now:', 'code' => $jobName]; }
-                return $item('Run the queue worker from cron', ($unit ?: 'The queue worker') . ' never stops, so full backups can\'t pause it. ' . ($unit ? 'Turn it off:' : 'Stop it first.'), [...$fixes, ...$queueFix]);
+                return $item('The queue worker runs continuously', 'Full backups need to pause it. ' . ($unit ? 'Turn off this service:' : 'Stop it first.'), [...$fixes, ...$queueFix]);
             case 'job-locks-unverified':
                 return $item('Add lock files to Paymenter\'s cron jobs', 'Full backups use lock files to pause cron jobs and queue workers while the database and files are copied.', $scheduler);
             case 'discovery-failed':
@@ -94,16 +92,17 @@ final class Readiness
                 return $item('Cron jobs haven\'t been checked yet', 'The check runs from Paymenter\'s cron job every few minutes. Full backups wait for it.', [], null, 'info');
             case 'job-lock-unsafe':
                 $lock = is_string($detail['lock'] ?? null) ? $detail['lock'] : null;
-                return $item('Fix a lock file' . ($lock ? ': ' . $lock : ''), 'It must be a regular file owned by the site user, with permissions 600. Create it with:',
-                    $lock ? [['lead' => null, 'code' => 'touch ' . self::shellWord($lock) . ' && chmod 600 ' . self::shellWord($lock)]] : []);
+                return $item('A lock file is missing or unsafe', 'Use a regular file owned by ' . ($user ?: 'the site user') . ' with permissions 0600. Do not use a symbolic link.',
+                    $lock ? [['lead' => null, 'code' => $lock]] : []);
             case 'job-lock-override-mismatch':
                 return $item('Lock files (override) don\'t match', 'The lock files under Advanced must be exactly the ones your cron jobs use. Clear the field to use the detected ones.', [], $settings('Go to Advanced', 'advanced'));
             case 'tool-capability-unsupported':
-                return $item('A binary lacks a needed feature', Codes::error($code), [], $settings('Go to Programs', 'advanced'));
+                return $item('A backup program lacks a required feature', Codes::error($code), [], $settings('Go to Programs', 'advanced'));
             case 'discovery-stale':
                 return $item('The cron job check is out of date', 'It refreshes every few minutes while Paymenter\'s cron job runs.', $scheduler, null, 'info');
             case 'app-key-not-in-backup':
-                return $item('The keys in .env don’t match Paymenter', 'A restored site could lose access to encrypted settings. Database backups can continue. ' . Codes::error($code));
+                return $item('The app keys don’t match', 'In ' . ($context['env_path'] ?? 'Paymenter’s .env')
+                    . ', set APP_KEY to Paymenter’s current key and APP_PREVIOUS_KEYS to any previous keys, separated by commas. Don’t generate new keys.');
             case 'external-durable-state-unsupported':
                 $stores = array_values(array_filter((array) ($detail['stores'] ?? ($context['unsupported_stores'] ?? [])), 'is_array'));
                 $drivers = array_values(array_unique(array_filter(array_map(static fn ($store) => is_string($store['driver'] ?? null) ? $store['driver'] : null, $stores))));
@@ -115,7 +114,7 @@ final class Readiness
                 foreach ($stores as $store) {
                     if (is_string($store['env'] ?? null) && is_string($store['suggest'] ?? null)) { $lines[] = $store['env'] . '=' . $store['suggest']; }
                 }
-                $fixes = array_map(static fn ($line, $index) => ['lead' => $index === 0 ? 'Set this in ' . ($context['env_path'] ?? '.env') . ', then run php artisan config:cache if you cache config. Users are logged out once.' : null, 'code' => $line], $lines, array_keys($lines));
+                $fixes = array_map(static fn ($line, $index) => ['lead' => $index === 0 ? 'Set this in ' . ($context['env_path'] ?? '.env') . '. If settings are cached, run php artisan config:cache in the Paymenter folder.' . (in_array('session', array_column($stores, 'kind'), true) ? ' Changing session storage signs users out.' : '') : null, 'code' => $line], $lines, array_keys($lines));
                 return $item('Move ' . $moved . ' out of ' . $named, 'Full backups can\'t copy data held outside Paymenter.', $fixes);
             case 'maintenance-driver-unsupported':
                 return $item('Use file-based maintenance mode', 'Full backups show Paymenter\'s maintenance page and need it stored as a file.', [['lead' => 'Set this in ' . ($context['env_path'] ?? '.env') . ':', 'code' => 'APP_MAINTENANCE_DRIVER=file']]);
@@ -140,13 +139,30 @@ final class Readiness
                 return $item('Install GnuPG', 'Backups use gpg with gpg-agent and gpgconf to encrypt uploads to S3' . (is_string($path) && $path !== '' ? '. It wasn\'t usable at ' . $path : ', and it wasn\'t found') . '. Install the complete gnupg package, or set its path under Programs.', [], $settings('Go to Programs', 'advanced'));
             case 'tool-unavailable':
                 $tool = is_string($detail['tool'] ?? null) ? $detail['tool'] : null;
-                $name = Settings::LABELS[$tool][0] ?? 'A required binary';
+                $name = Settings::LABELS[$tool][0] ?? 'A required program';
                 $path = is_string($detail['path'] ?? null) && $detail['path'] !== '' ? $detail['path'] : null;
                 return $item($name . ' not found', ($path ? 'Nothing usable at ' . $path . '. ' : '') . 'Fix the path under Programs, or leave it empty to detect it.', [], $settings('Go to Programs', 'advanced'));
             case 'gzip-busybox':
                 return $item('Install GNU gzip', Codes::error($code), [], $settings('Go to Programs', 'advanced'));
-            case 'timezone-data-unavailable':
-                return $item('Install time zone data', Codes::error($code), [], $settings('Go to Settings', 'settings'));
+            case 'disk-reserve-exceeded':
+                return $item('Too little free disk space', 'Free space on the server until it exceeds the Keep free limit.', [], $settings('Check space limits', 'storage'));
+            case 'archive-key-unavailable':
+                return $item('Recovery key missing', 'Import the original recovery key and fingerprint on the server.',
+                    [], ['kind' => 'help', 'label' => 'Import instructions', 'target' => 'command-line']);
+            case 'document-roots-invalid':
+                $section = $context['public_folders'] ?? 'public-folders';
+                return $item('Public web folders need correction', 'List every other public web folder, one full path per line.', [], $settings('Check public folders', $section));
+            case 's3-tls-required':
+            case 's3-endpoint-invalid':
+                return $item('Invalid S3 endpoint', Codes::error($code), [], $settings('Go to S3 settings', 's3'));
+            case 's3-prefix-invalid':
+                return $item('Invalid folder in bucket', Codes::error($code), [], $settings('Go to S3 settings', 's3'));
+            case 'schedule-overlaps-billing':
+                return $item('Full backups overlap billing', 'Choose a time outside the billing window.', [], $settings('Change schedule', 'schedule'));
+            case 'tool-path-invalid':
+                return $item('Invalid program path', Codes::error($code), [], $settings('Go to Programs', 'advanced'));
+            case 'storage-required':
+                return $item('No storage selected', Codes::error($code), [], $settings('Go to Settings', 'storage'));
             case 'billing-settings-unreadable':
                 return $item('Set Paymenter\'s billing time', 'Backups avoid Paymenter\'s daily billing run and need its time. Save "Cron Job Time" in Paymenter\'s settings.');
             case 'recovery-required':
@@ -159,22 +175,25 @@ final class Readiness
             case 'job-lock-busy':
             case 'busy':
                 return $item('Waiting for a running task', Codes::error($code), [], null, 'info');
-            case 'config-invalid':
             case 'schedule-field-invalid':
-                return $item('Check your settings', Codes::error($code), [], $settings('Go to Settings', 'settings'));
+                return $item('Invalid schedule', 'Check the days and times selected for backups.', [], $settings('Change schedule', 'schedule'));
+            case 'config-invalid':
+                return $item('Invalid backup settings', 'Review the saved settings and correct any errors.', [], $settings('Go to Settings', 'settings'));
         }
-        return $item(Codes::known($code) ? null : 'Backups can\'t start', Codes::error($code), [], $field ? $settings('Go to Settings', 'settings') : null);
+        // Use the same cause and next step as Details. Never turn an unknown engine value into page text.
+        [$reason, $next] = Codes::reasonAndNext($code);
+        $target = match ($code) {
+            'engine-unavailable', 'php-binary-mismatch', 'python-binary-invalid' => 'advanced',
+            'destination-unsafe', 'destination-inside-docroot', 'local-byte-budget-exceeded' => 'storage',
+            default => $field ? 'settings' : null,
+        };
+        return $item(rtrim($reason, '.'), $next ?? '', [], $target ? $settings(Messages::GO_TO_SETTINGS, $target) : null);
     }
 
     /** Give each reason once, both before submission and if readiness changes while the dialog is open. */
     public static function reasons(array $items): string
     {
-        $brief = static fn (array $item) => $item['title'] === null ? $item['text'] : $item['title'] . '.';
+        $brief = static fn (array $item) => rtrim($item['title'], '.') . '.';
         return implode(' ', array_unique(array_map($brief, $items)));
-    }
-
-    private static function shellWord(string $word): string
-    {
-        return preg_match('~^[A-Za-z0-9_@%+=:,./-]+$~D', $word) ? $word : escapeshellarg($word);
     }
 }

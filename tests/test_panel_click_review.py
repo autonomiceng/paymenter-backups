@@ -59,7 +59,7 @@ echo json_encode(match ($input['case']) {
     'create-links' => collect($page->createBackupAction()->getSchema(Filament\Schemas\Schema::make($page))->getFlatComponents())
         ->filter(fn ($component) => $component instanceof Filament\Actions\Action)->map(fn ($action) => $action->getUrl())->values(),
     'cron' => $call('serverChecks')[0]['color'],
-    'items' => array_map(fn ($item) => ['named' => $item['title'] !== null, 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
+    'items' => array_map(fn ($item) => ['title' => $item['title'], 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
     'create' => [$call('startLine', 'database-online'), $call('startLine', 'full-quiesced'), $call('cleanupWarning')],
     'blocked' => $call('nothingCanStart'),
@@ -202,7 +202,8 @@ class ClickReview(unittest.TestCase):
         # The engine's readiness reads no task records, so it stays ready here.
         records = [('requests', 'fixture-task', 'state-unreadable'), ('runs', 'fixture-run', 'history-identity-mismatch'), ('runs', 'fixture-owner', 'private-state-permissions')]
         items = unreadable('items', *records)
-        self.assertEqual([item['named'] for item in items], [True] * 3)
+        self.assertEqual(len(items), 3)
+        self.assertTrue(all(item['title'] for item in items))
         # A backup's record can be put back. An old copy of a task could run it again. Wrong permissions need neither.
         for item, expected in zip(items, (['cli.py .* set-aside requests/fixture-task'],
                                           ['^/.+/runs/fixture-run/journal.json', 'cli.py .* set-aside runs/fixture-run'], ['^/.+/runs/fixture-owner/journal.json'])):
@@ -219,10 +220,15 @@ class ClickReview(unittest.TestCase):
         named = {mode: {'state': 'needs-setup', 'items': [{'code': 'state-unreadable', 'detail': {'record': 'runs/fixture-run'}, 'field': None}]} for mode in ready}
         self.assertEqual(len(unreadable('items', ('runs', 'fixture-run', 'state-unreadable'), readiness=named)), 1)
 
-    def test_problems_without_a_title_are_all_shown(self):
+    def test_distinct_blockers_keep_their_own_reasons_and_fixes(self):
         items = self.items(('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}))
-        self.assertEqual([item['named'] for item in items], [False, False])
-        self.assertEqual(len({item['text'] for item in items}), 2)
+        self.assertEqual(len({item['title'] for item in items}), 2)
+        self.assertTrue(all(item['title'] and item['text'] for item in items))
+
+    def test_a_failed_configuration_read_still_explains_the_block(self):
+        overview = {'configuration': {'available': False, 'valid': False, 'error': 'credentials-unreadable'}}
+        self.assertTrue(self.page('blocked', overview=overview))
+        self.assertEqual(self.page('attention', overview=overview), 1)
 
     def test_full_backup_space_is_shown_once(self):
         full = [{'code': 'local-byte-budget-exceeded', 'detail': {}, 'field': None}]

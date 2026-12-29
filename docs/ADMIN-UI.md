@@ -39,7 +39,12 @@ and nothing needs attention. When S3 couldn't be reached at the last test, copie
 are marked "S3 copy unchecked". When the engine can't start, the page says so and names the
 folder that holds the backup files instead of showing an empty list.
 
-Needs attention shows each cause once, with its fix, broken things first. It uses the
+A failed backup shows its cause and next step under the title unless Needs attention
+already covers it. History still finds the cause in a search. If settings cannot be read,
+history stays available but the page makes no claims about schedules or storage.
+
+Needs attention shows each cause once, with its fix, broken things first. Actions shown
+there take the place of the same actions under Storage or the schedule. It uses the
 engine's readiness items and never rebuilds policy. Waiting states (the billing window, a
 busy job lock, another task) and missing S3 key or encryption setup never block a backup
 on this server; uploads wait instead. Server checks stay closed while everything passes.

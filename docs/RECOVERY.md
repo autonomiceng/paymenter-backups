@@ -186,8 +186,16 @@ with optional `--fingerprint FULL-FINGERPRINT`, and `credentials-rewrap`.
 Passphrases retain their exact UTF-8 bytes, including leading and trailing
 spaces. The administrator dialog shows and copies those same bytes; preserve
 all whitespace when saving or entering a recovery secret.
-**Recovery key missing.** Ask your server administrator to import the original
-key and fingerprint using `encryption-key import`. This restores **Get from S3**.
+**Recovery key missing.** On the server as the site user, use the function in
+**Help**, **Command line**. Run `paymenter_backups encryption-key import < /private/key.json`
+with the original JSON file from `recovery-key export`. This restores **Get from S3**.
+
+For a text download from the page, make a private JSON file outside all web folders
+(mode 0600). Set `passphrase` to the exact recovery secret and `fingerprint` to an
+object with `scheme`, `salt`, `iterations` (a number) and `value` from the download’s
+Fingerprint scheme, Fingerprint salt (hex), Fingerprint iterations and Fingerprint.
+Keep the original download and remove the temporary JSON file after import.
+
 Import reads JSON stdin containing `passphrase` and optional exported
 `fingerprint` parameters; acknowledgement reads JSON stdin containing the full
 `fingerprint`. Importing an exported identity preserves its scheme, salt,

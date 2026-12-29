@@ -39,13 +39,23 @@ trait BuildsHistoryTable
         return $scheduled;
     }
 
+    /** The newest finished backup broke. A running one doesn't hide it. */
+    private function lastFailedBackup(): ?array
+    {
+        $last = null;
+        foreach ($this->overview()['runs'] as $run) {
+            if (in_array($run['status'], ['deleted', 'running'], true)) { continue; }
+            if (!$last || $run['created_at'] > $last['created_at']) { $last = $run; }
+        }
+        return in_array($last['status'] ?? null, ['failed', 'interrupted', 'attention', 'damaged'], true) ? $last : null;
+    }
+
     /** History rows: queued or refused backup requests, then backups. */
     private function historyRows(bool $showDeleted, array $extraRuns = []): array
     {
         $rows = [];
         $started = [];
         $scheduled = $this->scheduledRequests();
-        $uploads = $this->uploadsToS3();
         $running = false;
         $runs = array_merge($this->overview()['runs'], $extraRuns);
         $skipped = $this->skippedRuns();
@@ -77,7 +87,7 @@ trait BuildsHistoryTable
             [$label, $color, $tone] = Statuses::runStatus($run);
             // While S3 can't be reached, what the page knows about copies there is old, and each failed upload has the same cause.
             $unchecked = $this->s3Unreachable();
-            $detail = Statuses::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 'uploads' => $uploads, 's3_unreachable' => $unchecked]);
+            $detail = Statuses::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false, 's3_unreachable' => $unchecked]);
             $cancel = $failed = null;
             $tasks = $this->tasksFor($run['run_id']);
             $active = array_values(array_filter($tasks, static fn ($task) => in_array($task['status'], self::ACTIVE, true)));
@@ -114,9 +124,9 @@ trait BuildsHistoryTable
     /** A setting named in a note's next step links to where it is changed. */
     private function linkedNote(string|HtmlString|null $note): string|HtmlString|null
     {
-        if (!is_string($note) || !preg_match('/(?<=lower )Keep free|(?<=in )Settings(?=,)/', $note, $found)) { return $note; }
-        $anchor = $found[0] === 'Keep free' ? 'settingsForm.minimum_free_bytes' : (str_contains($note, 'Settings, This server') ? 'storage' : 's3');
-        return new HtmlString(str_replace($found[0], '<a class="underline" href="' . e($this->settingsUrl($anchor)) . '">' . $found[0] . '</a>', e($note)));
+        if (!is_string($note) || !str_contains($note, 'in Settings,')) { return $note; }
+        $anchor = str_contains($note, 'Settings, This server') ? 'storage' : 's3';
+        return new HtmlString(str_replace('in Settings,', 'in <a class="underline" href="' . e($this->settingsUrl($anchor)) . '">Settings</a>,', e($note)));
     }
 
     private function schedulerWaitLine(): \Illuminate\Support\HtmlString
@@ -189,23 +199,26 @@ trait BuildsHistoryTable
         $isRun = static fn (array $record) => $record['kind'] === 'run';
         return $table
             ->records(function (int|string $page, int|string $recordsPerPage, ?string $search, ?string $sortColumn = null, ?string $sortDirection = null) {
-                return $this->historyPage(max(1, (int) $page), max(1, (int) $recordsPerPage), $search,
-                    $sortDirection === 'asc');
+                $result = $this->historyPage(max(1, (int) $page), max(1, (int) $recordsPerPage), $search, $sortDirection === 'asc');
+                // A failure explained above the list is still searchable. Keep separate task errors on the row.
+                $failed = $this->lastFailedBackup();
+                if (($failed['status'] ?? null) !== 'failed' || ($this->overview()['unreadable'] ?? []) || !($this->configuration()['available'] ?? false)) { return $result; }
+                return $result->through(static function ($row) use ($failed) {
+                    if (($row['run_id'] ?? null) === $failed['run_id'] && !$row['failed_task'] && !$row['cancel_request']) { $row['detail'] = null; }
+                    return $row;
+                });
             })
-            ->paginated([10, 25, 50, 100])->defaultPaginationPageOption(10)
+            ->paginated([5, 10, 25, 50, 100])->defaultPaginationPageOption(5)
             ->searchable()->searchPlaceholder('Search backups')
             ->recordClasses(fn (array $record) => ($record['run']['status'] ?? null) === 'running' ? 'backups-row-running' : null)
             ->columnManagerTriggerAction(fn (Action $action) => $action->label('Columns')->button())
             ->stackedOnMobile()
             // Merge, so the skin's shared table class set for every table stays.
-            ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history',
-                // The browser looks for #history while the tab is still hidden, so the table goes there itself.
-                'x-init' => "location.hash === '#history' && setTimeout(() => \$el.scrollIntoView())"], merge: true)
-            ->headerActions([
+            ->extraAttributes(['class' => 'backups-own-table backups-history', 'id' => 'history'], merge: true)
+            ->headerActions($this->hasDeletedRuns() ? [
                 Action::make('toggleDeleted')->label(fn () => $this->showDeleted ? 'Hide deleted' : 'Show deleted')->link()->color('gray')
-                    ->visible(fn () => $this->hasDeletedRuns())
                     ->action(function () { $this->showDeleted = !$this->showDeleted; $this->resetPage(); }),
-            ])
+            ] : [])
             ->columns([
                 TextColumn::make('created_at')->label('Started')->visibleFrom('sm')->sortable()
                     ->formatStateUsing(fn ($state) => $this->moment($state)),
@@ -467,7 +480,7 @@ trait BuildsHistoryTable
         $rows = [];
         if ($code !== null) {
             $rows[] = $row('reason', 'What went wrong', $reason);
-            $rows[] = $row('next', 'What to do', $next ?? 'Create a new backup. If it fails the same way, show the error code to whoever runs this server.', null,
+            $rows[] = $row('next', 'What to do', $next ?? 'Run paymenter_backups overview --offline on the server (Help, Command line).', null,
                 $action && $action['kind'] === 'settings' ? [$this->link('detailsFix', $action['label'], $this->settingsUrl($action['target'] ?? 'settings'))] : []);
         }
         if ($stopped) { $rows[] = $row('kept', 'Kept', 'Nothing. There is no file to restore.'); }

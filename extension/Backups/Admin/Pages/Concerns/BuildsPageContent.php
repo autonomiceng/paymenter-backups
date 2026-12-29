@@ -21,6 +21,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\HtmlString;
 use Paymenter\Extensions\Others\Backups\Messages;
 use Paymenter\Extensions\Others\Backups\Messages\Codes;
+use Paymenter\Extensions\Others\Backups\Messages\Readiness;
 use Paymenter\Extensions\Others\Backups\Panel\Head;
 use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 
@@ -42,7 +43,25 @@ trait BuildsPageContent
                 ->contained(false)
                 ->persistTabInQueryString('tab')
                 // The header sits outside the tabs, which switch without a server request.
-                ->extraAlpineAttributes(['x-effect' => 'backupsTab = tab'])
+                ->extraAlpineAttributes([
+                    'x-effect' => 'backupsTab = tab',
+                    // The target can be in a hidden tab or a closed section when the browser first looks for it.
+                    'x-init' => <<<'JS'
+                        if (location.hash) $nextTick(() => {
+                            const target = document.getElementById(location.hash.slice(1))
+                            if (!target || !$el.contains(target)) return
+                            $dispatch('expand-section', { id: target.id })
+                            $nextTick(() => {
+                                const scroll = () => target.scrollIntoView({ block: 'center' })
+                                scroll()
+                                // A section at the foot of the page needs room to open before it can scroll up.
+                                for (const animation of target.getAnimations({ subtree: true })) {
+                                    if (animation instanceof CSSTransition) animation.addEventListener('finish', scroll, { once: true })
+                                }
+                            })
+                        })
+                        JS,
+                ])
                 ->tabs([
                     Tab::make('Backups')->id('backups')->key('backups', isInheritable: false)->schema([
                         $sheet($this->cannotStartSection(), $this->attentionSection()),
@@ -62,24 +81,41 @@ trait BuildsPageContent
     /** The engine answered and setup is done, so the page knows which backups exist. */
     private function readable(): bool { return $this->overview() && $this->overviewError === null && $this->initialized(); }
 
+    /** History can still be read when the engine couldn’t load this site’s settings. */
+    private function configured(): bool { return $this->readable() && ($this->configuration()['available'] ?? false); }
+
     public function getHeading(): string|Htmlable { return 'Backups'; }
 
     /** One line under the title: whether the shop is backed up, or the first thing in the way. */
     public function getSubheading(): string|Htmlable|null
     {
-        ['label' => $label, 'color' => $color, 'link' => $link] = $this->headState() + ['link' => null];
-        return Head::line($label, $color, null, $link);
+        $state = $this->headState();
+        return Head::line($state['label'], $state['color'], $state['step'] ?? null, $state['link'] ?? null);
     }
 
-    /** @return array{label: string, color: string, link?: array{string, string}} */
+    /** @return array{label: string, color: string, step?: string, link?: array{string, string}} */
     private function headState(): array
     {
         $state = static fn (string $color, string $label, ?array $link = null) => array_filter(compact('color', 'label', 'link'));
         $this->overview();
         if ($this->overviewError !== null) { return $state('danger', 'Backups can\'t start'); }
+        if (!($this->configuration()['available'] ?? false)) { return $state('danger', 'Backup settings can’t be read'); }
         if (!$this->initialized()) { return $state('warning', 'Not set up'); }
         // What broke comes before anything that waits.
-        if ($this->lastBackupFailed()) { return $state('danger', 'Last backup failed'); }
+        if ($this->overview()['unreadable'] ?? []) { return $state('danger', 'Backups paused'); }
+        if ($failed = $this->lastFailedBackup()) {
+            $step = null;
+            if ($failed['status'] === 'failed' && !$this->hasItem($this->setupGroups(), $failed['error'] ?? '')
+                && !(($failed['error'] ?? null) === 'local-byte-budget-exceeded' && $this->spaceFull())) {
+                $step = Codes::error($failed['error'] ?? 'capture-failed');
+            }
+            return $state('danger', match ($failed['status']) {
+                'attention' => 'Backup needs recovery',
+                'damaged' => 'Last backup is damaged',
+                'interrupted' => 'Last backup was interrupted',
+                default => 'Last backup failed',
+            }) + ['step' => $step];
+        }
         if ($this->spaceFull()) { return $state('danger', 'Backup space is full'); }
         if ($this->uploadProblem() !== null) { return $state('danger', 'Uploads to S3 failed'); }
         if ($this->storageTestState() === 'failed') { return $state('danger', $this->uploadsToS3() ? 'S3 can\'t be used' : 'Storage test failed'); }
@@ -90,8 +126,8 @@ trait BuildsPageContent
             if ($this->blockers($mode) !== []) { return $state('warning', $type . ' backups can\'t run yet'); }
         }
         $scheduled = array_filter(array_keys(self::KINDS), fn ($mode) => $this->scheduled($mode));
-        if (!$scheduled) { return $state('warning', 'No backups scheduled', ['Set a schedule', $this->settingsUrl('schedule')]); }
         if ($this->attentionItems() !== []) { return $state('warning', 'Needs attention'); }
+        if (!$scheduled) { return $state('warning', 'No backups scheduled', $this->overview()['runs'] ? null : ['Set a schedule', $this->settingsUrl('schedule')]); }
         foreach ($scheduled as $mode) {
             $type = Messages::type($mode);
             $newest = $this->lastGood($mode);
@@ -102,21 +138,13 @@ trait BuildsPageContent
         // The copies the table shows. A newer backup may still be uploading.
         $copies = array_map(fn ($mode) => $this->lastGood($mode, 's3_'), array_combine($scheduled, $scheduled));
         foreach (array_filter($copies) as $mode => $copy) {
-            if ($this->overdue($copy, $mode)) { return $state('warning', 'S3 copy is overdue'); }
+            if ($this->overdue($copy, $mode)) { return $state('warning', 'S3 copy is overdue', ['Check storage', static::getUrl(['tab' => 'backups']) . '#storage-overview']); }
         }
         if (in_array(null, $copies, true)) { return $state('info', 'Newest backup isn\'t in S3 yet'); }
         foreach ($this->serverChecks() as $check) {
-            if ($check['color'] !== 'success') { return $state('warning', $check['label'] . ' needs attention', [Messages::SEE_THE_FIX, '#checks']); }
+            if ($check['color'] !== 'success') { return $state('warning', $check['label'] . ' needs attention', [Messages::SEE_THE_FIX, static::getUrl(['tab' => 'backups']) . '#checks']); }
         }
         return $state('success', 'Backed up');
-    }
-
-    /** The newest finished backup broke. A running one doesn't hide it. */
-    private function lastBackupFailed(): bool
-    {
-        $done = array_filter($this->overview()['runs'], static fn ($run) => !in_array($run['status'], ['deleted', 'running'], true));
-        usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
-        return in_array($done[0]['status'] ?? null, ['failed', 'interrupted', 'attention', 'damaged'], true);
     }
 
     private function spaceFull(): bool { return ($this->configuration()['space']['state'] ?? null) === 'full'; }
@@ -148,7 +176,7 @@ trait BuildsPageContent
     private function attentionItems(): array
     {
         $first = array_filter($this->setupGroups()['all'], static fn ($item) => $item['page'] ?? false);
-        if (!$this->initialized() || $this->overviewError !== null) {
+        if (!$this->initialized() || !($this->configuration()['available'] ?? false)) {
             // Setup itself has its own section, so only what stops it is left.
             return array_values(array_map(fn ($item) => $this->setupItem($item), array_filter($first, static fn ($item) => $item['code'] !== 'installation-not-initialized')));
         }
@@ -159,20 +187,21 @@ trait BuildsPageContent
         }
         $failed = $this->storageTestState() === 'failed';
         $uploads = $this->uploadProblem();
-        if ($failed || $uploads !== null) {
-            $why = $failed ? Codes::error($this->configuration()['installation']['storage_test']['error'] ?? null) : null;
-            $title = $uploads === null ? ($this->uploadsToS3() ? 'S3 can\'t be used' : 'The storage test failed')
-                : $uploads . ($uploads === 1 ? ' backup is' : ' backups are') . ' only on this server';
-            $items[] = $this->issue('storage', $title, implode(' ', array_filter([$why, match (true) {
-                $failed && $uploads !== null => 'Test storage again after you fix it, then upload each backup from the list. Until then the schedule can\'t be changed.',
-                $failed && $this->uploadsToS3() => 'Uploads fail until a test passes, and the schedule can\'t be changed.',
-                $failed => 'Test storage again after you fix it.',
-                default => ($uploads === 1 ? 'Its upload' : 'Their uploads') . ' to S3 failed. Choose Upload to S3 beside ' . ($uploads === 1 ? 'it' : 'each one') . ' in the list.',
-            }])), [], $failed ? [$this->button('alertStorage', $this->uploadsToS3() ? 'Go to S3 settings' : Messages::GO_TO_SETTINGS, $this->settingsUrl($this->uploadsToS3() ? 's3' : 'storage')), $this->testStorageAction()] : []);
+        if ($failed) {
+            $target = $this->uploadsToS3() ? 's3' : 'storage';
+            $actions = $target === 'storage' && $this->spaceFull() ? [] : [$this->button('alertStorage', $this->uploadsToS3() ? 'Go to S3 settings' : Messages::GO_TO_SETTINGS, $this->settingsUrl($target))];
+            $why = $this->configuration()['installation']['storage_test']['error'] ?? 'destination-probe-failed';
+            $items[] = $this->issue('storage', $this->uploadsToS3() ? 'S3 storage test failed' : 'Local storage test failed',
+                Codes::error($why) . ' Test again before changing the schedule.', [], [...$actions, $this->testStorageAction()]);
+        } elseif ($uploads !== null) {
+            $items[] = $this->issue('storage', $uploads . ($uploads === 1 ? ' upload failed' : ' uploads failed'),
+                'Fix the error beside each backup, then choose Upload to S3.');
         }
         foreach ($this->setupGroups() as $group) {
-            // Full backup space is already the first item.
-            foreach ($group as $item) { if ($item['code'] !== 'local-byte-budget-exceeded' || !$this->spaceFull()) { $items[] = $this->setupItem($item); } }
+            foreach ($group as $item) {
+                if ($item['code'] === 'local-byte-budget-exceeded' && $this->spaceFull()) { continue; }
+                $items[] = $this->setupItem($item);
+            }
         }
         if ($this->overview()['job_wait_overdue'] ?? false) {
             $items[] = $this->issue('job-wait', 'Database backups have waited a day', 'A Paymenter cron job or queue worker has held its lock file since then. Find the job that never finishes. Waiting backups then start by themselves.');
@@ -204,27 +233,30 @@ trait BuildsPageContent
     }
 
     /** One problem: what is wrong, what it means, the exact fix and its buttons. */
-    private function issue(string $key, ?string $title, string $text, array $fixes = [], array $actions = []): Component
+    private function issue(string $key, string $title, string $text, array $fixes = [], array $actions = []): Component
     {
         $below = [];
         foreach ($fixes as $fix) {
             if (filled($fix['lead'] ?? null)) { $below[] = Text::make($fix['lead']); }
             $below[] = $this->command($fix['code']);
         }
-        return Sheet::block(TextEntry::make('issue_' . md5($key))->label($title ?? $text)->hiddenLabel($title === null)->state($text)
+        return Sheet::block(TextEntry::make('issue_' . md5($key))->label($title)->state($text)
             ->belowContent($below ? [Group::make($below)->grow()->maxWidth('full')] : []), $actions);
     }
 
     /** The engine gave no answer. The page then says so, and where the backup files are, instead of showing none. */
     private function cannotStartSection(): Section
     {
-        return Sheet::section(fn () => $this->overviewError === 'python-binary-invalid' ? 'Python 3 can\'t be used' : 'The backup engine doesn\'t start')->id('cannot-start')
-            ->schema(fn () => [Sheet::contentRow(Group::make([
-                Text::make(fn () => ($this->overviewError === 'python-binary-invalid' ? 'Check its path in Settings, under Advanced.' : Codes::error($this->overviewError))
-                    . ' Until this is fixed, no backup runs and this page can\'t show the backups you have.'),
-                Actions::make([$this->button('cannotStartSettings', Messages::GO_TO_SETTINGS, $this->settingsUrl('advanced'))]),
-                Text::make(fn () => new HtmlString('Backups on this server are files in ' . e($this->backupFolder()) . '. You can restore one without this page. ' . $this->guideLink())),
-            ]))])
+        return Sheet::section(fn () => Readiness::readinessItem($this->overviewError ?? 'engine-unavailable', [])['title'])->id('cannot-start')
+            ->schema(function () {
+                $problem = Readiness::readinessItem($this->overviewError ?? 'engine-unavailable', []);
+                $action = $problem['action'];
+                return [Sheet::contentRow(Group::make([
+                    Text::make($problem['text']),
+                    ...(($action['kind'] ?? null) === 'settings' ? [Actions::make([$this->button('cannotStartSettings', $action['label'], $this->settingsUrl($action['target']))])] : []),
+                    Text::make(new HtmlString('No backups can run. Restore existing copies from ' . e($this->backupFolder()) . '. ' . $this->guideLink())),
+                ]))];
+            })
             // A data folder problem has its own row in Needs attention.
             ->visible(fn () => $this->overview() && $this->overviewError !== null && $this->overviewErrorCause === null && $this->privateRootProblem() === null);
     }
@@ -233,13 +265,13 @@ trait BuildsPageContent
     {
         return Sheet::section('No backups yet')->id('no-backups')->schema(fn () => [Sheet::contentRow(Group::make([
             Text::make(match (true) {
-                !$this->initialized() => 'Choose when backups run, where they are kept and how many. Nothing runs until you save.',
-                !$this->schedulerFresh() || $this->blockers('full-quiesced') !== [] => 'Fix the issues under Needs attention before creating your first full backup.',
+                !$this->initialized() => 'Choose where to keep backups and when to run them.',
+                !$this->schedulerFresh() || $this->blockers('full-quiesced') !== [] => 'Full backups must wait for the fixes above.',
                 $this->anyScheduled() => 'There is nothing to restore from until the first backup finishes.',
-                default => 'There is nothing to restore from. Create a full backup now, then set a schedule.',
+                default => 'Create a full backup so you have a copy to restore.',
             }),
             Actions::make([Action::make('setUpBackups')->label('Set up backups')->url($this->settingsUrl())])->visible(!$this->initialized()),
-        ]))])->visible(fn () => $this->noBackups());
+        ]))])->visible(fn () => $this->noBackups() && ($this->configuration()['available'] ?? false));
     }
 
     /** A record that can't be read may be a backup, so only a history that was read can be empty. */
@@ -254,18 +286,23 @@ trait BuildsPageContent
     /** The question this page answers first: is there a good recent backup, and where. */
     private function newestSection(): Section
     {
-        return Sheet::section('Newest verified backups')->id('newest')
-            ->afterHeader([$this->link('changeSchedule', 'Change schedule', $this->settingsUrl('schedule'))])
-            ->schema([
-                RepeatableEntry::make('newest')->hiddenLabel()
+        $hasRuns = fn () => $this->overview()['runs'] !== [];
+        return Sheet::section(fn () => $hasRuns() ? 'Newest verified backups' : 'Schedule')->id('newest')
+            ->afterHeader(fn () => $this->setupHasAction('schedule') ? [] : [
+                $this->link('changeSchedule', $this->anyScheduled() ? 'Change schedule' : 'Set a schedule', $this->settingsUrl('schedule')),
+            ])
+            ->schema(function () use ($hasRuns) {
+                // A schedule can exist before the first backup. Don't report an unreadable history as empty.
+                $copies = $hasRuns();
+                return [RepeatableEntry::make('newest')->hiddenLabel()
                     ->state(fn () => array_map(fn ($mode) => $this->newestRow($mode), ['full-quiesced', 'database-online']))
-                    ->table([TableColumn::make('Type')->hiddenHeaderLabel()->width('19%'), TableColumn::make('On this server')->width('27%'),
-                        TableColumn::make('In S3')->width('27%'), TableColumn::make('Next backup')->width('27%')])
-                    ->schema([TextEntry::make('type')->hiddenLabel()->weight('medium'), TextEntry::make('server')->label('On this server'),
-                        TextEntry::make('s3')->label('In S3'), TextEntry::make('next')->label('Next backup')]),
-                Sheet::plainRow(Text::make('If this server is lost, these backups are lost too.'), [$this->link('newestSetUpS3', 'Set up S3', $this->settingsUrl('s3'))])
-                    ->visible(fn () => !$this->uploadsToS3() && ($this->overview()['last_good']['local'] ?? null) !== null),
-            ])->visible(fn () => $this->readable() && ($this->overview()['runs'] !== [] || $this->anyScheduled()));
+                    ->table([TableColumn::make('Type')->hiddenHeaderLabel()->width('19%'),
+                        ...($copies ? [TableColumn::make('On this server')->width('27%'), TableColumn::make('In S3')->width('27%')] : []),
+                        TableColumn::make('Next backup')])
+                    ->schema([TextEntry::make('type')->hiddenLabel()->weight('medium'),
+                        ...($copies ? [TextEntry::make('server')->label('On this server'), TextEntry::make('s3')->label('In S3')] : []),
+                        TextEntry::make('next')->label('Next backup')])];
+            })->visible(fn () => $this->configured() && ($hasRuns() || $this->anyScheduled()));
     }
 
     private function newestRow(string $mode): array
@@ -276,10 +313,12 @@ trait BuildsPageContent
         }
         $copy = fn (?array $run, string $note = '') => $run === null ? self::twoLines('None')
             : self::twoLines($this->moment($run['created_at']), ucfirst($this->ago($run['created_at'])) . $note);
+        $remote = $this->lastGood($mode, 's3_');
+        $same = $remote && $local && $remote['run_id'] === $local['run_id'] && !$this->s3Unreachable();
         $next = $this->scheduleFor($mode)['next_at'] ?? null;
         $repeats = $this->repeats($mode);
         return ['type' => Messages::type($mode), 'server' => $copy($local),
-            's3' => $copy($this->lastGood($mode, 's3_'), $this->s3Unreachable() ? ', S3 copy unchecked' : ''),
+            's3' => $same ? self::twoLines('Same backup') : $copy($remote, $this->s3Unreachable() ? ', S3 copy unchecked' : ''),
             'next' => match (true) {
                 !$this->scheduled($mode) => self::twoLines('Off'),
                 $this->spaceFull() => self::twoLines('Waits for space', $repeats),
@@ -335,10 +374,33 @@ trait BuildsPageContent
 
     // ---------------------------------------------------------------- Storage
 
+    /** Targets already covered by the space and storage test warnings. */
+    private function storageAlerts(): array
+    {
+        $targets = $this->spaceFull() ? ['storage' => true] : [];
+        if ($this->storageTestState() === 'failed') {
+            $targets[$this->uploadsToS3() ? 's3' : 'storage'] = true;
+            $targets['storage-test'] = true;
+        }
+        return $targets;
+    }
+
+    /** When a warning has the action, omit it from the regular row. */
+    private function setupHasAction(string $target): bool
+    {
+        if (isset($this->storageAlerts()[$target])) { return true; }
+        foreach ($this->setupGroups() as $group) {
+            foreach ($group as $item) {
+                if (($item['action']['target'] ?? $item['action']['kind'] ?? null) === $target) { return true; }
+            }
+        }
+        return false;
+    }
+
     private function storageSection(): Section
     {
         $below = static fn (?string $text) => filled($text) ? [Text::make($text)] : [];
-        return Sheet::section('Storage')->id('storage-overview')->visible(fn () => $this->readable())->schema(function () use ($below) {
+        return Sheet::section('Storage')->id('storage-overview')->visible(fn () => $this->configured())->schema(function () use ($below) {
             $space = $this->configuration()['space'] ?? null;
             $here = (bool) ($this->storage()['keep_local'] ?? true);
             $bucket = $this->storage()['s3_bucket'] ?? null;
@@ -351,20 +413,20 @@ trait BuildsPageContent
                 Sheet::row(TextEntry::make('store_server')->label('This server')
                     ->state($space && $space['used'] !== null ? ($space['used'] ? Messages::bytes($space['used']) . ' of ' . Messages::bytes($space['budget']) . ' used' : 'Empty, ' . Messages::bytes($space['budget']) . ' limit') : 'Not read yet')
                     ->belowContent($below($here ? $this->keeps(false) : 'Each backup is deleted here once its S3 copy is verified')),
-                    [$this->link('storageServer', 'Change', $this->settingsUrl('storage'))]),
+                    $this->setupHasAction('storage') ? [] : [$this->link('storageServer', 'Change', $this->settingsUrl('storage'))]),
                 Sheet::row(TextEntry::make('store_s3')->label('S3')
                     ->state(!$s3 ? 'Off' : (filled($bucket) ? $bucket . (($this->encryption()['enabled'] ?? false) ? ', encrypted' : ', not encrypted') : 'No bucket set'))
-                    ->belowContent($below($s3 ? $this->keeps(true) : null)),
-                    [$this->link('storageS3', $s3 ? 'Change' : 'Set up S3', $this->settingsUrl('s3'))]),
+                    ->belowContent($below($s3 ? $this->keeps(true) : (($this->overview()['last_good']['local'] ?? null) ? 'Backups kept only here are lost if this server fails.' : null))),
+                    $this->setupHasAction('s3') ? [] : [$this->link('storageS3', $s3 ? 'Change' : 'Set up S3', $this->settingsUrl('s3'))]),
                 Sheet::row(Sheet::state(TextEntry::make('store_test')->label('Storage test'), $word, $color)
                     ->belowContent($tested === null || $this->storageTestWaiting() ? [] : [Text::make(new HtmlString($this->moment($tested) . ', ' . ($s3 ? Messages::IN_S3 : Messages::ON_SERVER)))]),
-                    [$this->testStorageAction()]),
+                    $this->setupHasAction('storage-test') ? [] : [$this->testStorageAction()]),
                 Sheet::row(TextEntry::make('store_cleanup')->label('Cleanup')->afterLabel($this->keepHint() === '' ? [] : [Sheet::tip('cleanupTip', $this->keepHint())])
                     ->state(match (true) { in_array(null, $pending, true) => 'Can\'t count old backups while another task runs', array_sum($pending) === 0 => 'Nothing to delete now',
                         default => array_sum($pending) . (array_sum($pending) === 1 ? ' old backup' : ' old backups') . ' to delete now' })
                     ->belowContent([Text::make(($this->formValues()['automatic_retention'] ?? true) ? 'Runs after each backup' : Messages::CLEANUP_OFF),
                         ...($skipped ? [$this->link('cleanupSkipped', $skipped . ($skipped === 1 ? ' backup skipped' : ' backups skipped'), static::getUrl(['tab' => 'backups', 'search' => 'cleanup skipped']) . '#history')] : [])]),
-                    [$this->applyRetentionAction()]),
+                    $this->cleanupError() !== null ? [] : [$this->applyRetentionAction()]),
             ];
         });
     }
@@ -403,7 +465,7 @@ trait BuildsPageContent
     private function checksSection(): Section
     {
         $failing = fn () => array_filter($this->serverChecks(), static fn ($check) => $check['color'] !== 'success');
-        return Sheet::section('Server checks')->id('checks')->visible(fn () => $this->readable())
+        return Sheet::section('Server checks')->id('checks')->visible(fn () => $this->configured())
             // Closed while everything passes or Needs attention already has the fix.
             ->collapsible()->collapsed(fn () => !array_filter($failing(), static fn ($check) => $check['fix_here']))
             ->afterHeader(function () use ($failing) {

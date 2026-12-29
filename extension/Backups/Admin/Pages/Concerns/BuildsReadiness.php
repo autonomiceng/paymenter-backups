@@ -28,6 +28,7 @@ trait BuildsReadiness
             'tools' => $this->checks()['tools'] ?? [],
             'unsupported_stores' => array_values(array_filter($this->checks()['stores'] ?? [], static fn ($store) => is_array($store) && ($store['supported'] ?? null) === false && ($store['kind'] ?? null) !== 'maintenance')),
             'env_path' => base_path('.env'),
+            'public_folders' => in_array('extra_docroots', $this->malformedKeys, true) ? 'public-folders' : ($this->initialized() ? 'advanced' : 'first-time-setup'),
             'data_folder' => $this->dataFolder(),
             'set_aside' => fn (string $record) => $this->terminalCommand('set-aside', $record),
             'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
@@ -71,9 +72,11 @@ trait BuildsReadiness
                 || in_array($context['suggestions']['scheduler'], array_column($rendered['fixes'], 'code'), true);
             return $rendered + ['scheduler' => $scheduler, 'code' => $item['code'], 'id' => $item['code'] . ':' . md5(json_encode($item['detail'] ?? [])), 'page' => $item['page'] ?? false, 'advisory' => $item['advisory'] ?? false];
         };
-        if (!$this->initialized()) {
+        if (!($configuration['available'] ?? false)) {
+            $groups['all'][] = $render(['code' => $configuration['error'] ?? 'engine-unavailable', 'page' => true]);
+        } elseif (!$this->initialized()) {
             $groups['all'][] = $render(['code' => 'installation-not-initialized', 'page' => true]);
-        } elseif (($configuration['available'] ?? false) && !($configuration['valid'] ?? false)) {
+        } elseif (!($configuration['valid'] ?? false)) {
             $groups['all'][] = $render(['code' => $configuration['error'] ?: 'config-invalid',
                 'field' => $configuration['error_field'] ?? Codes::field((string) $configuration['error']), 'page' => true]);
         }
@@ -124,19 +127,24 @@ trait BuildsReadiness
             uasort($items, static fn ($a, $b) => ($a['tone'] === 'info') <=> ($b['tone'] === 'info'));
             $groups[$group] = $items;
         }
-        // Items with the same title and fixes are shown once, and without a title only the same text. A fix line (such as the cron line) is shown once per
-        // group, under its first item.
+        // Keep distinct causes. Share commands within a group and actions across the page.
+        $actions = $this->storageAlerts();
         foreach ($groups as $group => $items) {
             $seen = [];
             $kept = [];
             foreach ($items as $id => $item) {
-                $key = ($item['title'] ?? $item['text']) . "\0" . json_encode(array_column($item['fixes'], 'code'));
+                $key = $item['title'] . "\0" . $item['text'] . "\0" . json_encode(array_column($item['fixes'], 'code'));
                 if (isset($kept[$key])) {
                     $groups[$group][$kept[$key]]['scheduler'] = ($groups[$group][$kept[$key]]['scheduler'] ?? false) || ($item['scheduler'] ?? false);
                     unset($groups[$group][$id]);
                     continue;
                 }
                 $kept[$key] = $id;
+                if ($action = $item['action']) {
+                    $target = $action['target'] ?? $action['kind'];
+                    if (isset($actions[$target])) { $groups[$group][$id]['action'] = null; }
+                    $actions[$target] = true;
+                }
                 $groups[$group][$id]['fixes'] = array_values(array_filter($item['fixes'], static function ($fix) use (&$seen) {
                     if (isset($seen[$fix['code']])) { return false; }
                     return $seen[$fix['code']] = true;
