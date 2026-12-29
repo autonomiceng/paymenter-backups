@@ -284,9 +284,9 @@ trait BuildsPageContent
 
     private function withShopSettings(?string $code, string $text): string|HtmlString
     {
-        if (!in_array($code, ['billing-settings-unreadable', 'staff-mail-not-configured'], true)
-            || !ShopSettings::canAccess() || !Route::has(ShopSettings::getRouteName())) {
-            return $text;
+        if (!in_array($code, ['billing-settings-unreadable', 'staff-mail-not-configured'], true)) { return $text; }
+        if (!ShopSettings::canAccess() || !Route::has(ShopSettings::getRouteName())) {
+            return $text . ' This requires access to the shop settings.';
         }
         return new HtmlString(e($text) . ' <a class="underline" href="' . e(ShopSettings::getUrl()) . '">Open shop settings</a>');
     }

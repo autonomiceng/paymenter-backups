@@ -213,7 +213,7 @@ trait SavesSettings
         }
         $body = $environment ? $message . ' Fix Programs under Advanced, save, then save your other changes.' : $message;
         $body = Codes::withWriterCause($body, $cause, $code);
-        Notification::make()->title('Settings not saved')->danger()->body($body)->send();
+        Notification::make()->title('Settings not saved')->danger()->body($this->withShopSettings($code, $body))->send();
     }
 
     /** Shows a data folder problem. False when there is none. */
