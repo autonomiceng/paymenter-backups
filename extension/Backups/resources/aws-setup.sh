@@ -6,13 +6,19 @@ if [[ ! $ID =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
   exit 1
 fi
 trap 'echo "Stopped. Fix the error above, then paste this again."' ERR
-export AWS_PAGER="" AWS_REGION="${AWS_REGION:-us-east-1}"
+export AWS_PAGER=""
+REGION=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
+if [[ -z $REGION ]]; then
+  REGION=$(aws configure get region) || [[ $? == 1 ]]
+fi
+export AWS_REGION="${REGION:-us-east-1}" AWS_DEFAULT_REGION="${REGION:-us-east-1}"
 NAME=paymenter-backups-$ID
+AWS_ERROR='^[[:space:]]*(aws: \[ERROR\]: )?An error occurred '
 
-if ANSWER=$(aws s3api head-bucket --bucket "$NAME" --query BucketRegion --output text 2>&1); then
-  AWS_REGION=$ANSWER
+if ANSWER=$(AWS_CLI_ERROR_FORMAT=legacy aws s3api head-bucket --bucket "$NAME" --query BucketRegion --output text 2>&1); then
+  AWS_REGION=$ANSWER AWS_DEFAULT_REGION=$ANSWER
   echo "Bucket already exists."
-elif [[ $ANSWER == *"(404)"* ]]; then
+elif [[ $ANSWER =~ $AWS_ERROR"(404) when calling the HeadBucket operation" ]]; then
   LOCATION=()
   if [ "$AWS_REGION" != us-east-1 ]; then
     LOCATION=(--create-bucket-configuration "LocationConstraint=$AWS_REGION")
@@ -20,15 +26,15 @@ elif [[ $ANSWER == *"(404)"* ]]; then
   aws s3api create-bucket --bucket "$NAME" "${LOCATION[@]}" >/dev/null
   echo "Bucket created."
 else
-  echo "$ANSWER"
+  printf '%s\n' "$ANSWER" >&2
   false
 fi
 aws s3api put-public-access-block --bucket "$NAME" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-versioning --bucket "$NAME" --versioning-configuration Status=Enabled
-if ANSWER=$(aws s3api get-bucket-lifecycle-configuration --bucket "$NAME" 2>&1); then
+if ANSWER=$(AWS_CLI_ERROR_FORMAT=legacy aws s3api get-bucket-lifecycle-configuration --bucket "$NAME" 2>&1); then
   echo "Lifecycle rules already exist. Not changed."
-elif [[ $ANSWER == *"(NoSuchLifecycleConfiguration)"* ]]; then
+elif [[ $ANSWER =~ $AWS_ERROR"(NoSuchLifecycleConfiguration) when calling the GetBucketLifecycleConfiguration operation" ]]; then
   aws s3api put-bucket-lifecycle-configuration --bucket "$NAME" --lifecycle-configuration '{
     "Rules": [{
       "ID": "old-versions", "Status": "Enabled", "Filter": {"Prefix": ""},
@@ -37,18 +43,18 @@ elif [[ $ANSWER == *"(NoSuchLifecycleConfiguration)"* ]]; then
     }]
   }' >/dev/null
 else
-  echo "$ANSWER"
+  printf '%s\n' "$ANSWER" >&2
   false
 fi
 
-if ANSWER=$(aws iam get-user --user-name "$NAME" 2>&1); then
+if ANSWER=$(AWS_CLI_ERROR_FORMAT=legacy aws iam get-user --user-name "$NAME" 2>&1); then
   echo "User already exists."
-elif [[ $ANSWER == *"(NoSuchEntity)"* ]]; then
+elif [[ $ANSWER =~ $AWS_ERROR"(NoSuchEntity) when calling the GetUser operation" ]]; then
   aws iam create-user --user-name "$NAME" >/dev/null
   aws iam wait user-exists --user-name "$NAME"
   echo "User created."
 else
-  echo "$ANSWER"
+  printf '%s\n' "$ANSWER" >&2
   false
 fi
 aws iam put-user-policy --user-name "$NAME" --policy-name Backups --policy-document '{
@@ -72,9 +78,14 @@ echo "Region:             $AWS_REGION"
 echo "Bucket:             $NAME"
 KEYS=$(aws iam list-access-keys --user-name "$NAME" --query 'length(AccessKeyMetadata)' --output text)
 if [ "$KEYS" = 0 ]; then
-  KEY=$(aws iam create-access-key --user-name "$NAME" \
-    --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
-  read -r KEY_ID SECRET <<<"$KEY"
+  if ! KEY=$(AWS_MAX_ATTEMPTS=1 aws iam create-access-key --user-name "$NAME" \
+    --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text) ||
+    ! read -r KEY_ID SECRET EXTRA <<<"$KEY" ||
+    [[ -z $KEY_ID || -z $SECRET || -n $EXTRA || $KEY_ID == None || $SECRET == None ]]; then
+    echo "Stopped. Check IAM > Users > $NAME > Security credentials for a key created just now." >&2
+    echo "Allow time for it to appear. If you find one, delete it before you paste this again." >&2
+    exit 1
+  fi
   echo "Access key ID:      $KEY_ID"
   echo "Secret access key:  $SECRET"
 else
