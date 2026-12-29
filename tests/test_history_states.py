@@ -82,6 +82,24 @@ class HistoryStates(unittest.TestCase):
         for code in ('delivery-ciphertext-unavailable', 's3-readback-mismatch'):
             self.assertTrue(after[code]['detail'])
 
+    def test_a_storage_test_does_not_clear_a_later_deferred_or_cancelled_upload_error(self):
+        error = 's3-delivery-failed'
+        runs = [run('kept', remote='failed', delivery_error=error)]
+        upload = dict(request_id='upload', run_id='kept', action='deliver', created_at=1050, finished_at=1100, error=error)
+        # A newer verification takes the progress line while the upload waits for another try.
+        verify = dict(request_id='verify', run_id='kept', action='verify', status='pending', created_at=1110)
+        def detail(tasks, passed_at):
+            rows, _, _ = self.render(runs, 'kept', tasks, configuration={'installation': {
+                'storage_test': {'state': 'passed', 'at': passed_at}}})
+            return rows['kept']['detail'] or ''
+        for status, tasks in [('deferred', [verify]), ('cancelled', [])]:
+            with self.subTest(status=status):
+                tasks = [*tasks, dict(upload, status=status)]
+                self.assertIn('tab=settings#s3', detail(tasks, 1099))
+                self.assertIn('tab=settings#s3', detail(tasks, 1100))
+                self.assertNotIn('tab=settings#s3', detail(tasks, 1101))
+        self.assertFalse(detail([dict(upload, status='cancelled', error=None)], 1099))
+
     def test_a_past_failure_does_not_rule_out_a_retry(self):
         for code in ('delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked'):
             runs = [run('kept', remote='failed', delivery_error=code)]

@@ -89,9 +89,9 @@ trait BuildsHistoryTable
             [$label, $color, $tone] = Statuses::runStatus($run);
             $unchecked = $this->s3Unreachable();
             $tasks = $this->tasksFor($run['run_id']);
-            // An older test cannot clear advice about a later upload attempt.
+            // Deferred and cancelled uploads keep the error and finish time of their last attempt.
             $retested = $run['remote'] === 'failed' && $passedAt !== null && $passedAt > ($run['finished_at'] ?? INF)
-                && !array_filter($tasks, static fn ($task) => $task['action'] === 'deliver' && $task['status'] === 'failed'
+                && !array_filter($tasks, static fn ($task) => $task['action'] === 'deliver' && !empty($task['error'])
                     && ($task['finished_at'] ?? INF) >= $passedAt);
             $detail = Statuses::runDetail($run + ['maintenance' => $this->overview()['maintenance'] ?? false,
                 's3_unreachable' => $unchecked, 's3_retested' => $retested]);
