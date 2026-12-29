@@ -248,6 +248,27 @@ the archive against the decrypted recovery document. GnuPG can write most of a f
 finds damage, so never use output from a decryption that failed. `verify_recovery.py --help`
 shows the same checks for files you decrypt yourself.
 
+### Recovery key mismatch
+
+The server's saved recovery key failed its check. The page cannot show or
+export that key. A matching fingerprint identifies the file to try, but it
+doesn't prove that the key on the server is intact.
+
+1. Find the **original** recovery file saved outside the server. Compare the
+   first 16 characters of its **Fingerprint** line with the value on the
+   Backups tab. For a JSON export, use the start of `fingerprint.value`.
+   A new key awaiting confirmation can have a different fingerprint.
+2. To check an earlier copy, the server owner can [restore a backup](#restore-a-backup)
+   encrypted with that key. Use the original recovery secret at the prompt,
+   a new folder and a new empty database. Stop after making the closed copy.
+   Leave the live shop and its credentials alone.
+3. For future uploads, keep all earlier keys. If the active key failed and
+   there is no pending key, use **Settings → S3 → Create new key**. Save the
+   new key outside the server before confirming it. If a key is pending,
+   check it first as described [above](#recovery-keys-and-encrypted-s3-copies).
+   Changing keys does not repair earlier copies or uploads already prepared
+   with the old key. Import cannot replace an existing key with the same fingerprint.
+
 ## Local and S3 copies
 
 Each backup tracks its local and S3 copies independently. Expiring a local copy

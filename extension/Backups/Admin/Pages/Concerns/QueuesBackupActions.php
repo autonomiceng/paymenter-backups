@@ -23,8 +23,8 @@ trait QueuesBackupActions
     {
         if (!$this->schedulerFresh()) {
             $last = $this->lastScheduledTick();
-            return $last ? 'Only when Paymenter\'s cron job runs again. It last ran ' . $this->ago($last)
-                : 'Only when Paymenter\'s cron job runs. It hasn\'t run yet';
+            return $last ? 'Only when the cron job runs again. It last ran ' . $this->ago($last)
+                : 'Only when the cron job runs. It hasn\'t run yet';
         }
         if ($mode !== null) {
             foreach ($this->readiness($mode)['items'] as $item) {

@@ -45,7 +45,7 @@ final class Settings
 
     public const EVERY_HOURS = [1, 2, 3, 4, 6, 8, 12];
 
-    private const S3_POLICIES = ['local-count' => 'Same as on this server', 'count' => 'Newest', 'age' => 'For', 'keep-all' => 'All'];
+    private const S3_POLICIES = ['local-count' => 'Match server', 'count' => 'Newest', 'age' => 'For', 'keep-all' => 'All'];
 
     public const SELECTS = [
         'full_schedule' => ['off' => 'Off', 'daily' => 'Daily', 'weekly' => 'Weekly'],

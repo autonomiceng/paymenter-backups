@@ -34,6 +34,7 @@ trait BuildsReadiness
             'set_aside' => fn (string $record) => $this->terminalCommand('set-aside', $record),
             'last_tick' => $this->lastScheduledTick() ? $this->ago($this->lastScheduledTick()) : null,
             'cron_fresh' => $this->schedulerFresh(),
+            'key_short' => $this->keyInfo()['short'],
             'uploads_wait_for_key' => $this->uploadsWaitForKey(),
         ];
     }
@@ -116,7 +117,7 @@ trait BuildsReadiness
         }
         // A local test is optional. S3 needs a verified destination before scheduling.
         if ($this->initialized() && ($configuration['valid'] ?? false) && $this->uploadsToS3() && !$this->storageTestWaiting() && !in_array($this->storageTestState(), ['passed', 'failed'], true)) {
-            $groups['all'][] = $render(['code' => 'storage-untested', 'advisory' => true]);
+            $groups['all'][] = $render(['code' => 'storage-untested', 'detail' => ['stale' => $this->storageTestState() === 'stale'], 'advisory' => true]);
         }
         if ($this->initialized() && $this->overviewError === null && (!$cronFresh || $cronCodes)) {
             array_unshift($groups['all'], $render(['code' => isset($cronCodes['scheduler-missing']) || !$cronCodes ? 'scheduler-missing' : 'billing-guard-stale', 'advisory' => !isset($cronCodes['scheduler-missing'])]));
@@ -128,6 +129,7 @@ trait BuildsReadiness
         }
         // Keep distinct causes. Share commands within a group and actions across the page.
         $actions = $this->storageAlerts();
+        $lastProgram = null;
         foreach ($groups as $group => $items) {
             $seen = [];
             $kept = [];
@@ -141,7 +143,16 @@ trait BuildsReadiness
                 $kept[$key] = $id;
                 if ($action = $item['action']) {
                     $target = $action['target'] ?? $action['kind'];
-                    if (isset($actions[$target])) { $groups[$group][$id]['action'] = null; }
+                    if ($target === 'programs') {
+                        // On phones the button follows the row. Show all the paths to fix before leaving the page.
+                        if ($lastProgram !== null) {
+                            [$previousGroup, $previousId] = $lastProgram;
+                            $groups[$previousGroup][$previousId]['action'] = null;
+                        }
+                        $lastProgram = [$group, $id];
+                    } elseif (isset($actions[$target])) {
+                        $groups[$group][$id]['action'] = null;
+                    }
                     $actions[$target] = true;
                 }
                 $groups[$group][$id]['fixes'] = array_values(array_filter($item['fixes'], static function ($fix) use (&$seen) {

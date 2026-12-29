@@ -54,6 +54,8 @@ $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($p
 echo json_encode(match ($input['case']) {
     'copies' => array_map('strval', $call('newestRow', 'database-online')),
     'head' => $call('headState')['color'],
+    'attention-link' => [$call('headState')['link'][1] ?? null,
+        array_map(fn ($row) => $row->getExtraAttributes()['id'] ?? null, $call('attentionItems'))],
     'empty' => $call('noBackups'),
     'first' => collect(Filament\Schemas\Schema::make($page)->components([$call('noBackupsSection')])->getFlatComponents())
         ->first(fn ($component) => $component instanceof Filament\Schemas\Components\Text)->getContent(),
@@ -61,6 +63,7 @@ echo json_encode(match ($input['case']) {
         ->filter(fn ($component) => $component instanceof Filament\Actions\Action)->map(fn ($action) => $action->getUrl())->values(),
     'cron' => $call('serverChecks')[0]['color'],
     'items' => array_map(fn ($item) => ['title' => $item['title'], 'text' => $item['text'], 'fixes' => array_column($item['fixes'], 'code'), 'leads' => array_column($item['fixes'], 'lead')], $call('setupGroups')['all']),
+    'program-check' => collect($call('serverChecks'))->firstWhere('label', 'Programs'),
     'program' => ($text = $call('toolHelp', 'tar')) === null ? null : [$text->getContent(), $text->getColor()],
     'create' => [$call('startLine', 'database-online'), $call('startLine', 'full-quiesced'), $call('cleanupWarning')],
     'blocked' => $call('nothingCanStart'),
@@ -140,6 +143,21 @@ class ClickReview(unittest.TestCase):
         self.assertTrue(unreachable(state='failed'))
         self.assertTrue(unreachable(state='failed', waiting=True))
         self.assertFalse(unreachable(state='passed', waiting=True))
+
+    def test_key_mismatch_links_to_the_saved_fingerprint_even_during_rotation(self):
+        key = dict(state='active', acknowledged=True, short='1234567890abcdef', pending_short='abcdef0123456789')
+        problem = dict(code='archive-key-mismatch', field='s3_encryption', detail={})
+        overview = {'configuration': {'encryption': {'enabled': True, 'key': key}, 'readiness': {
+            mode: {'state': 'needs-setup', 'items': [problem]} for mode in ('database-online', 'full-quiesced')}}}
+        inputs = dict(overview=overview, storage={'upload_s3': True})
+        link, targets = self.page('attention-link', **inputs)
+        self.assertIsNotNone(link)
+        destination, anchor = link.split('#')
+        self.assertEqual(destination, '/admin/backups?tab=backups')
+        self.assertIn(anchor, targets)
+        comparison = self.page('items', **inputs)[targets.index(anchor)]
+        self.assertIn(key['short'], comparison['title'] + comparison['text'])
+        self.assertNotIn(key['pending_short'], comparison['title'] + comparison['text'])
 
     def test_only_encrypted_uploads_without_a_confirmed_key_wait_for_it(self):
         def waits(enabled=True, s3=True, **key):
@@ -254,8 +272,10 @@ class ClickReview(unittest.TestCase):
             self.assertEqual(problem['fixes'], [])
 
     def test_distinct_blockers_keep_their_own_reasons_and_fixes(self):
-        items = self.items(('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}))
-        self.assertEqual(len({item['title'] for item in items}), 2)
+        problems = [('disk-reserve-exceeded', {}), ('archive-key-unavailable', {}), ('archive-key-mismatch', {}),
+                    ('tool-capability-unsupported', {'tool': 'dump'}), ('tool-capability-unsupported', {'tool': 'tar'})]
+        items = self.items(*problems)
+        self.assertEqual(len({item['title'] for item in items}), len(problems))
         self.assertTrue(all(item['title'] and item['text'] for item in items))
 
     def test_a_failed_configuration_read_still_explains_the_block(self):
@@ -270,6 +290,17 @@ class ClickReview(unittest.TestCase):
                 mode: {'state': 'needs-setup', 'items': items} for mode in ('database-online', 'full-quiesced')}}})
         self.assertEqual(attention('full', full), attention('full', []))
         self.assertEqual(attention('ok', full), attention('ok', []) + 1)
+
+    def test_broken_encryption_program_is_not_reported_as_ready(self):
+        path = '/opt/fixture/gpg'
+        code = 'archive-encryption-tool-unusable'
+        # The installation check covers capture programs. Only delivery checks GnuPG's helpers.
+        inputs = dict(checks={'tools': {'gpg': dict(configured=path, ok=False, code=code)}},
+                      overview={'configuration': {'readiness': {
+                          mode: {'state': 'needs-setup', 'items': [dict(code=code, field='gpg')]}
+                          for mode in ('database-online', 'full-quiesced')}}})
+        self.assertNotEqual(self.page('program-check', **inputs)['color'], 'success')
+        self.assertIn(path, self.page('items', **inputs)[0]['text'])
 
     def test_an_empty_path_names_the_program_in_use(self):
         def program(saved='', **found):

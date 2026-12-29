@@ -204,7 +204,7 @@ trait SavesSettings
     {
         $field = $field !== null && array_key_exists($field, Settings::LABELS) ? $field : Codes::field($code);
         $message = $code === 'schedule-overlaps-billing' && ($window = $this->billingWindow())
-            ? 'This time is too close to Paymenter\'s daily billing at ' . $window['time'] . ' ' . $window['timezone'] . '. Pick a time outside ' . $window['start'] . ' to ' . $window['end'] . '.'
+            ? 'This time is too close to daily billing at ' . $window['time'] . ' ' . $window['timezone'] . '. Pick a time outside ' . $window['start'] . ' to ' . $window['end'] . '.'
             : Codes::error($code);
         if ($field) {
             $this->addError('settings.' . $field, $message);

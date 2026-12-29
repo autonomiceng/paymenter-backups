@@ -11,8 +11,10 @@ final class Codes
         return preg_match('/^(.+?[.!?])\s+(\S.*)$/s', $text, $parts) ? [$parts[1], $parts[2]] : [$text, null];
     }
 
+    public const CHECK_TASK = 'See backups and queued tasks with paymenter_backups overview --offline (Help, Command line).';
+
     private const ERRORS = [
-        'scheduler-not-running' => 'No scheduled check-in from Paymenter\'s cron job or timer in the last five minutes. Start the cron job or timer, then wait for the next minute.',
+        'scheduler-not-running' => 'No check-in from the cron job or timer in the last five minutes. Start the cron job or timer, then wait for the next minute.',
         'observer-not-run' => 'Check the site user\'s separate health check job. It should run php artisan backups:observe every five minutes from the Paymenter folder.',
         'observer-stale' => 'The health check is overdue. Check the site user\'s separate cron job for php artisan backups:observe in the Paymenter folder.',
         'local-storage-not-ready' => 'Local backup storage isn\'t ready. Save your settings to create the backup folder or run php artisan backups:readiness --prepare. If that fails, check the site user\'s storage permissions and quota.',
@@ -25,31 +27,31 @@ final class Codes
         'config-coordination-required' => 'Save couldn\'t lock the settings. Run the normal Save command again.',
         'config-save-incomplete' => 'Save didn\'t finish. Open Settings again and check your settings and keys.',
         'config-write-outcome-unknown' => 'Refresh. If your changes are missing, reapply them and save.',
-        'billing-guard-stale' => 'Backups need Paymenter\'s cron job to have run in the last few minutes, so they can avoid the daily billing run. Check the cron job on the Backups tab.',
+        'billing-guard-stale' => 'The billing check is out of date. Check the scheduler on the Backups tab.',
         'billing-window-protected' => 'Starts after the daily billing run.',
-        'schedule-overlaps-billing' => 'This time is too close to Paymenter\'s daily billing run. Pick a time outside the window shown under the time.',
+        'schedule-overlaps-billing' => 'This time is too close to the daily billing run. Pick a time outside the window shown under the time.',
         'schedule-field-invalid' => 'A schedule setting is invalid. Review the schedule settings and try again.',
         'schedule-kind-required' => 'Name the schedule: add --kind full or --kind database.',
-        'scheduler-missing' => 'Backups couldn’t identify Paymenter’s scheduler. See the scheduler and worker guide on the Backups tab.',
-        'job-lock-busy' => 'A Paymenter cron job was still running. Tries again next minute.',
-        'job-coordination-unverified' => 'Backups could not verify Paymenter job locks. The backup will try again next minute.',
-        'job-locks-unverified' => 'A Paymenter job lacks a verified lock. Check the scheduler and queue jobs for this site.',
-        'job-uncoordinated' => 'A Paymenter job has no lock file. Check the job named on the Backups tab.',
-        'job-unparseable' => 'Backups can\'t read a Paymenter job. Check its command on the Backups tab.',
+        'scheduler-missing' => 'Backups couldn’t identify the scheduler. See the scheduler and worker guide on the Backups tab.',
+        'job-lock-busy' => 'A cron job was still running. Tries again next minute.',
+        'job-coordination-unverified' => 'Backups could not verify the job locks. The backup will try again next minute.',
+        'job-locks-unverified' => 'A job lacks a verified lock. Check the scheduler and queue jobs for this site.',
+        'job-uncoordinated' => 'A job has no lock file. Check the job named on the Backups tab.',
+        'job-unparseable' => 'Backups can\'t read a job. Check its command on the Backups tab.',
         'worker-continuous' => 'A job runs continuously. Full backups need the scheduler and workers to finish between runs.',
         'discovery-failed' => 'Backups couldn’t read the site user’s crontab.',
-        'discovery-stale' => 'The cron job check is out of date. It refreshes when Paymenter\'s cron job runs.',
+        'discovery-stale' => 'The cron job check is out of date. The scheduler refreshes it every few minutes.',
         'continuous-worker-present' => 'A job runs continuously. Full backups need the scheduler and workers to finish between runs.',
-        'job-command-unsupported' => 'Backups can\'t read a Paymenter job. Check its command on the Backups tab.',
+        'job-command-unsupported' => 'Backups can\'t read a job. Check its command on the Backups tab.',
         'job-discovery-failed' => 'Backups couldn’t read the site user’s crontab.',
         'job-discovery-incomplete' => 'Backups couldn’t check every job. The scheduler and worker list is incomplete.',
-        'job-discovery-stale' => 'The cron job check is out of date. It refreshes when Paymenter\'s cron job runs.',
-        'job-discovery-unknown' => 'Cron jobs haven\'t been checked yet. The check runs from Paymenter\'s cron job.',
+        'job-discovery-stale' => 'The cron job check is out of date. The scheduler refreshes it every few minutes.',
+        'job-discovery-unknown' => 'Cron jobs haven\'t been checked yet. The scheduler runs this check.',
         'job-lock-unsafe' => 'A lock file is missing or unsafe. It must be a regular file owned by the site user, with permissions 600.',
         'job-lock-override-mismatch' => 'The lock files under Advanced don\'t match the ones your cron jobs use. Clear the field to use the detected ones.',
-        'job-workers-running' => 'A Paymenter job is still running even though its lock files are held. Full backups wait until it stops.',
+        'job-workers-running' => 'A job is still running even though its lock files are held. Full backups wait until it stops.',
         'tool-capability-unsupported' => 'A binary is installed but lacks a feature backups need. Check its version under Advanced, Programs.',
-        'full-host-assumptions-acknowledgement-required' => 'Confirm in Settings that no other program writes to Paymenter\'s database or files.',
+        'full-host-assumptions-acknowledgement-required' => 'Confirm in Settings that no other program writes to the site’s database or files.',
         'no-concurrent-ddl-acknowledgement-required' => 'Confirm in Settings that updates and migrations don\'t run during backups.',
         'recovery-required' => 'A full backup didn\'t finish cleanly. Run paymenter_backups recover to see what to fix (Help, Command line).',
         'installation-not-initialized' => 'Save settings once to finish setup.',
@@ -66,10 +68,10 @@ final class Codes
         'gzip-busybox' => 'gzip on this server is BusyBox; Backups needs GNU gzip',
         'storage-required' => 'Keep backups on this server, upload them to S3, or both, in Settings.',
         'storage-untested' => 'Test storage with the current settings and recovery key before enabling automatic uploads.',
-        'config-write-failed' => 'Paymenter couldn\'t save settings to its database. Check the database connection and try again.',
-        'command-not-registered' => 'Paymenter did not load the Backups settings command. Check that CLI PHP can connect to Paymenter\'s database, then save again.',
+        'config-write-failed' => 'Settings couldn’t be saved to the database. Check the database connection and try again.',
+        'command-not-registered' => 'Paymenter did not load the Backups settings command. Check that CLI PHP can connect to the database, then save again.',
         'tool-unavailable' => 'A required binary wasn\'t found. Fix it under Advanced, Programs, or leave the path empty to detect it.',
-        'tool-path-invalid' => 'Enter a full path, for example /usr/bin/tar.',
+        'tool-path-invalid' => 'Enter the full path to the program or clear the field for automatic detection.',
         'plaintext-offsite-acknowledgement-required' => 'To upload unencrypted backups to S3, confirm that backups in S3 won\'t be encrypted.',
         'remote-configuration-required' => 'Enter a bucket name to upload backups to S3.',
         's3-tls-required' => 'The endpoint must start with https://.',
@@ -81,41 +83,41 @@ final class Codes
         'private-root-unsafe' => 'The data folder can\'t be a symlink. Enter its real path.',
         'private-root-unavailable' => 'PHP can\'t open the data folder. Check that the site user can access it and that this site\'s PHP open_basedir includes it if set.',
         'document-roots-invalid' => 'The saved list of public web folders is damaged, so backups are blocked. In Settings, enter every other public web folder, one full path per line, and confirm the list.',
-        'owner-mismatch' => 'Check the site account and folder permissions. The account running Backups must own both the Paymenter folder and the Backups data folder. Only the data folder requires mode 0700.',
+        'owner-mismatch' => 'Unsafe folder ownership or permissions. The site user must own both the Paymenter folder and the Backups data folder. Only the data folder requires mode 0700.',
         'private-state-permissions' => 'The data folder has unsafe permissions. The site user must own its folders (0700) and files (0600).',
         'private-file-invalid' => 'A file in the data folder is unsafe. Check for links and make sure the site user owns the file with permissions 0600.',
         'private-write-failed' => 'The data folder isn\'t writable. Check free disk space and give the site user write access to the data folder.',
         'state-unreadable' => 'A file in the data folder can\'t be read. Check the site user\'s access to the folder.',
         'installation-mismatch' => 'This data folder belongs to another Paymenter installation. Use this site\'s original data folder.',
         'installation-missing' => 'Save settings once to finish setup.',
-        'extension-uninstalled' => 'The Backups extension isn\'t installed.',
+        'extension-uninstalled' => 'Backups isn’t installed. Check the Backups installation in Paymenter’s Extensions.',
         'native-secret-row-refused' => 'A Backups setting may contain a secret. Identify the encrypted or secret entry for Backups in Paymenter\'s settings table. Verify the original key is stored safely before planning a repair.',
-        'billing-settings-unreadable' => 'Paymenter\'s daily billing time isn\'t set. Save "Cron Job Time" in Paymenter\'s settings.',
-        'framework-store-context-invalid' => 'Backups couldn\'t read Paymenter\'s cache, session and queue settings. Check that the site user can read Paymenter\'s configuration.',
-        'database-connection-invalid' => 'Backups couldn\'t read Paymenter\'s database connection. Check DB_CONNECTION and DB_DATABASE in Paymenter\'s .env against the active database.',
+        'billing-settings-unreadable' => 'The daily billing time isn’t set. Save "Cron Job Time" in Paymenter\'s settings.',
+        'framework-store-context-invalid' => 'Backups couldn\'t read the cache, session and queue settings. Check that the site user can read Paymenter\'s configuration.',
+        'database-connection-invalid' => 'Backups couldn\'t read the database connection settings. Check DB_CONNECTION and DB_DATABASE in Paymenter\'s .env against the active database.',
         'database-pdo-driver-unavailable' => 'PHP lacks the MySQL driver. Enable pdo_mysql for the command-line PHP selected in Settings under Advanced, Programs.',
         'database-connection-failed' => 'PHP couldn\'t connect to the database. Check DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME and DB_PASSWORD in Paymenter\'s .env.',
         'database-tls-unsupported' => 'Backups can\'t use the configured database TLS options. Keep TLS enabled and use a backup service that supports these options.',
         'database-driver-unsupported' => 'Backups needs MySQL or MariaDB. Check that DB_CONNECTION in Paymenter\'s .env matches your database (mysql or mariadb).',
         'database-prefix-unsupported' => 'The table prefix contains unsupported characters. Check prefix in Paymenter\'s config/database.php. Backups accepts only letters, numbers and underscores.',
         'application-unavailable' => 'Backups couldn\'t load Paymenter. Check that the site user can read Paymenter\'s folder.',
-        'python-binary-invalid' => 'Python 3.10 or newer wasn\'t found at the configured path. Fix it under Advanced, Programs.',
-        'php-binary-mismatch' => 'The configured PHP path isn\'t PHP CLI, or isn\'t the PHP version Paymenter runs on. Fix it under Advanced, Programs.',
-        'engine-unavailable' => 'Backups couldn\'t start Python. Check the Python and PHP paths in Settings under Advanced, Programs.',
+        'python-binary-invalid' => 'Invalid Python program. Enter the full path to Python 3.10 or newer.',
+        'php-binary-mismatch' => 'Invalid PHP program. Enter the full path to the PHP CLI version Paymenter uses (8.3 or newer).',
+        'engine-unavailable' => 'Backups couldn’t start Python. Check the Python and PHP paths under Advanced, Programs.',
         'bridge-failed' => 'Backups couldn\'t read Paymenter\'s settings. Check that the site user can read Paymenter\'s .env and connect to the database.',
         'bridge-identity-mismatch' => 'Backups found a different Paymenter installation. Check the application path in the server\'s backup command.',
-        'bridge-required' => 'Run this with the command shown under Help, Command line.',
+        'bridge-required' => 'Paymenter connection missing. Run the command shown under Help, Command line.',
         'bridge-command-invalid' => 'This version of the extension can\'t run this command. Reinstall a matching extension ZIP.',
-        'bridge-unavailable' => 'Backups couldn\'t read Paymenter\'s settings. Check that the site user can read Paymenter\'s configuration and database.',
-        'private-pipe-required' => 'Use the Backups page or the command shown under Help, Command line.',
-        'billing-event-unverified' => 'Backups could not verify Paymenter\'s daily billing schedule. Check the native cron job and billing time before running full backups.',
-        'billing-guard-unavailable' => 'The cron job could not record Paymenter\'s billing schedule. Check that the site user can write the data folder.',
-        'backup-tick-unavailable' => 'Paymenter\'s scheduler could not start Backups. Check the configured binaries and the data folder.',
+        'bridge-unavailable' => 'Paymenter settings unavailable. Check that the site user can read Paymenter’s configuration and database.',
+        'private-pipe-required' => 'This command needs private input. Run the command shown under Help, Command line.',
+        'billing-event-unverified' => 'The daily billing schedule couldn’t be verified. Check the cron job and billing time before running full backups.',
+        'billing-guard-unavailable' => 'The cron job could not record the billing schedule. Check that the site user can write the data folder.',
+        'backup-tick-unavailable' => 'The scheduler couldn’t start Backups. Check the program paths and data folder.',
 
         // Credentials
         'credentials-file-ambiguous' => 'Multiple credentials files found. Preserve all copies and identify which one belongs to this installation before planning a repair.',
         'credentials-unreadable' => 'Saved keys can\'t be read. Restore the matching APP_KEY or APP_PREVIOUS_KEYS in Paymenter\'s .env. Keep the credentials file for earlier S3 backups.',
-        'credentials-invalid' => 'Enter both access key ID and secret access key.',
+        'credentials-invalid' => 'Invalid S3 access keys. Check the access key ID and secret access key from your provider.',
         'credentials-save-failed' => 'The encrypted keys file couldn\'t be written. Check that the site user can write the data folder.',
         's3-credentials-required' => 'Add S3 keys in Settings, S3, to upload backups.',
 
@@ -150,19 +152,19 @@ final class Codes
         'legacy-plaintext-delivery-blocked' => 'The last upload was blocked because it started before encryption was required. Keep the local copy.',
 
         // Capture
-        'maintenance-unsafe' => 'Full backups need Paymenter\'s standard maintenance mode, with no secret bypass URL or redirect. Check who put the site into maintenance mode and wait until that work is finished.',
+        'maintenance-unsafe' => 'Unsafe maintenance settings. Check who put the site in maintenance mode and wait for that work to finish. Full backups need standard maintenance mode without a bypass URL or redirect.',
         'maintenance-driver-unsupported' => 'Full backups need file-based maintenance mode. Set APP_MAINTENANCE_DRIVER=file in .env.',
         'extension-files-changed' => 'Extension files changed during the copy. Keep extension files unchanged during backup. Scheduled backups try again at the next full backup time.',
         'maintenance-changed' => 'Someone turned maintenance mode on or off during the backup. Try again.',
         'maintenance-ownership-uncertain' => 'The site may still be in maintenance mode. Run paymenter_backups recover (Help, Command line).',
         'process-state-uncertain' => 'A backup process may still be running. Run paymenter_backups recover (Help, Command line).',
         'app-key-not-in-backup' => 'Paymenter\'s keys don\'t match .env. Compare APP_KEY and APP_PREVIOUS_KEYS in Paymenter\'s .env with the active configuration. Preserve the original keys.',
-        'external-durable-state-unsupported' => 'Paymenter keeps data outside its database and files, for example in Redis. Full backups need file or database storage. The Backups tab lists the .env changes.',
-        'external-symlink-target' => 'A link in Paymenter is broken or points outside its folder. Check where it should lead without moving live files. Full backups need every link to resolve inside Paymenter. Back up shared files separately.',
+        'external-durable-state-unsupported' => 'The site stores data elsewhere, for example in Redis. Full backups need file or database storage. The Backups tab lists the .env changes.',
+        'external-symlink-target' => 'Broken or external link in Paymenter. Check where the link should lead without moving live files. Full backups need every link to resolve inside Paymenter. Back up shared files separately.',
         'unsupported-db-objects' => 'The database has views, triggers, routines, events or non-InnoDB tables. These backups support InnoDB tables only.',
         'unsupported-database' => 'The database name is missing. Set DB_DATABASE in Paymenter\'s .env to the name of the shop database.',
         'database-inventory-failed' => 'The database couldn\'t be inspected. Check the database user\'s permissions.',
-        'database-changed-during-capture' => 'The database changed during the backup. Pause other programs that write to it before the next full backup.',
+        'database-changed-during-capture' => 'The database changed during the backup. Pause other programs that write to the database before the next full backup.',
         'capture-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
         'child-failed' => 'A backup tool failed. Check Programs under Advanced, and file permissions. Keep application files unchanged during the backup.',
@@ -303,24 +305,29 @@ final class Codes
     public static function error(?string $code): string
     {
         if ($code === null || $code === '') { return ''; }
-        return self::ERRORS[$code] ?? 'The task failed with an unrecognized error. See the task with paymenter_backups overview --offline (Help, Command line).';
+        return self::ERRORS[$code] ?? 'The task failed with an unrecognized error. ' . self::CHECK_TASK;
     }
 
     /** What each program must be, by the engine's check. */
     private const TOOLS = [
         'python' => 'Python 3.10 or newer', 'php' => 'PHP CLI 8.3 or newer', 'dump' => 'mysqldump or mariadb-dump',
-        'mysql' => 'the mysql or mariadb client', 'tar' => 'GNU tar', 'gzip' => 'GNU gzip', 'gpg' => 'GnuPG',
+        'mysql' => 'the mysql or mariadb client', 'tar' => 'GNU tar', 'gzip' => 'GNU gzip', 'gpg' => 'gpg',
     ];
+
+    public static function requiredProgram(?string $tool): string
+    {
+        return self::TOOLS[$tool] ?? 'a compatible program';
+    }
 
     /** Why a detected program can't be used and what to enter, for the text under its empty path. */
     public static function toolProblem(string $tool, ?string $code, string $program): string
     {
-        $needed = self::TOOLS[$tool];
+        $needed = self::requiredProgram($tool);
         return match (true) {
             $code === 'archive-encryption-tool-unusable' => 'Not usable. Install the complete gnupg package.',
             $program === '' => 'Not found',
             $code === 'gzip-busybox' => $program . ' is BusyBox. Backups needs GNU gzip.',
-            $code === 'tool-capability-unsupported' => $program . ' isn\'t ' . $needed . ', which backups need. Enter the path to ' . $needed . '.',
+            $code === 'tool-capability-unsupported' => $program . ' is incompatible. Enter the path to ' . $needed . '.',
             default => $program . ' can\'t be run. Enter the path to a working copy of ' . $needed . '.',
         };
     }
