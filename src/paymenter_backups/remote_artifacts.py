@@ -150,17 +150,6 @@ def _spool_reader(state, item, kind):
     return reader
 
 
-def check_upload_files(state, item):
-    """Check the two recorded identities without reading encrypted data."""
-    spools = item['delivery_intent'].get('spools') or {}
-    for kind in ('archive', 'recovery'):
-        receipt = spools.get(kind) if isinstance(spools, dict) else None
-        if not isinstance(receipt, dict) or receipt.get('name') != 'delivery.' + kind + '.gpg' or 'identity' not in receipt:
-            raise BackupError('delivery-ciphertext-unavailable')
-        with _spool_reader(state, item, kind)():
-            pass
-
-
 def _write_spool(state, envelope, item, kind, chunks):
     from . import artifacts
     location = _location(state, item)

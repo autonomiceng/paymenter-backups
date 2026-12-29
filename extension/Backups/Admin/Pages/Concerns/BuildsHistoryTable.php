@@ -88,8 +88,6 @@ trait BuildsHistoryTable
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
             [$label, $color, $tone] = Statuses::runStatus($run);
             $unchecked = $this->s3Unreachable();
-            // A previous attempt may have used a different bucket, folder or upload format.
-            if (Statuses::needsNewCapture($run['delivery_error'] ?? null)) { $run['delivery_error'] = null; }
             $tasks = $this->tasksFor($run['run_id']);
             // An older test cannot clear advice about a later upload attempt.
             $retested = $run['remote'] === 'failed' && $passedAt !== null && $passedAt > ($run['finished_at'] ?? INF)
@@ -112,8 +110,7 @@ trait BuildsHistoryTable
                 usort($done, static fn ($a, $b) => $b['created_at'] <=> $a['created_at']);
                 $note = ($done[0]['status'] ?? null) === 'failed' ? Statuses::failedTask($done[0], $run) : null;
                 if ($note !== null && $done[0]['action'] === 'deliver') {
-                    if ($unchecked || ($run['upload_refusal'] ?? null) || Statuses::needsNewCapture($done[0]['error'])
-                        || ($retested && Statuses::genericUploadError($done[0]['error']))) { $note = null; }
+                    if ($unchecked || ($retested && Statuses::genericUploadError($done[0]['error']))) { $note = null; }
                 }
                 if ($note !== null) { [$detail, $failed] = [$note, $done[0]]; }
             }
@@ -258,7 +255,7 @@ trait BuildsHistoryTable
                 Action::make('retryUpload')->label('Upload to S3')->icon('ri-upload-cloud-2-line')->button()->outlined()->size(Size::Small)->color('gray')
                     ->disabled(fn () => $this->s3Unreachable())->tooltip(fn () => $this->s3Unreachable() ? 'Test storage must pass first.' : null)
                     ->visible(fn (array $record) => $isRun($record) && ($record['run']['remote'] ?? null) === 'failed' && $record['run']['status'] === 'ready'
-                        && !($record['run']['upload_refusal'] ?? null) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
+                        && $record['run']['local'] && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                     ->action(fn (array $record) => $this->queue('deliver', ['run_id' => $record['run_id']], 'Upload to S3 queued')),
                 Action::make('verifyFirst')->label('Verify')->icon('ri-shield-check-line')->button()->outlined()->size(Size::Small)->color('gray')
                     ->tooltip('Checks the backup against its checksums.')
@@ -291,7 +288,6 @@ trait BuildsHistoryTable
                     Action::make('copy')->label('Upload to S3')->icon('ri-upload-cloud-2-line')
                         // A new upload never replaces an encrypted copy, so it can't repair one or move one out of an old folder.
                         ->visible(fn (array $record) => $isRun($record) && $record['run']['status'] === 'ready' && !$record['run']['in_s3']
-                            && !($record['run']['upload_refusal'] ?? null)
                             && !(in_array($record['run']['remote'], ['missing', 'damaged'], true) && ($record['run']['remote_format'] ?? null) !== 'plaintext-v1')
                             && !in_array($record['run']['remote'], ['failed', 'scope-changed'], true) && $this->uploadsToS3() && !$this->activeRequest('deliver', $record['run_id']))
                         ->disabled(fn () => $this->s3Unreachable())
@@ -428,7 +424,7 @@ trait BuildsHistoryTable
     private function failureCode(array $record): ?string
     {
         $run = $record['run'];
-        return $record['failed_task']['error'] ?? $run['delete_error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['upload_refusal'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
+        return $record['failed_task']['error'] ?? $run['delete_error'] ?? $run['error'] ?? $run['verification_error'] ?? $run['delivery_error'] ?? $run['remote_error'] ?? $run['retention_error'] ?? null;
     }
 
     /** What cleanup does to the copy in one place, by the saved limits. */

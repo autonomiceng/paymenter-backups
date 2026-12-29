@@ -47,9 +47,10 @@ Server advice identifies the affected job, file or setting. If the launcher is u
 say so. Link to [the job guide](INSTALL.md#scheduler-and-job-locks) once per section.
 Keep the preview visible only when the instructions are closed.
 
-An upload to a new destination can use the original verified local copy. Use the
-engine’s current upload refusal for the action and the remedy. A later passing
-storage test replaces generic connection advice, keeping errors specific to a copy.
+Keep Upload to S3 available for failed uploads with a ready local copy. Only
+delivery can check which files already reached S3 and which it still needs.
+A later passing storage test clears generic connection advice and keeps the
+specific reason for the last failed upload.
 
 Needs attention shows each cause once, with its fix, broken things first. Actions shown
 there take the place of the same actions under Storage or the schedule. It uses the

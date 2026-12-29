@@ -86,25 +86,30 @@ commands like `schedule:work`, `queue:listen` and Horizon cannot pause for a
 full backup, even with a lock. Shared locks, file descriptor locks and compound
 shell commands are unsupported.
 
+Before switching jobs, identify the launcher and prevent automatic restarts.
+For `queue:listen`, Horizon, `schedule:work` or an unbounded `queue:work`, let
+the current job finish, then stop the process gracefully. Check that it has
+exited and stays stopped before starting its replacement.
+
 - **Cron**. Find the entry in the site user’s crontab. Compare it with the
   examples under **Help**, **Scheduler and queue worker**. Keep the correct
   paths and options for this installation. Accepted forms include
   `flock PATH php APP/artisan schedule:run` and `cd APP && flock PATH php artisan schedule:run`.
   The same forms work with a bounded worker. Recognized lock options include
   `-x`, `-n`, `-w N` and `-E N`. Cron requires `\%` for a literal percent,
-  even inside quotes. Terminal commands and systemd use ordinary quoting.
+  even inside quotes. In a terminal, use a single `%`.
 - **Systemd timer**. Find the timer and service in the system or site user’s
   manager. Check the service’s `ExecStart` for the direct command above using
-  absolute paths, without the cron timing fields. The service must exit between
+  absolute paths, without the cron timing fields. In `ExecStart`, write a literal
+  percent sign as `%%` even inside quotes. The service must exit between
   runs. Check its restart policy as well as its command.
 - **Supervisor**. Check the configured command, working directory, account and
   restart policy. A continuously restarted worker still prevents a full backup.
-  Plan a handover to a bounded, locked job in cron or a timer. Let active work
-  finish and verify that the old process will not restart before the handover.
+  Switch to a bounded, locked job in cron or a timer.
 - **Started by hand or unknown**. Check the running process, its parent, user
-  and working directory. Identify the launcher before changing any job. If
-  started by hand, let it finish and check that nothing relaunches it. A
-  running process alone does not tell Backups what started it.
+  and working directory. A running process alone does not tell Backups what
+  started it. For a one-off job, wait for it to finish and check that it stays
+  stopped. For a continuous process, follow the shutdown steps above.
 
 Check the job list again after the scheduler refreshes it. Database backups
 need no lock setup while no discovered job takes a lock and `job_lock_paths`

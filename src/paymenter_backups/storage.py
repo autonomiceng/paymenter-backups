@@ -374,39 +374,15 @@ def deliver(state, envelope, run_id, envelope_loader=None, expected_scope=None, 
         return result
 
 
-def delivery_format(envelope, item):
-    """Resolve the frozen upload format and enforce the current plaintext policy."""
-    remote = item.get('remote') or item.get('delivery_intent')
-    format = remote_artifacts.format_of(remote) if remote else (
-        remote_artifacts.multipart_format(item['multipart']) if item.get('multipart') else
-        encryption.FORMAT if encryption.enabled(envelope) else remote_artifacts.PLAINTEXT)
-    if format != encryption.FORMAT and not item.get('remote_delivered') and (encryption.enabled(envelope) or not envelope['settings'].get('plaintext_offsite_acknowledged')):
-        raise BackupError('legacy-plaintext-delivery-blocked')
-    return format
-
-
-def upload_refusal(state, envelope, item, download):
-    """Local checks for resuming an unfinished upload. Never contact S3 or change the journal."""
-    intent = item.get('delivery_intent')
-    if not (intent or item.get('multipart')) or envelope['settings']['destination'] != 's3':
-        return None
-    try:
-        # deliver() abandons only an unfinished intent backed by a verified local copy.
-        if intent and download == 'ready' and not scope_matches(state, envelope, item):
-            return None
-        if delivery_format(envelope, item) == encryption.FORMAT and intent and not intent.get('preparing'):
-            remote_artifacts.check_upload_files(state, item)
-    except BackupError as error:
-        return error.code
-    return None
-
-
 def deliver_payload(state, envelope, run_id):
     """Publish the frozen recorded format; caller holds run.lock."""
     item = artifacts.journal(state, run_id)
     if envelope['settings']['destination'] != 's3':
         return _deliver_plaintext(state, envelope, run_id, locked=True)
-    format = delivery_format(envelope, item)
+    remote = item.get('remote') or item.get('delivery_intent')
+    format = remote_artifacts.format_of(remote) if remote else (
+        remote_artifacts.multipart_format(item['multipart']) if item.get('multipart') else
+        encryption.FORMAT if encryption.enabled(envelope) else remote_artifacts.PLAINTEXT)
     if format == encryption.FORMAT:
         manifest = owned_manifest(state, item) if item.get('remote_delivered') else verify(state, run_id, show=True)
         item = artifacts.journal(state, run_id)
@@ -416,6 +392,8 @@ def deliver_payload(state, envelope, run_id):
             item['delivery_error'] = error.code
             state.save(item)
             raise
+    if not item.get('remote_delivered') and (encryption.enabled(envelope) or not envelope['settings'].get('plaintext_offsite_acknowledged')):
+        raise BackupError('legacy-plaintext-delivery-blocked')
     return _deliver_plaintext(state, envelope, run_id, locked=True)
 
 

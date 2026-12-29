@@ -36,11 +36,6 @@ final class Statuses
         };
     }
 
-    public static function needsNewCapture(?string $error): bool
-    {
-        return in_array($error, ['delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked'], true);
-    }
-
     public static function genericUploadError(?string $error): bool
     {
         return in_array($error, [null, 's3-delivery-failed', 'destination-test-failed'], true);
@@ -60,11 +55,8 @@ final class Statuses
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => match (true) {
-                    ($run['upload_refusal'] ?? null) !== null => Codes::error($run['upload_refusal']),
-                    $run['remote'] === 'failed' && empty($run['delivery_error']) => null,
-                    $run['remote'] === 'failed' && ($run['s3_unreachable'] ?? false) => null,
-                    $run['remote'] === 'failed' && ($run['s3_retested'] ?? false) => self::genericUploadError($run['delivery_error'] ?? null)
-                        ? null : Codes::error($run['delivery_error']),
+                    $run['remote'] === 'failed' && !self::genericUploadError($run['delivery_error'] ?? null) => Codes::error($run['delivery_error']),
+                    $run['remote'] === 'failed' && (empty($run['delivery_error']) || ($run['s3_unreachable'] ?? false) || ($run['s3_retested'] ?? false)) => null,
                     $run['remote'] === 'failed' => 'Kept on this server. ' . (Codes::reasonAndNext($run['delivery_error'] ?: 's3-delivery-failed')[1] ?? Codes::error($run['delivery_error'])),
                     // The copy here is good, so only what happened to the S3 copy, not "use another backup".
                     $run['remote'] === 'missing' => self::S3_COPY['missing'][0],

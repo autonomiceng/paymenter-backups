@@ -146,8 +146,8 @@ final class Codes
         'archive-integrity-failed' => 'The S3 backup failed its integrity check after decryption. Don\'t restore from it.',
         'remote-format-unsupported' => 'This S3 backup uses a format this version doesn\'t read.',
         'remote-descriptor-invalid' => 'The S3 backup\'s description file is invalid or doesn\'t match the backup.',
-        'delivery-ciphertext-unavailable' => 'The encrypted upload file is missing or changed. Keep the local copy and create a new backup for S3.',
-        'legacy-plaintext-delivery-blocked' => 'This upload started before encryption was required. Keep the local copy and create a new encrypted backup for S3.',
+        'delivery-ciphertext-unavailable' => 'The last upload couldn\'t use the encrypted file. Keep the local copy.',
+        'legacy-plaintext-delivery-blocked' => 'The last upload was blocked because it started before encryption was required. Keep the local copy.',
 
         // Capture
         'maintenance-unsafe' => 'Full backups need Paymenter\'s standard maintenance mode, with no secret bypass URL or redirect. Check who put the site into maintenance mode and wait until that work is finished.',

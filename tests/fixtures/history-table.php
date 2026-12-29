@@ -109,6 +109,9 @@ namespace {
     $plain = array_map(static fn ($row) => array_map(static fn ($value) => $value instanceof \Illuminate\Contracts\Support\Htmlable ? $value->toHtml() : $value, $row), $result->items);
     $output = ['items' => $plain, 'classes' => array_map($table->options['recordClasses'][0], $result->items)];
     $record = array_values(array_filter($result->items, static fn ($row) => $row['__key'] === $input['details']))[0];
+    foreach ($table->options['recordActions'][0] as $action) {
+        if ($action->args[0] === 'retryUpload') { $output['retryVisible'] = $action->options['visible'][0]($record); }
+    }
     foreach (['details' => fn () => $this->detailsRows($record), 'steps' => fn () => $this->restoreSteps($record['run'])] as $key => $build) {
         $entries = $texts = [];
         read($build->call($page), $entries, $texts);

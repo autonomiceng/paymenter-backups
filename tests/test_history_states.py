@@ -21,16 +21,21 @@ def run(run_id, **changes):
     return item
 
 
+def history_page(runs, details, requests=(), **overview):
+    result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
+                            input=json.dumps(dict(overview=dict(overview, runs=runs, requests=list(requests)), details=details)),
+                            text=True, capture_output=True, timeout=5)
+    if result.returncode:
+        raise AssertionError(result.stdout + result.stderr)
+    return json.loads(result.stdout)
+
+
 @unittest.skipUnless(PHP, 'PHP CLI required')
 class HistoryStates(unittest.TestCase):
     def render(self, runs, details, requests=(), **overview):
         # Each run says what the engine says about its S3 copy.
         runs = [dict(item, **s3_copy(item['remote'])) for item in runs]
-        result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
-                                input=json.dumps(dict(overview=dict(overview, runs=runs, requests=list(requests)), details=details)),
-                                text=True, capture_output=True, timeout=5)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        value = json.loads(result.stdout)
+        value = history_page(runs, details, requests, **overview)
         rows = {row['__key']: row for row in value['items']}
         return rows, dict(zip(rows, value['classes'])), value
 
@@ -57,8 +62,8 @@ class HistoryStates(unittest.TestCase):
             self.assertIsNotNone(away[run_id]['detail'])
             self.assertEqual(away[run_id]['detail'], there[run_id]['detail'])
 
-    def test_a_failed_storage_test_does_not_hide_a_backup_that_cannot_be_reuploaded(self):
-        runs = [run(code, remote='failed', delivery_error=code, upload_refusal=code)
+    def test_a_failed_storage_test_keeps_specific_upload_errors_visible(self):
+        runs = [run(code, remote='failed', delivery_error=code)
                 for code in ('delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked')]
         offline = self.render(runs, runs[0]['run_id'], [], s3_unreachable=True)[0]
         for entry in runs:
@@ -67,7 +72,6 @@ class HistoryStates(unittest.TestCase):
     def test_a_later_s3_test_only_replaces_generic_upload_advice(self):
         runs = [run(code, remote='failed', delivery_error=code) for code in
                 ('destination-test-failed', 's3-delivery-failed', 'delivery-ciphertext-unavailable', 's3-readback-mismatch')]
-        runs[2]['upload_refusal'] = 'delivery-ciphertext-unavailable'
         def rows(at):
             return self.render(runs, runs[0]['run_id'], configuration={'installation': {
                 'storage_test': {'state': 'passed', 'at': at}}})[0]
@@ -78,13 +82,15 @@ class HistoryStates(unittest.TestCase):
         for code in ('delivery-ciphertext-unavailable', 's3-readback-mismatch'):
             self.assertTrue(after[code]['detail'])
 
-    def test_old_bucket_error_does_not_override_current_upload_eligibility(self):
-        code = 'delivery-ciphertext-unavailable'
-        runs = [run('moved', remote='failed', delivery_error=code, upload_refusal=None)]
-        task = dict(request_id='prior', run_id='moved', action='deliver', status='failed', error=code, created_at=1001)
-        rows, _, details = self.render(runs, 'moved', [task])
-        self.assertIsNone(rows['moved']['detail'])
-        self.assertNotIn('What to do', details['details']['entries'])
+    def test_a_past_failure_does_not_rule_out_a_retry(self):
+        for code in ('delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked'):
+            runs = [run('kept', remote='failed', delivery_error=code)]
+            task = dict(request_id='prior', run_id='kept', action='deliver', status='failed', error=code, created_at=1001)
+            rows, _, page = self.render(runs, 'kept', [task])
+            self.assertTrue(page['retryVisible'])
+            self.assertIn('last upload', rows['kept']['detail'])
+            self.assertNotIn('new backup', rows['kept']['detail'])
+        self.assertFalse(self.render([run('delivered', remote='scope-changed')], 'delivered')[2]['retryVisible'])
 
     def steps(self, runs):
         """The backups the restore command names, and everything the steps say."""

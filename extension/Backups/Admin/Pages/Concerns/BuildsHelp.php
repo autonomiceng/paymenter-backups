@@ -79,7 +79,7 @@ trait BuildsHelp
                 'When both types are due together, the full backup runs and counts as the database backup too.',
                 'Full backups never start close to Paymenter\'s daily billing run.',
                 'If extension files change during a full backup, it tries again at the next full backup time.',
-                'After changing the bucket or folder, use Upload to S3 on a verified local copy to start a new upload.',
+                'After changing the bucket or folder, use Upload to S3 to restart an unfinished upload from its verified local copy. Completed copies stay in their original location, marked “old S3 folder” in history.',
                 'When the clocks change, a skipped time doesn\'t run that day and a repeated time runs once.',
                 'Cleanup always keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also keeps backups waiting for upload, backups that failed verification, backups in an old S3 folder, and copies fetched from S3 in the last 24 hours.',
             ])]),
