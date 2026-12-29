@@ -504,7 +504,7 @@ trait BuildsPageContent
                     ->belowContent($tested === null || $this->storageTestWaiting() ? [] : [Text::make(new HtmlString($this->moment($tested) . ', ' . ($s3 ? Messages::IN_S3 : Messages::ON_SERVER)))]),
                     $this->setupHasAction('storage-test') ? [] : [$this->testStorageAction()]),
                 Sheet::row(TextEntry::make('store_cleanup')->label('Cleanup')->afterLabel($this->keepHint() === '' ? [] : [Sheet::tip('cleanupTip', $this->keepHint())])
-                    ->state(match (true) { in_array(null, $pending, true) => 'Can\'t count old backups while another task runs', array_sum($pending) === 0 => 'Nothing to delete now',
+                    ->state(match (true) { in_array(null, $pending, true) => 'Can\'t count old backups yet', array_sum($pending) === 0 => 'Nothing to delete now',
                         default => array_sum($pending) . (array_sum($pending) === 1 ? ' old backup' : ' old backups') . ' to delete now' })
                     ->belowContent([Text::make(($this->formValues()['automatic_retention'] ?? true) ? 'Runs after each backup' : Messages::CLEANUP_OFF),
                         ...($skipped ? [$this->link('cleanupSkipped', $skipped . ($skipped === 1 ? ' backup skipped' : ' backups skipped'), static::getUrl(['tab' => 'backups', 'search' => 'cleanup skipped']) . '#history')] : [])]),
