@@ -17,7 +17,7 @@ from .process import process_identity
 from .requests import ACTIVE, iter_evidence, list_requests
 from .slots import next_slot
 from .retention import awaits_upload
-from .storage import destination_test_binding, destination_test_current, destination_test_matches, found, remote_readiness
+from .storage import destination_test_binding, destination_test_current, destination_test_matches, found, remote_readiness, upload_refusal
 
 SAFE_CODE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -78,7 +78,7 @@ def run_entry(state, item, active_runs, envelope=None):
              "verified_at": None, "verification_source": None,
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id")),
-             "awaits_upload": False, "in_s3": False, "s3_usable": False, "updates": identifier(item.get("updates"))}
+             "awaits_upload": False, "upload_refusal": None, "in_s3": False, "s3_usable": False, "updates": identifier(item.get("updates"))}
     remote = item.get("remote") or item.get("delivery_intent") or {}
     from . import remote_artifacts
     try:
@@ -121,8 +121,11 @@ def run_entry(state, item, active_runs, envelope=None):
             entry["download"] = (retrieval.target_refusal(state, envelope, item) or "retrieve") if envelope is not None and entry["s3_usable"] else None
             if envelope is not None and entry["in_s3"] and status in ("ready", "damaged"):
                 entry["status"] = "ready"
-    elif item.get("delivery_error") and status in ("ready", "damaged"):
-        entry["remote"] = "failed"
+    elif status in ("ready", "damaged"):
+        if envelope is not None and entry["local"]:
+            entry["upload_refusal"] = code(upload_refusal(state, envelope, item, entry["download"]))
+        if item.get("delivery_error") or entry["upload_refusal"]:
+            entry["remote"] = "failed"
     deletion = item.get("deletion")
     if isinstance(deletion, dict):
         entry["deleted_at"] = number(deletion.get("at"))

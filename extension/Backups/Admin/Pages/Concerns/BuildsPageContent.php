@@ -156,8 +156,11 @@ trait BuildsPageContent
 
     private function storageTestWaiting(): bool { return $this->configuration()['installation']['storage_test']['waiting'] ?? false; }
 
-    /** S3 couldn't be reached at the last test, so what the page knows about copies there is old. */
-    private function s3Unreachable(): bool { return $this->uploadsToS3() && $this->storageTestState() === 'failed'; }
+    /** Without the saved destination or after a failed test, S3 dates are historical only. */
+    private function s3Unreachable(): bool
+    {
+        return !($this->configuration()['available'] ?? false) || ($this->uploadsToS3() && $this->storageTestState() === 'failed');
+    }
 
     /** Backups whose upload failed and that aren't in S3, or null. */
     private function uploadProblem(): ?int
@@ -182,9 +185,8 @@ trait BuildsPageContent
 
     private static function serverWork(array $item): bool
     {
-        return $item['fixes'] || self::serverFailure($item['code']) || ($item['scheduler'] ?? false)
-            || in_array($item['code'], ['worker-continuous', 'continuous-worker-present', 'job-unparseable', 'job-command-unsupported',
-                'job-uncoordinated', 'external-durable-state-unsupported', 'job-locks-unverified', 'credentials-unreadable'], true);
+        return ($item['job'] ?? false) || $item['fixes'] || self::serverFailure($item['code']) || ($item['scheduler'] ?? false)
+            || in_array($item['code'], ['external-durable-state-unsupported', 'credentials-unreadable'], true);
     }
 
     /** The shop owner can see the cause without reading commands or private paths. */
@@ -208,9 +210,17 @@ trait BuildsPageContent
     {
         return Sheet::section('Instructions for your server administrator')->id('server-instructions')
             ->collapsible()->collapsed()
-            ->description(fn () => implode('. ', array_unique(array_column(array_filter($this->serverItems(),
-                static fn ($item) => !($item['in_header'] ?? false)), 'title'))))
-            ->schema(fn () => array_map(fn ($item) => $this->setupItem($item), $this->serverItems()))
+            ->description(function () {
+                $items = array_filter($this->serverItems(), static fn ($item) => !($item['in_header'] ?? false));
+                $preview = implode('. ', array_unique(array_column($items, 'title')));
+                return $preview === '' ? null : new HtmlString('<span x-show="isCollapsed">' . e($preview) . '</span>');
+            })
+            ->schema(function () {
+                $items = $this->serverItems();
+                $rows = array_map(fn ($item) => $this->setupItem($item), $items);
+                if (array_column($items, 'job')) { $rows[] = Sheet::contentRow(Text::make($this->jobGuide())); }
+                return $rows;
+            })
             ->visible(fn () => $this->serverItems() !== []);
     }
 
@@ -230,7 +240,7 @@ trait BuildsPageContent
         $failed = $this->storageTestState() === 'failed';
         $uploads = $this->uploadProblem();
         $count = $uploads . ($uploads === 1 ? ' backup is' : ' backups are') . ' only on this server';
-        $recover = 'Use Upload to S3 where available. If a backup needs replacing, keep its local copy and create a new backup.';
+        $recover = 'Use Upload to S3 where available.';
         if ($failed) {
             $target = $this->uploadsToS3() ? 's3' : 'storage';
             $actions = $target === 'storage' && $this->spaceFull() ? [] : [$this->button('alertStorage', $this->uploadsToS3() ? 'Go to S3 settings' : Messages::GO_TO_SETTINGS, $this->settingsUrl($target))];
@@ -240,7 +250,8 @@ trait BuildsPageContent
                 : ($uploads ? 'When the storage test passes, ' . lcfirst($recover) : 'Test storage again before changing the schedule.');
             $items[] = $this->issue('storage', $title, Codes::error($why) . ' ' . $next, [], [...$actions, $this->testStorageAction()]);
         } elseif ($uploads !== null) {
-            $items[] = $this->issue('storage', $count, 'Check the error beside each backup. ' . $recover);
+            $next = $this->storageTestState() === 'passed' ? 'Storage test passed. ' . $recover : $recover;
+            $items[] = $this->issue('storage', $count, $next);
         }
         foreach ($this->setupGroups() as $group) {
             foreach ($group as $item) {
@@ -250,7 +261,7 @@ trait BuildsPageContent
             }
         }
         if ($this->overview()['job_wait_overdue'] ?? false) {
-            $items[] = $this->issue('job-wait', 'Database backups have waited a day', 'A Paymenter cron job or queue worker has held its lock file since then. Find the job that never finishes. Waiting backups then start by themselves.');
+            $items[] = $this->issue('job-wait', 'Database backups have waited a day', 'A Paymenter scheduler or queue worker has held its lock file since then. Find the job that never finishes. Waiting backups then start by themselves.');
         }
         $coordination = $this->overview()['database_job_coordination'] ?? [];
         $locks = match ($coordination['state'] ?? null) {
@@ -258,7 +269,7 @@ trait BuildsPageContent
             'absent' => 'Database backups run without them and can overlap Paymenter\'s jobs.',
             default => null,
         };
-        if ($locks !== null) { $items[] = $this->issue('job-locks', 'Check the cron jobs\' lock files', $locks); }
+        if ($locks !== null) { $items[] = $this->issue('job-locks', 'Check the job locks', $locks); }
         if ($this->cleanupError() !== null) {
             $items[] = $this->issue('cleanup', 'Cleanup failed', Codes::error($this->cleanupError()), [], [$this->applyRetentionAction()]);
         }
@@ -392,7 +403,7 @@ trait BuildsPageContent
             'next' => match (true) {
                 !$this->scheduled($mode) => self::twoLines('Off'),
                 $this->spaceFull() => self::twoLines('Waits for space', $repeats),
-                !$this->schedulerFresh() => self::twoLines('Waits for the cron job', $repeats),
+                !$this->schedulerFresh() => self::twoLines('Waits for the scheduler', $repeats),
                 $this->blockers($mode) !== [] => self::twoLines('Can\'t run yet', $repeats),
                 $next === null => self::twoLines('None in the next 8 days', $repeats),
                 default => self::twoLines($this->moment($next), $repeats),
@@ -559,10 +570,10 @@ trait BuildsPageContent
         };
         $last = $this->lastScheduledTick();
         [$word, $color] = $this->schedulerState();
-        $add('Cron job', $word, $color, $last === null ? 'Hasn\'t run yet' : new HtmlString('Ran ' . $this->moment($last)));
+        $add('Scheduler', $word, $color, $last === null ? 'Hasn\'t run yet' : new HtmlString('Ran ' . $this->moment($last)));
         $jobs = $this->checks()['jobs'] ?? [];
         if (($jobs['state'] ?? 'unknown') !== 'ok') {
-            $add('Cron job settings', ($jobs['state'] ?? null) === 'failed' ? 'Can\'t be read' : 'Not checked', ($jobs['state'] ?? null) === 'failed' ? 'warning' : 'gray', 'Checked every few minutes by the cron job');
+            $add('Job check', ($jobs['state'] ?? null) === 'failed' ? 'Can\'t be read' : 'Not checked', ($jobs['state'] ?? null) === 'failed' ? 'warning' : 'gray', 'Checked every few minutes by the scheduler');
         }
         foreach ($jobs['items'] ?? [] as $job) {
             if (!is_array($job) || ($job['kind'] ?? null) === 'scheduler') { continue; }
@@ -572,7 +583,7 @@ trait BuildsPageContent
                 'unsupported' => ['Can\'t be read', 'warning', 'Backups don\'t know its lock file'],
                 default => ['No lock file', 'warning', 'Full backups can\'t pause it'],
             };
-            $add(($job['kind'] ?? null) === 'queue-worker' ? 'Queue worker' : 'Other cron job', $word, $color, $detail);
+            $add(($job['kind'] ?? null) === 'queue-worker' ? 'Queue worker' : 'Other scheduled job', $word, $color, $detail);
         }
         foreach (['observer', 'tools', 'private_state', 'local_storage'] as $key) {
             ['state' => $state, 'code' => $code] = ($this->configuration()['installation']['checks'][$key] ?? []) + ['state' => 'ready', 'code' => null];

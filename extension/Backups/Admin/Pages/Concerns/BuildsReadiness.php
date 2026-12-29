@@ -22,7 +22,6 @@ trait BuildsReadiness
             if (is_array($job) && is_string($job['id'] ?? null)) { $jobs[$job['id']] = $job + ['command' => null, 'label' => null, 'kind' => null, 'source' => null]; }
         }
         return [
-            'suggestions' => ['scheduler' => $this->schedulerLine(), 'queue' => $this->queueLine()],
             'crontab_user' => $this->checks()['jobs']['crontab_user'] ?? null,
             'jobs' => $jobs,
             'tools' => $this->checks()['tools'] ?? [],
@@ -65,11 +64,9 @@ trait BuildsReadiness
         $context = $this->readinessContext();
         $render = static function (array $item) use ($context): array {
             $rendered = Readiness::readinessItem($item['code'], is_array($item['detail'] ?? null) ? $item['detail'] : [], $context + ['field' => $item['field'] ?? null]);
-            // The one place that decides an item is about Paymenter's cron job: its own codes, a finding on the
-            // scheduler's line (such as its lock file) or a fix that is the scheduler line. The Cron job check reads it.
             $job = $item['detail']['job'] ?? null;
-            $scheduler = in_array($item['code'], self::CRON_CODES, true) || (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler')
-                || in_array($context['suggestions']['scheduler'], array_column($rendered['fixes'], 'code'), true);
+            $scheduler = in_array($item['code'], self::CRON_CODES, true)
+                || (is_string($job) && ($context['jobs'][$job]['kind'] ?? null) === 'scheduler');
             return $rendered + ['scheduler' => $scheduler, 'code' => $item['code'], 'id' => $item['code'] . ':' . md5(json_encode($item['detail'] ?? [])), 'page' => $item['page'] ?? false, 'advisory' => $item['advisory'] ?? false];
         };
         if (!($configuration['available'] ?? false)) {

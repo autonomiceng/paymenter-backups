@@ -330,7 +330,7 @@ if ($mode === 'upload') {
     $fixtureChecks = Paymenter\Extensions\Others\Backups\Runtime::command(['overview'])['configuration']['installation']['checks'];
     $shown = [];
     foreach ((new ReflectionMethod($page, 'serverChecks'))->invoke(Livewire\Livewire::test($page)->instance()) as $row) { $shown[$row['label']][] = $row['color']; }
-    check(count($shown['Cron job'] ?? []) === 1, 'Cron check has no unique state');
+    check(count($shown['Scheduler'] ?? []) === 1, 'Scheduler check has no unique state');
     foreach (Paymenter\Extensions\Others\Backups\Messages::INSTALLATION_CHECKS as $key => $label) {
         check(isset($fixtureChecks[$key]['state']), 'Installation fixture has no state: ' . $key);
         ['state' => $state, 'code' => $code] = $fixtureChecks[$key] + ['code' => null];
@@ -596,7 +596,7 @@ if ($mode === 'upload') {
     }
     $queuedView = Livewire\Livewire::test($page);
     $queuedText = $text($queuedView);
-    check(str_contains($queuedText, 'Queued') && str_contains($queuedText, 'Waits for the cron job.'), 'queued backup or scheduler wait line not shown');
+    check(str_contains($queuedText, 'Queued') && str_contains($queuedText, 'Waits for the scheduler.'), 'queued backup or scheduler wait line not shown');
     check(preg_match('/<a\\b[^>]*href="([^"]+)"[^>]*>See the fix<\\/a>/', $queuedView->html(), $schedulerLink) && str_contains($schedulerLink[1], '#setup')
         && str_contains($queuedView->html(), 'id="setup"'), 'queued backup does not link its scheduler wait line to the fix');
     // Without a recent cron check-in the page never promises a start time.

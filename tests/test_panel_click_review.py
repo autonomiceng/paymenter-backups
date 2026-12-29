@@ -52,6 +52,7 @@ $values = array_replace(Paymenter\Extensions\Others\Backups\Settings::DEFAULTS, 
 (new ReflectionProperty($class, 'storedForm'))->setValue($page, $values);
 $call = fn ($name, ...$args) => (new ReflectionMethod($class, $name))->invoke($page, ...$args);
 echo json_encode(match ($input['case']) {
+    'copies' => array_map('strval', $call('newestRow', 'database-online')),
     'head' => $call('headState')['color'],
     'empty' => $call('noBackups'),
     'first' => collect(Filament\Schemas\Schema::make($page)->components([$call('noBackupsSection')])->getFlatComponents())
@@ -219,6 +220,23 @@ class ClickReview(unittest.TestCase):
         # Readiness names the first backup record too. It is still one item.
         named = {mode: {'state': 'needs-setup', 'items': [{'code': 'state-unreadable', 'detail': {'record': 'runs/fixture-run'}, 'field': None}]} for mode in ready}
         self.assertEqual(len(unreadable('items', ('runs', 'fixture-run', 'state-unreadable'), readiness=named)), 1)
+
+    def test_incomplete_inventory_and_unidentified_process_are_not_crontab_failures(self):
+        problems = self.items(('job-discovery-incomplete', {}), ('job-discovery-failed', {}),
+                              ('continuous-worker-present', {}))
+        self.assertEqual(len({p['title'] for p in problems}), 3)
+        self.assertNotIn('crontab', problems[0]['title'].lower())
+        self.assertIn('crontab', problems[1]['title'].lower())
+        self.assertFalse(any(p['fixes'] for p in problems))
+
+    def test_settings_failure_keeps_local_date_and_qualifies_the_s3_receipt(self):
+        run = dict(run_id='copy', mode='database-online', status='ready', local=True, remote='present',
+                   download='ready', created_at=1000)
+        summary = self.page('copies', runs=[run], overview={'last_good': {'s3_database': 'copy'},
+                            'configuration': {'available': False, 'valid': False, 'error': 'credentials-unreadable'}})
+        self.assertIn('<time', summary['server'])
+        self.assertIn('Unchecked', summary['s3'])
+        self.assertIn('<time', summary['s3'])
 
     def test_service_repairs_do_not_install_a_second_scheduler_or_guess_the_manager(self):
         jobs = [

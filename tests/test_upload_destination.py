@@ -90,6 +90,23 @@ class UploadDestination(unittest.TestCase):
         self.assertEqual((state_of('part-sent'), used()), ((None, False, []), 1))
         self.assertTrue(artifacts.journal(self.state, 'part-sent')['retained_deleted'])
 
+    def test_missing_encrypted_upload_file_does_not_block_a_new_bucket(self):
+        from paymenter_backups import presentation
+        from paymenter_backups.common import BackupError
+        def row():
+            return presentation.run_entry(self.state, artifacts.journal(self.state, 'move'), set(), self.envelope)
+        self.s3.fail = '.tar.gz.gpg'
+        self.own_upload('move')
+        (self.state.run_path('move') / 'delivery.archive.gpg').unlink()
+        self.s3.fail = None
+        with self.assertRaisesRegex(BackupError, 'delivery-ciphertext-unavailable'):
+            storage.deliver(self.state, self.envelope, 'move')
+        self.assertEqual(row().get('upload_refusal'), 'delivery-ciphertext-unavailable')
+        self.envelope['settings']['s3_bucket'] = 'replacement'
+        self.assertIsNone(row()['upload_refusal'])
+        self.assertTrue(storage.deliver(self.state, self.envelope, 'move')['remote_delivered'])
+        self.assertEqual(self.upload_state('move'), ('replacement', True, []))
+
     def cleanup(self):
         return retention.retention(self.state, self.envelope, execute=True)
 

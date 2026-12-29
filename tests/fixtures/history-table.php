@@ -70,7 +70,7 @@ namespace {
         public bool $showDeleted = false;
         public array $fixture;
         private function overview(): array { return $this->fixture; }
-        private function configuration(): array { return []; }
+        private function configuration(): array { return $this->fixture['configuration'] ?? []; }
         private function skippedRuns(): array { return $this->fixture['skipped'] ?? []; }
         // The codes that Setup shows.
         private function setupGroups(): array { return $this->fixture['setup'] ?? []; }

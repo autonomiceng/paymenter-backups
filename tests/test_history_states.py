@@ -58,11 +58,33 @@ class HistoryStates(unittest.TestCase):
             self.assertEqual(away[run_id]['detail'], there[run_id]['detail'])
 
     def test_a_failed_storage_test_does_not_hide_a_backup_that_cannot_be_reuploaded(self):
-        runs = [run(code, remote='failed', delivery_error=code)
+        runs = [run(code, remote='failed', delivery_error=code, upload_refusal=code)
                 for code in ('delivery-ciphertext-unavailable', 'legacy-plaintext-delivery-blocked')]
         offline = self.render(runs, runs[0]['run_id'], [], s3_unreachable=True)[0]
         for entry in runs:
             self.assertTrue(offline[entry['run_id']]['detail'])
+
+    def test_a_later_s3_test_only_replaces_generic_upload_advice(self):
+        runs = [run(code, remote='failed', delivery_error=code) for code in
+                ('destination-test-failed', 's3-delivery-failed', 'delivery-ciphertext-unavailable', 's3-readback-mismatch')]
+        runs[2]['upload_refusal'] = 'delivery-ciphertext-unavailable'
+        def rows(at):
+            return self.render(runs, runs[0]['run_id'], configuration={'installation': {
+                'storage_test': {'state': 'passed', 'at': at}}})[0]
+        before, after = rows(1000), rows(1100)
+        for code in ('destination-test-failed', 's3-delivery-failed'):
+            self.assertTrue(before[code]['detail'])
+            self.assertIsNone(after[code]['detail'])
+        for code in ('delivery-ciphertext-unavailable', 's3-readback-mismatch'):
+            self.assertTrue(after[code]['detail'])
+
+    def test_old_bucket_error_does_not_override_current_upload_eligibility(self):
+        code = 'delivery-ciphertext-unavailable'
+        runs = [run('moved', remote='failed', delivery_error=code, upload_refusal=None)]
+        task = dict(request_id='prior', run_id='moved', action='deliver', status='failed', error=code, created_at=1001)
+        rows, _, details = self.render(runs, 'moved', [task])
+        self.assertIsNone(rows['moved']['detail'])
+        self.assertNotIn('What to do', details['details']['entries'])
 
     def steps(self, runs):
         """The backups the restore command names, and everything the steps say."""

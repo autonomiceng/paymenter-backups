@@ -186,9 +186,19 @@ with optional `--fingerprint FULL-FINGERPRINT`, and `credentials-rewrap`.
 Passphrases retain their exact UTF-8 bytes, including leading and trailing
 spaces. The administrator dialog shows and copies those same bytes; preserve
 all whitespace when saving or entering a recovery secret.
+
 **Recovery key missing.** On the server as the site user, use the function in
-**Help**, **Command line**. Run `paymenter_backups encryption-key import < /private/key.json`
-with the original JSON file from `recovery-key export`. This restores **Get from S3**.
+**Help**, **Command line**. Check `paymenter_backups encryption-key status`
+first. An import cannot start while a key awaits confirmation
+(`archive-key-pending-exists`). Save that key outside the server and check its
+fingerprint. If it is the key you need, confirm it instead of importing it
+again. Confirming a pending key makes it active for new uploads. If it was
+created by mistake, discard it only after checking that its saved copy is
+safe and it is not needed. See [recovery key commands](CLI.md#recovery-keys).
+
+Once no key is pending, run `paymenter_backups encryption-key import < /private/key.json`
+with the original JSON file from `recovery-key export`. Keep the original key
+for all earlier backups that use it.
 
 For a text download from the page, make a private JSON file outside all web folders
 (mode 0600). Set `passphrase` to the exact recovery secret and `fingerprint` to an

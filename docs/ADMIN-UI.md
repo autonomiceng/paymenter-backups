@@ -19,7 +19,7 @@ plain copies after use. Never attach them to tickets or commit them to a reposit
 
 | Person | First question | Page answer |
 | --- | --- | --- |
-| First-time administrator | How do I set this up? | "Not set up" and one button to Settings. After the first save, Needs attention names each blocker with its exact fix (cron line, `.env` keys, service to stop). Never a count. |
+| First-time administrator | How do I set this up? | "Not set up" and one button to Settings. After the first save, Needs attention names each blocker with its next step or the relevant server instructions. Never a count. |
 | Returning administrator | Do we have a good recent backup, and where? | One status under the title, then the newest verified backup of each type on this server and in S3, with its age and the next run. |
 | Administrator on a bad day | How do I get it back? | **Restore steps** on every backup that can be restored: the steps of [RECOVERY.md](RECOVERY.md) with this shop's paths filled in. A database backup is paired only with a full backup that has the same updates. |
 | Administrator cleaning up | Can I remove this one safely? | A Delete dialog that says what each choice leaves behind and refuses when it would remove the last verified backup. |
@@ -36,16 +36,20 @@ to keep outside this server and how to restore; the rest is closed until someone
 
 The status under the title never claims more than the engine has proven. It says "Backed
 up" only when every scheduled type has a verified backup and an S3 copy, neither is overdue,
-and nothing needs attention. When S3 couldn't be reached at the last test, copies there
+and nothing needs attention. When settings are unreadable or the S3 test failed, copies there
 show "Unchecked" above the date. When the engine can't start, the page says so and names the
 folder that holds the backup files instead of showing an empty list.
 
 A failed backup shows its cause under the title unless a setup problem already covers it. History still finds the cause in a search. If settings cannot be read,
 readable copies and history stay available without guessing the schedule or storage policy.
 
-Server advice identifies the affected service, file or setting. A systemd service name
-does not identify its manager. Only show a cron example for a job detected in cron,
-and keep the existing scheduler and live files intact.
+Server advice identifies the affected job, file or setting. If the launcher is unknown,
+say so. Link to [the job guide](INSTALL.md#scheduler-and-job-locks) once per section.
+Keep the preview visible only when the instructions are closed.
+
+An upload to a new destination can use the original verified local copy. Use the
+engine’s current upload refusal for the action and the remedy. A later passing
+storage test replaces generic connection advice, keeping errors specific to a copy.
 
 Needs attention shows each cause once, with its fix, broken things first. Actions shown
 there take the place of the same actions under Storage or the schedule. It uses the

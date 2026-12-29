@@ -17,6 +17,12 @@ use Paymenter\Extensions\Others\Backups\Panel\Support\Sheet;
 
 trait BuildsHelp
 {
+    private function jobGuide(): HtmlString
+    {
+        return new HtmlString('For full backups, run one scheduler every minute (Artisan schedule:run) and only workers that finish between runs, each directly under an exclusive flock lock. '
+            . '<a class="underline" href="' . Messages::JOB_GUIDE . '" target="_blank" rel="noopener noreferrer">Scheduler and worker guide</a>');
+    }
+
     /** What to keep today, then how to restore, then reference sections that stay closed. */
     private function helpSections(): array
     {
@@ -73,13 +79,13 @@ trait BuildsHelp
                 'When both types are due together, the full backup runs and counts as the database backup too.',
                 'Full backups never start close to Paymenter\'s daily billing run.',
                 'If extension files change during a full backup, it tries again at the next full backup time.',
-                'A failed upload sends the same backup again. It needs the same S3 destination and recovery key.',
+                'After changing the bucket or folder, use Upload to S3 on a verified local copy to start a new upload.',
                 'When the clocks change, a skipped time doesn\'t run that day and a repeated time runs once.',
                 'Cleanup always keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also keeps backups waiting for upload, backups that failed verification, backups in an old S3 folder, and copies fetched from S3 in the last 24 hours.',
             ])]),
-            $more('how-backups-run', 'Cron job and queue worker', [
-                $text('Check the site user’s cron jobs and systemd timers first. Exactly one scheduler should run every minute. Full backups need exclusive flock locks and queue workers that finish between runs.'),
-                $text('For cron only, compare the existing scheduler and worker with these examples. Preserve the site’s paths and options. Never add a second scheduler.'),
+            $more('how-backups-run', 'Scheduler and queue worker', [
+                $text($this->jobGuide()),
+                $text('Cron examples only. Keep the site’s paths and options. Never add a second scheduler.'),
                 $this->command(fn () => $this->schedulerLine()),
                 $this->command(fn () => $this->queueLine()),
                 Group::make([
