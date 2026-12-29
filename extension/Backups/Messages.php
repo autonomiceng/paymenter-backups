@@ -8,7 +8,7 @@ final class Messages
         'private_state' => 'Data folder', 'local_storage' => 'Backup folder'];
     /** [word, Filament color] for the last storage test. */
     public const STORAGE_TEST = ['passed' => ['Passed', 'success'], 'failed' => ['Failed', 'danger'], 'waiting' => ['Queued', 'info'],
-        'stale' => ['Settings changed since', 'warning'], 'none' => ['Not tested yet', 'gray']];
+        'stale' => ['Out of date', 'warning'], 'none' => ['Not tested yet', 'gray']];
     /** The restore guide on the web: the copy on this server is lost with it. */
     public const JOB_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/INSTALL.md#scheduler-and-job-locks';
     public const RESTORE_GUIDE = 'https://github.com/autonomiceng/paymenter-backups/blob/main/docs/RECOVERY.md';

@@ -90,7 +90,7 @@ final class Readiness
             case 'billing-guard-stale':
                 return $item('The billing check is out of date', 'Check the scheduler’s last run and the Laravel log. Full backups wait until the scheduler records the billing time again.');
             case 'storage-untested':
-                return $item(($detail['stale'] ?? false) ? 'Storage settings changed since the last test' : 'Storage hasn’t been tested', 'A test must pass before you set or change the schedule.', [], ['kind' => 'storage-test', 'label' => '', 'target' => null], 'info');
+                return $item(($detail['stale'] ?? false) ? 'The last storage test is out of date' : 'Storage hasn’t been tested', 'A test must pass before you set or change the schedule.', [], ['kind' => 'storage-test', 'label' => '', 'target' => null], 'info');
             case 'job-lock-unsafe':
                 $lock = is_string($detail['lock'] ?? null) ? $detail['lock'] : null;
                 return $item('A lock file is missing or unsafe', 'Use a regular file owned by ' . ($user ?: 'the site user') . ' with permissions 0600. Do not use a symbolic link.',
