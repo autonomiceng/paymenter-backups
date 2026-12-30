@@ -109,6 +109,12 @@ namespace {
     // Linked notes are HTML; tests read their markup.
     $plain = array_map(static fn ($row) => array_map(static fn ($value) => $value instanceof \Illuminate\Contracts\Support\Htmlable ? $value->toHtml() : $value, $row), $result->items);
     $output = ['items' => $plain, 'classes' => array_map($table->options['recordClasses'][0], $result->items)];
+    foreach ($table->options['columns'][0] as $column) {
+        if ($column->args[0] !== 'status_label') { continue; }
+        foreach ($result->items as $row) {
+            $output['status'][$row['__key']] = $row['status_label'] . ' ' . strip_tags((string) $column->options['description'][0]($row));
+        }
+    }
     $record = array_values(array_filter($result->items, static fn ($row) => $row['__key'] === $input['details']))[0];
     foreach ($table->options['recordActions'][0] as $action) {
         if ($action->args[0] === 'retryUpload') { $output['retryVisible'] = $action->options['visible'][0]($record); }

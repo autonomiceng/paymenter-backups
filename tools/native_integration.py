@@ -836,11 +836,19 @@ class NativeDrill:
             raise RuntimeError('the unopened copy did work after a sign-in')
         if f'Queued tasks: {len(waiting)} (' not in said_next() or contents() != signed_in:
             raise RuntimeError('restore.py --next missed the email or changed the copy: ' + said_next())
+        def latest_invoice():
+            return next(line for line in said_next().splitlines() if 'Newest invoice:' in line)
+        original_invoice = latest_invoice()
         # The danger is real: Paymenter's daily run would charge the renewal again.
         run(['artisan', 'app:cron-job'])
         if charges() != 2:
             raise RuntimeError('a forgotten renewal was not charged again, so the next check proves nothing')
-        if 'Newest invoice: none' in said_next():
+        # Match the invoice actually charged, including shops that display its ID instead of a number.
+        renewal = execute(sql + ["SELECT COALESCE(NULLIF(i.number, ''), CONCAT('#', i.id)) "
+                                 "FROM paymenter_restore.invoice_transactions t JOIN paymenter_restore.invoices i ON i.id=t.invoice_id "
+                                 "ORDER BY t.id DESC LIMIT 1"]).decode().strip()
+        current_invoice = latest_invoice()
+        if not renewal or current_invoice == original_invoice or not current_invoice.strip().startswith(f'Newest invoice: {renewal}, '):
             raise RuntimeError('restore.py --next does not see the newest records: ' + said_next())
         # A payment the backup caught halfway matches the provider's by ID and amount, and its invoice is still unpaid.
         def unpaid(status):

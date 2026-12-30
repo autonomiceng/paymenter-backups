@@ -1,13 +1,15 @@
 <?php
 namespace Paymenter\Extensions\Others\Backups\Messages;
 
+use Paymenter\Extensions\Others\Backups\Messages;
+
 /** What each engine code says to an administrator, and the settings field a refusal points at. */
 final class Codes
 {
     /** @return array{0: string, 1: ?string} An error's first sentence, what happened, then the rest, what to do. */
-    public static function reasonAndNext(?string $code): array
+    public static function reasonAndNext(?string $code, ?string $updateMode = null): array
     {
-        $text = self::error($code);
+        $text = self::error($code, $updateMode);
         return preg_match('/^(.+?[.!?])\s+(\S.*)$/s', $text, $parts) ? [$parts[1], $parts[2]] : [$text, null];
     }
 
@@ -163,6 +165,8 @@ final class Codes
         'external-symlink-target' => 'Broken or external link in Paymenter. Check where the link should lead without moving live files. Full backups need every link to resolve inside Paymenter. Back up shared files separately.',
         'unsupported-db-objects' => 'The database has views, triggers, routines, events or non-InnoDB tables. These backups support InnoDB tables only.',
         'unsupported-database' => 'The database name is missing. Set DB_DATABASE in Paymenter\'s .env to the name of the shop database.',
+        'migration-query-failed' => 'The backup couldn’t read the database update history. Check that Paymenter’s database user can read the migrations table.',
+        'migration-files-unreadable' => 'The backup couldn’t check the database update files. Check that the site user can read database/migrations in the Paymenter folder.',
         'database-inventory-failed' => 'The database couldn\'t be inspected. Check the database user\'s permissions.',
         'database-changed-during-capture' => 'The database changed during the backup. Pause other programs that write to the database before the next full backup.',
         'capture-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',
@@ -302,9 +306,22 @@ final class Codes
         'operation-failed' => 'The command didn\'t finish. Check the task list and Advanced, Programs, then try again.',
     ];
 
-    public static function error(?string $code): string
+    public static function error(?string $code, ?string $updateMode = null): string
     {
         if ($code === null || $code === '') { return ''; }
+        if ($updateMode !== null && str_starts_with($code, 'delete-')) {
+            $type = strtolower(Messages::type($updateMode));
+            $reason = 'A backup made during an update can’t replace this one.';
+            $local = "After the update, make a new {$type} backup on this server.";
+            $s3 = "After the update, make a new {$type} backup and upload it to S3.";
+            if ($code === 'delete-latest-remote-copy') { return "This is the newest {$type} backup in S3. {$s3}"; }
+            if ($code === 'delete-last-s3-backup') { return "{$reason} {$s3}"; }
+            if ($code === 'delete-last-backup') { return "{$reason} {$local}"; }
+            if ($code === 'delete-no-verified-s3-survivor') { return "No other verified {$type} backup in S3. {$s3}"; }
+            if (in_array($code, ['delete-no-verified-survivor', 'delete-no-verified-local-survivor'], true)) {
+                return "No other verified {$type} backup on this server. {$local}";
+            }
+        }
         return self::ERRORS[$code] ?? 'The task failed with an unrecognized error. ' . self::CHECK_TASK;
     }
 

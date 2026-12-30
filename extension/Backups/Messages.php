@@ -38,10 +38,10 @@ final class Messages
         $offsite = str_ends_with($key, ':offsite');
         $since = $reason === 'backup-failed'
             ? "No good {$kind} backup has " . ($offsite ? 'reached S3' : 'been made on this server') . ' since.'
-            : "No {$kind} backup " . ($offsite ? 'reached S3' : 'was made on this server') . ' in time.';
+            : "No good {$kind} backup " . ($offsite ? 'reached S3' : 'was made on this server') . ' in time.';
         // The cause can change before the mail goes out, so the mail leaves it to the page.
-        $next = $offsite ? 'Open Backups, create one, and check that its copy is in S3.'
-            : 'Open Backups, check the free disk space, create one, and check that it finishes.';
+        $next = $offsite ? 'Open Backups, follow the instructions there, then look for the new copy in the S3 column under Newest verified backups.'
+            : 'Open Backups, follow the instructions there, then look for the new copy on this server under Newest verified backups.';
         return ['subject' => $labels[$key] . ' ' . $state, 'body' => $since . "\n\n" . $next];
     }
 

@@ -13,6 +13,7 @@ if ($mode === 'sheet-rows') {
 $app = require $base . '/bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 function check($test, $message) { if (!$test) { throw new RuntimeException($message); } }
+function snapshotName(): string { return str_repeat('Müller ', 40) . 'End'; }
 if ($mode === 'upload') {
     $extensions = App\Models\Extension::where('extension', 'Backups')->where('type', 'other');
     $existing = $extensions->first();
@@ -731,8 +732,11 @@ if ($mode === 'upload') {
     // Mail is on, and goes to the fixture's log.
     App\Models\Setting::whereNull('settingable_type')->updateOrCreate(['key' => 'mail_disable'], ['value' => '0', 'type' => 'boolean', 'encrypted' => false]);
     App\Providers\SettingsProvider::flushCache();
-    // A monthly service that the next daily run invoices and charges to a saved card.
     $user = App\Models\User::where('email', 'fixture@example.invalid')->sole();
+    // A paid invoice predating the renewal, with a name longer than the old 255-character limit.
+    $invoice = $user->invoices()->createQuietly(['currency_code' => 'USD', 'status' => 'paid']);
+    $invoice->snapshot()->create(['name' => snapshotName()]);
+    // A monthly service that the next daily run invoices and charges to a saved card.
     $gateway = App\Models\Gateway::create(['name' => 'Drill Pay', 'extension' => 'DrillPay', 'type' => 'gateway', 'enabled' => true]);
     $card = App\Models\BillingAgreement::create(['user_id' => $user->id, 'gateway_id' => $gateway->id, 'name' => 'Fixture card', 'external_reference' => 'drill-card']);
     $product = App\Models\Product::create(['category_id' => App\Models\Category::create(['name' => 'Drill', 'slug' => 'drill'])->id, 'name' => 'Drill hosting', 'slug' => 'drill-hosting']);
@@ -748,10 +752,11 @@ if ($mode === 'upload') {
 } elseif ($mode === 'restore') {
     $user = App\Models\User::where('email', 'fixture@example.invalid')->firstOrFail();
     check($user->tfa_secret === 'TFA-RESTORE-CANARY', 'APP_KEY decrypt failed');
+    check($user->invoices()->sole()->snapshot->name === snapshotName(), 'Invoice snapshot name changed during restore');
     $key = openssl_pkey_get_private(file_get_contents($base . '/storage/oauth-private.key'));
     check($key !== false, 'Passport private key failed');
     check(openssl_pkey_get_public(file_get_contents($base . '/storage/oauth-public.key')) !== false, 'Passport public key failed');
-    echo json_encode(['app_key_decrypted' => true, 'passport_keys_loaded' => true]) . "\n";
+    echo json_encode(['app_key_decrypted' => true, 'passport_keys_loaded' => true, 'long_invoice_name' => true]) . "\n";
 }
 
 } catch (Throwable $error) { fwrite(STDERR, get_class($error) . ": " . $error->getMessage() . "\n" . $error->getTraceAsString() . "\n"); exit(1); }

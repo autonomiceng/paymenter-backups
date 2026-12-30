@@ -58,6 +58,7 @@ trait BuildsHistoryTable
         $started = [];
         $scheduled = $this->scheduledRequests();
         $running = false;
+        $updateModes = [];
         $runs = array_merge($this->overview()['runs'], $extraRuns);
         $skipped = $this->skippedRuns();
         $test = $this->configuration()['installation']['storage_test'] ?? [];
@@ -65,6 +66,8 @@ trait BuildsHistoryTable
         foreach ($runs as $run) {
             if ($run['request_id']) { $started[$run['request_id']] = true; }
             $running = $running || $run['status'] === 'running';
+            // Only a backup of the same type can replace a copy when deleting it.
+            if (!empty($run['pending_migrations']) && $run['status'] !== 'deleted') { $updateModes[$run['mode']] = true; }
         }
         foreach ($this->overview()['requests'] as $request) {
             if ($request['action'] !== 'run' || isset($started[$request['request_id']]) || $request['result_run_id']) { continue; }
@@ -87,6 +90,7 @@ trait BuildsHistoryTable
         }
         foreach ($runs as $run) {
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
+            if (isset($updateModes[$run['mode']])) { $run['update_mode'] = $run['mode']; }
             [$label, $color, $tone] = Statuses::runStatus($run);
             $unchecked = $this->s3Unreachable();
             $tasks = $this->tasksFor($run['run_id']);
@@ -117,10 +121,19 @@ trait BuildsHistoryTable
             }
             if ($unchecked && !$run['local'] && $run['in_s3']) { [$label, $color, $tone] = Statuses::S3_COPY['unknown']; }
             if ($run['remote'] === 'missing' && !$run['local'] && !$active && ($run['remote_checked_at'] ?? null)) { $detail = new HtmlString('Last checked ' . e($this->moment($run['remote_checked_at'])) . '.'); }
+            // Use the flag saved at capture, even if the copy can't be checked now.
+            // Keep storage and task problems on the same searchable status.
+            $warning = !empty($run['pending_migrations']) ? Statuses::UNFINISHED_UPDATE : null;
+            $detail = $this->linkedNote($detail);
+            if ($warning && $tone === 'ok') {
+                [$label, $color, $tone] = [$warning, 'warning', 'warn'];
+            } elseif ($warning) {
+                $detail = $detail ? new HtmlString(e($warning) . '. ' . e($detail)) : $warning;
+            }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color, 'status_tone' => $tone,
-                'detail' => $this->linkedNote($detail), 'location' => Statuses::location($run),
+                'detail' => $detail, 'warning' => $warning, 'location' => Statuses::location($run),
                 'location_note' => $unchecked && $run['local'] && $run['in_s3'] ? Statuses::S3_COPY['unknown'][0] : null, 'cancel_request' => $cancel, 'failed_task' => $failed,
                 'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
@@ -214,7 +227,7 @@ trait BuildsHistoryTable
                 $failed = $this->failureInHeader();
                 if (($failed['status'] ?? null) !== 'failed') { return $result; }
                 return $result->through(static function ($row) use ($failed) {
-                    if (($row['run_id'] ?? null) === $failed['run_id'] && !$row['failed_task'] && !$row['cancel_request']) { $row['detail'] = null; }
+                    if (($row['run_id'] ?? null) === $failed['run_id'] && !$row['failed_task'] && !$row['cancel_request']) { $row['detail'] = $row['warning']; }
                     return $row;
                 });
             })
@@ -316,7 +329,7 @@ trait BuildsHistoryTable
                                 ->rule('in:all,local,s3'),
                             Text::make($this->deletionNotes($record['run'])[array_key_first($places)])->visible(count($places) === 1),
                             Callout::make('Can\'t delete')->danger()
-                                ->description(fn () => Codes::error($this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal']))
+                                ->description(fn () => Codes::error($this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal'], $record['run']['update_mode'] ?? null))
                                 ->visible(fn () => (bool) $this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal']),
                             Text::make('This can\'t be undone.'),
                         ])
@@ -401,13 +414,13 @@ trait BuildsHistoryTable
     private function deletionNotes(array $run): array
     {
         $versions = 'If the bucket keeps old versions, they stay there.';
-        $kept = $this->newestInS3($run['run_id']) ? Codes::error('delete-latest-remote-copy') : null;
+        $kept = $this->newestInS3($run['run_id']) ? Codes::error('delete-latest-remote-copy', $run['update_mode'] ?? null) : null;
         return array_intersect_key(['local' => $run['in_s3'] ? 'The S3 copy stays.' : 'Deletes the only copy of this backup.', 'all' => $kept ?? $versions,
             's3' => $kept ?? ($run['local'] ? 'The copy on this server stays. ' : 'Deletes the only copy of this backup. ') . $versions], $this->deletionPlaces($run));
     }
 
     /** The engine never deletes the newest copy in S3. */
-    private function newestInS3(string $runId): bool { return ($this->overview()['last_good']['s3'] ?? null) === $runId; }
+    private function newestInS3(string $runId): bool { return ($this->overview()['latest_s3'] ?? null) === $runId; }
 
     /** "Full backup, Dec 28, 2026, 3:00 AM UTC, 154 MiB" under a dialog's title. */
     private function backupLine(array $record): HtmlString
@@ -475,7 +488,7 @@ trait BuildsHistoryTable
         }
         $run = $record['run'];
         $code = $this->failureCode($record);
-        [$reason, $next] = Codes::reasonAndNext($code);
+        [$reason, $next] = Codes::reasonAndNext($code, $run['update_mode'] ?? null);
         $action = $code ? (Readiness::readinessItem($code, [], $this->readinessContext())['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);
         $took = $this->took($run);

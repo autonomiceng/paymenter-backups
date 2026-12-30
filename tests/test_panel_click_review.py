@@ -175,6 +175,15 @@ class ClickReview(unittest.TestCase):
         self.assertEqual((off, row), (False, None))
         self.assertEqual(where, waits(enabled=False, state='none')[1])
 
+    def test_newest_verified_summary_excludes_backups_made_during_an_update(self):
+        before = dict(run_id='before', mode='database-online', status='ready', local=True, remote='none',
+                      download='ready', created_at=1000)
+        during = dict(before, run_id='during', created_at=2000, pending_migrations=True)
+        def server(runs):
+            return self.page('copies', runs=runs)['server']
+        self.assertEqual(server([during, before]), server([before]))
+        self.assertEqual(server([during]), server([]))
+
     def test_head_never_calls_a_copy_good_that_the_engine_has_not_proven(self):
         run = {'run_id': 'fixture-unproven', 'request_id': None, 'mode': 'database-online', 'status': 'ready', 'created_at': time.time() - 60,
                'finished_at': None, 'verified_at': None, 'remote': 'present', 'local': False, 'size': 1, 'download': 'retrieve'}

@@ -46,6 +46,20 @@ class ObservationTests(PrivateFixture):
         archive.unlink()
         self.assertEqual(self.check(at)['database:local']['reason'], 'backup-overdue')
 
+    def test_backup_during_update_does_not_close_overdue_incidents(self):
+        self.remote()
+        at = self.start + 30 * 3600
+        self.backup('before', 'full-quiesced', self.start, deliver=True)
+        self.backup('during', 'full-quiesced', at - 90, deliver=True, pending=True)
+        self.backup('database', 'database-online', at - 60, deliver=True, pending=True)
+        checks = self.check(at)
+        for place in ('local', 'offsite'):
+            for kind, last in [('full', self.start), ('database', None)]:
+                check = checks[kind + ':' + place]
+                self.assertEqual((check['reason'], check['last_good_at']), ('backup-overdue', last))
+        self.backup('after', 'full-quiesced', at, deliver=True)
+        self.assertIsNone(self.check(at + 60)['full:offsite']['reason'])
+
     def test_an_upload_to_the_old_bucket_does_not_count_for_the_new_one(self):
         self.remote()
         self.backup('database', created_at=self.start + 3 * 3600, deliver=True)

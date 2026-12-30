@@ -22,6 +22,11 @@ CHUNK = 1024 * 1024
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
+def unfinished_update(item):
+    manifest = item.get("manifest")
+    return isinstance(manifest, dict) and manifest.get("pending_migrations") is True
+
+
 def journal(state, run_id):
     path = state.run_path(run_id) / "journal.json"
     if not path.exists() and not path.is_symlink():

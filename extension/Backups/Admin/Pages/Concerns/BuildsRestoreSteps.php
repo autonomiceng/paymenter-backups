@@ -6,6 +6,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Text;
 use Filament\Support\Enums\Size;
 use Illuminate\Support\HtmlString;
@@ -22,8 +23,9 @@ trait BuildsRestoreSteps
 
     private function restoreStepsAction(string $name): Action
     {
-        return Action::make($name)->label('Restore steps')->color('gray')
-            ->modalHeading('Restore steps')->modalDescription(fn (array $record) => $this->backupLine($record))
+        $title = static fn (array $record) => !empty($record['warning']) ? 'Inspect backup' : 'Restore steps';
+        return Action::make($name)->label($title)->color('gray')
+            ->modalHeading($title)->modalDescription(fn (array $record) => $this->backupLine($record))
             ->modalWidth('2xl')->modalAutofocus(false)->modalSubmitAction(false)->modalCancelActionLabel('Close')
             ->schema(fn (array $record) => $this->restoreSteps($record['run']))
             ->extraModalFooterActions([$this->link($name . 'Guide', 'Restore guide', Messages::RESTORE_GUIDE)->openUrlInNewTab()]);
@@ -32,7 +34,14 @@ trait BuildsRestoreSteps
     private function restoreSteps(array $run): array
     {
         [$full, $database, $note] = $run['mode'] === 'database-online' ? $this->backupsFor($run) : [$run, null, null];
-        if ($full === null) { return [Text::make($note)->color('neutral')]; }
+        $pending = !empty($run['pending_migrations']);
+        $intro = $pending ? [
+            Text::make('This backup was made during an update. Don’t use it to reopen the shop.')->color('warning'),
+            Text::make('To undo the update, choose the verified full backup made just before it.')->color('neutral'),
+        ] : [Text::make('To undo an update, use only the full backup made just before it.')->color('neutral')];
+        if ($note !== null) { $intro[] = Text::make($note)->color('neutral'); }
+        if ($full === null) { return $intro; }
+        $steps = [];
         $php = self::shell($this->binary('php', PHP_BINDIR . '/php'));
         $restore = self::shell($this->binary('python', '/usr/bin/python3')) . ' -I ' . self::shell(dirname(__DIR__, 3) . '/runtime/restore.py');
         $copy = self::COPY . '/app';
@@ -40,40 +49,50 @@ trait BuildsRestoreSteps
         $step = static function (string $title, string $text, array $content = []) use (&$number): Component {
             return Group::make([Text::make(new HtmlString('<strong>' . ++$number . '. ' . e($title) . '</strong> ' . $text))->color('neutral'), ...$content])->dense();
         };
-        $steps = [...($note === null ? [] : [Text::make($note)->color('neutral')]),
-            Text::make('These steps make a closed copy beside the shop. It does nothing by itself until you make it the shop, so it won\'t charge or renew anything before that.')->color('neutral')];
+        if (!$pending) { $steps[] = Text::make('The closed copy cannot charge customers or renew services.')->color('neutral'); }
         if ($database !== null) {
             $steps[] = $step('Get both backups onto this server.', 'A database backup needs Paymenter\'s files from a full one.',
-                [$this->restoreFile('This database backup', $database), $this->restoreFile($note === null ? 'The full backup it fits' : 'The full backup before it', $full)]);
+                [$this->restoreFile('This database backup', $database), $this->restoreFile('Earlier full backup', $full)]);
         } elseif (!$full['local']) {
             $steps[] = $step('Get the backup onto this server.', '', [$this->restoreFile('This full backup', $full)]);
         }
         $steps = [...$steps,
             $step('Create a new, empty database', 'for this copy only, with its own user, and a folder for the copy. As root:', [$this->command('install -d -o ' . self::shell($this->siteUser()) . ' -g ' . self::shell($this->siteGroup()) . ' ' . self::COPY)]),
-            $step('Make the copy.', 'Run this on the server as ' . e($this->siteUser()) . '. It checks the backup, then asks for the new database. At the end, check that the newest order and invoice it shows are the ones you expect, and keep its private link for step ' . ($number + 4) . '.', [
+            $step('Make the copy.', 'Run this on the server as ' . e($this->siteUser()) . '. It checks the backup, then asks for the new database.'
+                . ($pending ? '' : ' Check the newest order and invoice, then keep the private link for step ' . ($number + 4) . '.'), [
                 $this->command($restore . " \\\n  " . self::shell($this->backupPath($full)) . " \\\n" . ($database ? '  --database ' . self::shell($this->backupPath($database)) . " \\\n" : '')
                     . '  --php ' . $php . " \\\n  --to " . $copy)]),
-            $step('Close the shop.', 'This page closes too, so open ' . $this->guideLink('part 3 of the restore guide', '#3-make-it-the-shop') . ' first and go on from there. Also stop the shop\'s cron job and queue worker.', [$this->command($php . ' ' . self::shell(base_path('artisan')) . ' down')]),
-            $step('Check for settings outside .env.', 'If PHP-FPM, a service or a container sets DB_ values, APP_KEY, or the cache, session or queue driver, remove them for the copy. They win over its .env.'),
-            $step('Give the copy its settings:', '', [
-                $this->command('mv ' . $copy . '.env ' . $copy . '/.env'),
-                Text::make('Then point the shop\'s web address at ' . $copy . '/public. It stays in maintenance mode: sign in with the private link from step ' . ($number - 2)
-                    . '. In Backups, Settings, the data folder must be ' . $copy . '-backups-private. If it isn\'t, stop.')->color('neutral')]),
-            $step('Account for what came later.', 'The copy ends at ' . e($this->moment(($database ?? $full)['created_at'])) . '. Keep the shop closed, with no cron job or queue worker, '
-                . 'until you have accounted for every order, payment, refund, cancellation and renewal since shortly before then. Compare each with the copy first, and add only what is missing. '
-                . 'If you can\'t, leave it closed and ask for help. ' . $this->guideLink('What to compare', '#account-for-what-came-later')),
-            $step('Only then open the shop:', '', [
-                $this->command($php . ' ' . $copy . '/artisan up'),
-                Text::make('Then start one new cron job and one queue worker in ' . $copy . '. In the admin area, check that the cron job ran. '
-                    . 'Then set up Backups again: its schedules and S3 uploads are off.')->color('neutral')]),
-            Sheet::plainRow(Text::make('Restoring on another server? Download ' . ($database ? 'both backups' : 'the backup') . ' and follow the restore guide.'), [
-                $this->downloadAction('restoreDownload', $full)->label($database ? 'Download full' : 'Download')->button()->outlined()->size(Size::Small),
-                ...($database ? [$this->downloadAction('restoreDownloadDatabase', $database)->label('Download database')->button()->outlined()->size(Size::Small)] : [])])
-                ->visible($full['download'] === 'ready' || ($database['download'] ?? null) === 'ready'),
         ];
+        if (!$pending) {
+            $steps = [...$steps,
+                $step('Close the shop.', 'This page closes too, so open ' . $this->guideLink('part 3 of the restore guide', '#3-make-it-the-shop') . ' first and go on from there. Also stop the shop\'s cron job and queue worker.', [$this->command($php . ' ' . self::shell(base_path('artisan')) . ' down')]),
+                $step('Check for settings outside .env.', 'If PHP-FPM, a service or a container sets DB_ values, APP_KEY, or the cache, session or queue driver, remove them for the copy. They win over its .env.'),
+                $step('Give the copy its settings:', '', [
+                    $this->command('mv ' . $copy . '.env ' . $copy . '/.env'),
+                    Text::make('Then point the shop\'s web address at ' . $copy . '/public. It stays in maintenance mode: sign in with the private link from step ' . ($number - 2)
+                        . '. In Backups, Settings, the data folder must be ' . $copy . '-backups-private. If it isn\'t, stop.')->color('neutral')]),
+                $step('Account for what came later.', 'The copy ends at ' . e($this->moment(($database ?? $full)['created_at'])) . '. Keep the shop closed, with no cron job or queue worker, '
+                    . 'until you have accounted for every order, payment, refund, cancellation and renewal since shortly before then. Compare each with the copy first, and add only what is missing. '
+                    . 'If you can\'t, leave it closed and ask for help. ' . $this->guideLink('What to compare', '#account-for-what-came-later')),
+                $step('Only then open the shop:', '', [
+                    $this->command($php . ' ' . $copy . '/artisan up'),
+                    Text::make('Then start one new cron job and one queue worker in ' . $copy . '. In the admin area, check that the cron job ran. '
+                        . 'Then set up Backups again: its schedules and S3 uploads are off.')->color('neutral')]),
+            ];
+        }
+        $downloads = [
+            $this->downloadAction('restoreDownload', $full)->label($database ? 'Download full' : 'Download')->button()->outlined()->size(Size::Small),
+            ...($database ? [$this->downloadAction('restoreDownloadDatabase', $database)->label('Download database')->button()->outlined()->size(Size::Small)] : []),
+        ];
+        $steps[] = ($pending ? Actions::make($downloads) : Sheet::plainRow(
+            Text::make('Restoring on another server? Download ' . ($database ? 'both backups' : 'the backup') . ' and follow the restore guide.'), $downloads
+        ))->visible($full['download'] === 'ready' || ($database['download'] ?? null) === 'ready');
+        if ($pending) {
+            $steps = [Section::make('Make a private copy for inspection')->contained(false)->schema($steps)];
+        }
         // The page doesn't update behind a dialog, so these steps follow their own download from S3.
         $runs = array_filter([$full['run_id'], $database['run_id'] ?? null]);
-        return [Group::make($steps)->key('restoreSteps')
+        return [Group::make([...$intro, ...$steps])->key('restoreSteps')
             ->poll(fn () => array_filter($runs, fn ($id) => $this->activeRequest('retrieve', $id) !== null) ? '5s' : null)];
     }
 
@@ -99,8 +118,10 @@ trait BuildsRestoreSteps
     private function backupsFor(array $database): array
     {
         $unknown = $before = $next = null;
+        $unfinished = false;
         foreach ($this->overview()['runs'] as $run) {
             if ($run['mode'] !== 'full-quiesced' || !self::restorable($run)) { continue; }
+            if (!empty($run['pending_migrations'])) { $unfinished = true; continue; }
             if ($run['created_at'] > $database['created_at']) { $next = $run; continue; }
             $known = isset($run['updates'], $database['updates']);
             if ($known && $run['updates'] === $database['updates']) { return [$run, $database, null]; }
@@ -110,6 +131,9 @@ trait BuildsRestoreSteps
         if ($unknown !== null) {
             return [$unknown, $database, 'One of these backups doesn\'t say which updates it has, so this page can\'t tell whether they fit together. '
                 . 'The restore command checks that, and stops before it changes anything if they don\'t.'];
+        }
+        if (!$next && !$before && $unfinished) {
+            return [null, null, 'No full backup here has files you can rely on. The database update was unfinished.'];
         }
         $full = $next ?? $before;
         $why = $before === null ? 'A database backup needs Paymenter\'s files from a full backup made before it, and there is none.'

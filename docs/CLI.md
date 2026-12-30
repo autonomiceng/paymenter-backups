@@ -54,6 +54,9 @@ need no application.
 | `recovery-key export --output /private/new-key.json [--fingerprint FULL]` | Export one recovery secret and its identity to a new private file |
 | `credentials-rewrap` | Re-encrypt the S3 credentials and archive keys under the current APP_KEY |
 
+`run --execute` and `list` include a `warning` if Paymenter had an unfinished database
+update at capture. The backup is still saved. See [recovery](RECOVERY.md) before using it.
+
 `status`, `list`, `overview --offline`, `verify`, `recover`, `set-aside` and `requests` work without
 PHP, Laravel, the database or S3. Reads never create private state; `init`,
 `config set`, `readiness --prepare` or `run --execute` create it. `export` and
@@ -159,7 +162,9 @@ To keep seven full backups here and 90 days of full backups in S3:
 {"settings":{"retention_keep_full":7,"s3_retention_policy_full":"age","s3_retention_days_full":90}}
 ```
 
-Use `_database` in place of `_full` for database backups. Failed uploads, damaged
+Use `_database` in place of `_full` for database backups. Here and in S3, cleanup applies
+the same limits separately to backups marked **Database update unfinished**. These never
+replace a backup made before the update. Failed uploads, damaged
 copies and fresh retrievals can go over the count for a while. If S3 bucket rules also
 expire objects, keep at least two complete full backups for longer than the time
 between scheduled full backups.

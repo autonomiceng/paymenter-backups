@@ -90,7 +90,7 @@ class RestoreCommandTests(unittest.TestCase):
             archive.addfile(link)
         return stream.getvalue()
 
-    def backup(self, name, created, full=True, shop="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", updates=("create_users", "create_orders"), folder=None, prefix=""):
+    def backup(self, name, created, full=True, shop="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", updates=("create_users", "create_orders"), folder=None, prefix="", pending=False):
         rows = ",\n".join(f"({number},'2026_01_01_{update}',1)" for number, update in enumerate(updates))
         dump = f"-- synthetic SQL\nINSERT INTO `{prefix}migrations` VALUES\n{rows};\nINSERT INTO `other` VALUES (9,'2026_01_01_x',1);\n".encode()
         payloads = {"database.sql": dump, **({"app.tar": self.app_tar(folder, prefix)} if full else {})}
@@ -99,6 +99,8 @@ class RestoreCommandTests(unittest.TestCase):
                     "database_inventory": {"state": "visible-zero", "counts": dict.fromkeys(("tables", "routines", "events", "triggers"), 0),
                                            "current_user_grants": ["GRANT"], "grants_redaction": "omitted", "scope": "visible"},
                     "excluded_paths": [], "external_state": "excluded", "payloads": {key: hashed(data) for key, data in payloads.items()}}
+        if pending:
+            manifest["pending_migrations"] = True
         stream = io.BytesIO()
         with tarfile.open(fileobj=stream, mode="w", format=tarfile.GNU_FORMAT) as archive:
             for key, data in [*payloads.items(), ("manifest.json", encoded(manifest))]:
@@ -135,6 +137,7 @@ class RestoreCommandTests(unittest.TestCase):
     def test_the_copy_is_closed_and_points_away_from_the_old_shop(self):
         code, output, errors = self.run_command(self.full)
         self.assertEqual((code, errors), (0, ""))
+        self.assertNotIn("Warning:", output)  # Older archives carry no record of this check.
         settings = self.parent / "app.env"
         closed, real = (self.target / ".env").read_text(), settings.read_text()
         for secret in ("canary", "db.internal", "new_shop"):
@@ -152,6 +155,17 @@ class RestoreCommandTests(unittest.TestCase):
         self.assertEqual(down["status"], 503)
         self.assertNotIn("wo\\", self.statements())
         self.assertEqual({path.name for path in self.parent.iterdir()}, {"app", "app.env", "app-backups-private"})
+
+    def test_unfinished_update_warns_before_the_prompt_and_keeps_the_copy_closed(self):
+        interrupted = self.backup("interrupted", 1000, pending=True)
+        database = self.backup("database", 1100, full=False, pending=True)
+        for name, args in (("single", [interrupted]), ("pair", [self.full, "--database", database])):
+            target = self.parent / name
+            code, output, errors = self.run_command(*args, target=target)
+            self.assertEqual((code, errors), (0, ""))
+            self.assertLess(output.index("Warning:"), output.index("new, empty database"))
+            self.assertNotIn("artisan up", output)
+            self.assertTrue((target / "storage/framework/down").exists())
 
     def test_a_damaged_or_wrong_backup_stops_before_anything_is_written(self):
         data = self.full.read_bytes()

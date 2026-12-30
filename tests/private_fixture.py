@@ -66,7 +66,7 @@ class PrivateFixture(unittest.TestCase):
         target.chmod(0o700)
         return str(target)
 
-    def backup(self, run_id, mode='database-online', created_at=1, deliver=False, folder='backups'):
+    def backup(self, run_id, mode='database-online', created_at=1, deliver=False, folder='backups', pending=False):
         directory = self.state.root / folder
         directory.mkdir(mode=0o700, exist_ok=True)
         payloads = {'database.sql': b'CREATE TABLE fixture(id INT);\n'}
@@ -81,6 +81,8 @@ class PrivateFixture(unittest.TestCase):
         manifest = {'schema_version': 1, 'installation_uuid': self.state.uuid, 'run_id': run_id,
                     'mode': mode, 'created_at': created_at,
                     'payloads': {name: {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)} for name, data in payloads.items()}}
+        if pending:
+            manifest['pending_migrations'] = True
         archive = directory / (run_id + '.tar.gz')
         with tarfile.open(archive, 'w:gz') as output:
             for name, data in list(payloads.items()) + [('manifest.json', json.dumps(manifest).encode())]:

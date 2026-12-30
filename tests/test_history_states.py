@@ -21,9 +21,9 @@ def run(run_id, **changes):
     return item
 
 
-def history_page(runs, details, requests=(), **overview):
+def history_page(runs, details, requests=(), search=None, **overview):
     result = subprocess.run([PHP, str(ROOT / 'tests/fixtures/history-table.php'), str(ROOT)],
-                            input=json.dumps(dict(overview=dict(overview, runs=runs, requests=list(requests)), details=details)),
+                            input=json.dumps(dict(overview=dict(overview, runs=runs, requests=list(requests)), details=details, search=search)),
                             text=True, capture_output=True, timeout=5)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -38,6 +38,30 @@ class HistoryStates(unittest.TestCase):
         value = history_page(runs, details, requests, **overview)
         rows = {row['__key']: row for row in value['items']}
         return rows, dict(zip(rows, value['classes'])), value
+
+    def test_delete_refusals_explain_which_replacement_counts_in_history_and_details(self):
+        def advice(code, mode, marked=None):
+            runs = [run('chosen', mode=mode, remote='delivered', path='/srv/backup.tar.gz', remote_checked_at=1042,
+                        pending_migrations=marked == 'chosen')]
+            if marked and marked != 'chosen':
+                runs.append(run('during', mode=marked, pending_migrations=True, remote='delivered'))
+            task = dict(action='delete', request_id='remove', run_id='chosen', status='failed', error=code, created_at=1100)
+            rows, _, page = self.render(runs, 'chosen', [task])
+            entries = page['details']['entries']
+            for field in ('What went wrong', 'What to do'):
+                self.assertIn(entries[field], rows['chosen']['detail'])
+            return entries['What went wrong'], entries['What to do']
+
+        full, database = 'full-quiesced', 'database-online'
+        for code in ('delete-last-backup', 'delete-last-s3-backup', 'delete-latest-remote-copy'):
+            with self.subTest(code=code):
+                ordinary = advice(code, full)
+                self.assertEqual(ordinary, advice(code, full, database))
+                changed = advice(code, full, full)
+                self.assertNotEqual(ordinary[1], changed[1])
+                self.assertEqual(changed, advice(code, full, 'chosen'))
+                self.assertNotEqual(changed[1], advice(code, database, database)[1])
+        self.assertNotEqual(advice('delete-last-backup', full, full)[1], advice('delete-last-s3-backup', full, full)[1])
 
     def test_upload_failed_says_where_it_is_and_what_to_do(self):
         rows, classes, details = self.render([run('kept', remote='failed', delivery_error='s3-delivery-failed')], 'kept')
@@ -130,6 +154,39 @@ class HistoryStates(unittest.TestCase):
         files, said = self.steps(shop(None, None))
         self.assertEqual(files, ['/srv/before.tar.gz', '--database', '/srv/database.tar.gz'])
         self.assertIn('can\'t tell', said)
+
+    def unchecked_copies(self):
+        backup = run('partial', mode='full-quiesced', path='/srv/partial.tar.gz', pending_migrations=True, local=False,
+                     remote='delivered', download='retrieve')
+        return [backup, dict(backup, run_id='other', pending_migrations=False),
+                run('local', mode='full-quiesced', path='/srv/local.tar.gz', pending_migrations=True)]
+
+    def test_unchecked_s3_warning_is_in_status_without_the_location_column(self):
+        rows, _, page = self.render(self.unchecked_copies(), 'local', s3_unreachable=True)
+        warning = rows['local']['status_label']
+        self.assertIn(warning, page['status']['partial'])
+        self.assertIn(rows['other']['status_label'], page['status']['partial'])
+        self.assertNotIn(warning, page['status']['other'])
+
+    def test_warning_search_includes_unchecked_s3_and_local_copies(self):
+        runs = self.unchecked_copies()
+        warning = self.render(runs, 'local')[0]['local']['status_label']
+        for unchecked in (False, True):
+            rows, _, _ = self.render(runs, 'local', s3_unreachable=unchecked, search=warning)
+            self.assertEqual(set(rows), {'partial', 'local'})
+
+    def test_unfinished_update_warns_and_is_not_recommended_for_a_matching_database(self):
+        full = dict(mode='full-quiesced', updates='same')
+        runs = [run('database', path='/srv/database.tar.gz', updates='same'),
+                run('partial', created_at=900, path='/srv/partial.tar.gz', pending_migrations=True, **full),
+                run('before', created_at=800, path='/srv/before.tar.gz', **full)]
+        rows, _, page = self.render(runs, 'partial')
+        self.assertEqual(rows['partial']['status_color'], 'warning')
+        self.assertEqual(rows['before']['status_color'], 'success')
+        steps = ' '.join(page['steps']['texts'])
+        self.assertIn('/srv/partial.tar.gz', steps)
+        self.assertNotIn('artisan up', steps)
+        self.assertEqual(self.steps(runs)[0], ['/srv/before.tar.gz', '--database', '/srv/database.tar.gz'])
 
     def test_restore_steps_pair_a_database_with_the_full_backup_before_it_and_quote_both(self):
         database = "/srv/shop's $(printf unsafe)/database.tar.gz"
