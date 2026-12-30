@@ -41,7 +41,7 @@ trait BuildsHelp
                 ...($s3 || filled($bucket) ? [$row('provider', 'S3 provider login', 'Your own login to the provider', 'The S3 keys saved here are lost with the server.')] : []),
             ]),
             Sheet::section('Restore a backup')->id('restoring')->schema([
-                $row('works', 'This page works', 'Choose Restore steps beside a backup.', null, [$this->link('helpBackups', 'Go to Backups', $backupsUrl)]),
+                $row('works', 'This page works', 'Choose Restore steps beside a verified backup. Inspect backup shows how to make a private copy only.', null, [$this->link('helpBackups', 'Go to Backups', $backupsUrl)]),
                 $row('down', 'The shop is down', fn () => 'Backups are files in ' . $this->backupFolder() . '. Follow the restore guide.'),
                 $row('lost', 'The server is lost', match (true) {
                     $s3 => 'Get a backup\'s files from S3.' . $opens,
@@ -72,11 +72,12 @@ trait BuildsHelp
             $more('schedules', 'Schedules, missed backups and cleanup', [$this->bullets([
                 'A new or changed schedule starts at its next time.',
                 'If a backup was missed in the last 8 days, one backup of that type runs once the cron job is back.',
-                'When both types are due together, the full backup runs and counts as the database backup too.',
+                'When both are due, a verified full backup also counts as the database backup unless it was made during an update.',
                 'Full backups never start close to the daily billing run.',
                 'If extension files change during a full backup, it tries again at the next full backup time.',
                 'After changing the bucket or folder, use Upload to S3 to restart an unfinished upload from its verified local copy. Completed copies stay in their original location, marked “old S3 folder” in history.',
                 'When the clocks change, a skipped time doesn\'t run that day and a repeated time runs once.',
+                'Backups made during an update can’t replace another backup when you delete it. Cleanup counts them separately.',
                 'Cleanup always keeps the newest verified backup of each type wherever you\'ve chosen to keep backups. It also keeps backups waiting for upload, backups that failed verification, backups in an old S3 folder, and copies fetched from S3 in the last 24 hours.',
             ])]),
             $more('how-backups-run', 'Scheduler and queue worker', [

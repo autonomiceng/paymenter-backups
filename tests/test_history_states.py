@@ -39,6 +39,30 @@ class HistoryStates(unittest.TestCase):
         rows = {row['__key']: row for row in value['items']}
         return rows, dict(zip(rows, value['classes'])), value
 
+    def test_delete_refusals_explain_which_replacement_counts_in_history_and_details(self):
+        def advice(code, mode, marked=None):
+            runs = [run('chosen', mode=mode, remote='delivered', path='/srv/backup.tar.gz', remote_checked_at=1042,
+                        pending_migrations=marked == 'chosen')]
+            if marked and marked != 'chosen':
+                runs.append(run('during', mode=marked, pending_migrations=True, remote='delivered'))
+            task = dict(action='delete', request_id='remove', run_id='chosen', status='failed', error=code, created_at=1100)
+            rows, _, page = self.render(runs, 'chosen', [task])
+            entries = page['details']['entries']
+            for field in ('What went wrong', 'What to do'):
+                self.assertIn(entries[field], rows['chosen']['detail'])
+            return entries['What went wrong'], entries['What to do']
+
+        full, database = 'full-quiesced', 'database-online'
+        for code in ('delete-last-backup', 'delete-last-s3-backup', 'delete-latest-remote-copy'):
+            with self.subTest(code=code):
+                ordinary = advice(code, full)
+                self.assertEqual(ordinary, advice(code, full, database))
+                changed = advice(code, full, full)
+                self.assertNotEqual(ordinary[1], changed[1])
+                self.assertEqual(changed, advice(code, full, 'chosen'))
+                self.assertNotEqual(changed[1], advice(code, database, database)[1])
+        self.assertNotEqual(advice('delete-last-backup', full, full)[1], advice('delete-last-s3-backup', full, full)[1])
+
     def test_upload_failed_says_where_it_is_and_what_to_do(self):
         rows, classes, details = self.render([run('kept', remote='failed', delivery_error='s3-delivery-failed')], 'kept')
         self.assertEqual((rows['kept']['status_label'], rows['kept']['status_color']), ('Upload failed', 'warning'))

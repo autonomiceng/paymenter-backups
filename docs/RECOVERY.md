@@ -6,7 +6,7 @@
 Keep these outside the server, because this page can't help without them: the link to this
 page, the recovery key, and your own login to the S3 provider. The S3 keys saved in
 Paymenter are lost with the server. Also note your installation ID (in Help)
-and now and then the ID of your newest full backup (under its Details). Names in the bucket are a
+and now and then the ID of your newest verified full backup (under its Details). Names in the bucket are a
 time in UTC and don't say which backups are full.
 
 A backup holds customer data, `.env` with its passwords and APP_KEY, and the Passport keys.

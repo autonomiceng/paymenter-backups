@@ -1,13 +1,15 @@
 <?php
 namespace Paymenter\Extensions\Others\Backups\Messages;
 
+use Paymenter\Extensions\Others\Backups\Messages;
+
 /** What each engine code says to an administrator, and the settings field a refusal points at. */
 final class Codes
 {
     /** @return array{0: string, 1: ?string} An error's first sentence, what happened, then the rest, what to do. */
-    public static function reasonAndNext(?string $code): array
+    public static function reasonAndNext(?string $code, ?string $updateMode = null): array
     {
-        $text = self::error($code);
+        $text = self::error($code, $updateMode);
         return preg_match('/^(.+?[.!?])\s+(\S.*)$/s', $text, $parts) ? [$parts[1], $parts[2]] : [$text, null];
     }
 
@@ -302,9 +304,22 @@ final class Codes
         'operation-failed' => 'The command didn\'t finish. Check the task list and Advanced, Programs, then try again.',
     ];
 
-    public static function error(?string $code): string
+    public static function error(?string $code, ?string $updateMode = null): string
     {
         if ($code === null || $code === '') { return ''; }
+        if ($updateMode !== null && str_starts_with($code, 'delete-')) {
+            $type = strtolower(Messages::type($updateMode));
+            $reason = 'A backup made during an update can’t replace this one.';
+            $local = "After the update, make a new {$type} backup on this server.";
+            $s3 = "After the update, make a new {$type} backup and upload it to S3.";
+            if ($code === 'delete-latest-remote-copy') { return "This is the newest {$type} backup in S3. {$s3}"; }
+            if ($code === 'delete-last-s3-backup') { return "{$reason} {$s3}"; }
+            if ($code === 'delete-last-backup') { return "{$reason} {$local}"; }
+            if ($code === 'delete-no-verified-s3-survivor') { return "No other verified {$type} backup in S3. {$s3}"; }
+            if (in_array($code, ['delete-no-verified-survivor', 'delete-no-verified-local-survivor'], true)) {
+                return "No other verified {$type} backup on this server. {$local}";
+            }
+        }
         return self::ERRORS[$code] ?? 'The task failed with an unrecognized error. ' . self::CHECK_TASK;
     }
 

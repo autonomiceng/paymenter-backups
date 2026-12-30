@@ -58,6 +58,7 @@ trait BuildsHistoryTable
         $started = [];
         $scheduled = $this->scheduledRequests();
         $running = false;
+        $updateModes = [];
         $runs = array_merge($this->overview()['runs'], $extraRuns);
         $skipped = $this->skippedRuns();
         $test = $this->configuration()['installation']['storage_test'] ?? [];
@@ -65,6 +66,8 @@ trait BuildsHistoryTable
         foreach ($runs as $run) {
             if ($run['request_id']) { $started[$run['request_id']] = true; }
             $running = $running || $run['status'] === 'running';
+            // Only a backup of the same type can replace a copy when deleting it.
+            if (!empty($run['pending_migrations']) && $run['status'] !== 'deleted') { $updateModes[$run['mode']] = true; }
         }
         foreach ($this->overview()['requests'] as $request) {
             if ($request['action'] !== 'run' || isset($started[$request['request_id']]) || $request['result_run_id']) { continue; }
@@ -87,6 +90,7 @@ trait BuildsHistoryTable
         }
         foreach ($runs as $run) {
             if ($run['status'] === 'deleted' && !$showDeleted) { continue; }
+            if (isset($updateModes[$run['mode']])) { $run['update_mode'] = $run['mode']; }
             [$label, $color, $tone] = Statuses::runStatus($run);
             $unchecked = $this->s3Unreachable();
             $tasks = $this->tasksFor($run['run_id']);
@@ -325,7 +329,7 @@ trait BuildsHistoryTable
                                 ->rule('in:all,local,s3'),
                             Text::make($this->deletionNotes($record['run'])[array_key_first($places)])->visible(count($places) === 1),
                             Callout::make('Can\'t delete')->danger()
-                                ->description(fn () => Codes::error($this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal']))
+                                ->description(fn () => Codes::error($this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal'], $record['run']['update_mode'] ?? null))
                                 ->visible(fn () => (bool) $this->deletePreview($record['run_id'], $this->currentDeletionLocation($record))['refusal']),
                             Text::make('This can\'t be undone.'),
                         ])
@@ -410,7 +414,7 @@ trait BuildsHistoryTable
     private function deletionNotes(array $run): array
     {
         $versions = 'If the bucket keeps old versions, they stay there.';
-        $kept = $this->newestInS3($run['run_id']) ? Codes::error('delete-latest-remote-copy') : null;
+        $kept = $this->newestInS3($run['run_id']) ? Codes::error('delete-latest-remote-copy', $run['update_mode'] ?? null) : null;
         return array_intersect_key(['local' => $run['in_s3'] ? 'The S3 copy stays.' : 'Deletes the only copy of this backup.', 'all' => $kept ?? $versions,
             's3' => $kept ?? ($run['local'] ? 'The copy on this server stays. ' : 'Deletes the only copy of this backup. ') . $versions], $this->deletionPlaces($run));
     }
@@ -484,7 +488,7 @@ trait BuildsHistoryTable
         }
         $run = $record['run'];
         $code = $this->failureCode($record);
-        [$reason, $next] = Codes::reasonAndNext($code);
+        [$reason, $next] = Codes::reasonAndNext($code, $run['update_mode'] ?? null);
         $action = $code ? (Readiness::readinessItem($code, [], $this->readinessContext())['action'] ?? null) : null;
         $stopped = in_array($run['status'], ['failed', 'interrupted', 'attention'], true);
         $took = $this->took($run);

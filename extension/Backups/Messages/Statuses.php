@@ -46,7 +46,7 @@ final class Statuses
     /** One short sentence under a backup's status, or null. */
     public static function runDetail(array $run): ?string
     {
-        if ($run['delete_error'] ?? null) { return self::taskFailure('delete', $run['delete_error']); }
+        if ($run['delete_error'] ?? null) { return self::taskFailure('delete', $run['delete_error'], $run['update_mode'] ?? null); }
         if ($run['retention_error'] ?? null) { return Codes::error($run['retention_error']); }
         if (!$run['local'] && $run['remote'] === 'archive-key-unavailable') { return Codes::reasonAndNext($run['remote'])[1]; }
         if (!$run['local'] && in_array($run['remote'], ['missing', 'damaged', 'scope-changed', 'unknown'], true)) {
@@ -145,12 +145,12 @@ final class Statuses
     {
         $shown = [$run['verification_error'] ?? null, $run['remote_error'] ?? null, $run['remote'] === 'failed' ? $run['delivery_error'] : null];
         if (in_array($task['error'], $shown, true)) { return null; }
-        return self::taskFailure($task['action'], $task['error']);
+        return self::taskFailure($task['action'], $task['error'], $run['update_mode'] ?? null);
     }
 
-    private static function taskFailure(string $action, ?string $error): string
+    private static function taskFailure(string $action, ?string $error, ?string $updateMode): string
     {
-        return (in_array($error, self::NAMED_FAILURES[$action] ?? [], true) ? '' : self::taskProgress($action, 'failed') . ' ') . Codes::error($error);
+        return (in_array($error, self::NAMED_FAILURES[$action] ?? [], true) ? '' : self::taskProgress($action, 'failed') . ' ') . Codes::error($error, $updateMode);
     }
 
     /** [label, Filament color, tone] for a task row. */
