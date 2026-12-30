@@ -599,10 +599,18 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
     if location not in ("local", "s3", "all"):
         raise BackupError("delete-location-invalid")
     item = artifacts.journal(state, run_id)
-    items = available_runs(state)
     if recorded_mode(state, item) is None:
         return {"run_id": run_id, "refusal": "delete-mode-unknown", "execute_required": True}
-    items = [other for other in items if recorded_mode(state, other) == item["mode"]]
+    # The newest S3 object stays protected even if marked. Only unmarked
+    # backups of the same type can justify removing another copy.
+    items = []
+    survivors = []
+    for other in available_runs(state):
+        mode, pending = recorded_group(state, other)
+        if mode == item["mode"]:
+            items.append(other)
+            if not pending and other["run_id"] != run_id:
+                survivors.append(other)
     target_local = location in ("local", "all") and bool(item.get("local_complete") or item.get("local_delete_intent"))
     target_remote = location in ("s3", "all") and bool(item.get("remote_delivered") or item.get("remote_delete_intent") or item.get("delivery_intent"))
     refusal = "artifact-deleted" if item.get("retained_deleted") else None
@@ -613,9 +621,9 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
         remote = {"bucket": (item.get("remote") or item.get("delivery_intent") or {}).get("bucket"), "in_configured_scope": storage.scope_matches(state, envelope, item)}
         if not refusal and not remote["in_configured_scope"]:
             refusal = "delete-remote-scope-changed"
-    locals_ = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("local_complete")
+    locals_ = [other["run_id"] for other in survivors if other.get("local_complete")
                and not other.get("local_delete_intent") and not other.get("verification_error") and not artifacts.deleting(other)]
-    remotes = [other["run_id"] for other in items if other["run_id"] != run_id and other.get("remote_delivered")
+    remotes = [other["run_id"] for other in survivors if other.get("remote_delivered")
                and not other.get("remote_delete_intent") and storage.scope_matches(state, envelope, other) and not artifacts.deleting(other)]
     if not refusal and target_local and not locals_:
         refusal = "delete-last-backup"
@@ -660,11 +668,13 @@ def _delete_run(state, envelope, run_id, request_id, location):
     mode = item.get("mode")
     if preview["local_copy"]:
         try:
-            survivor = local_survivor(state, available_runs(state), {run_id}, mode=mode)
+            candidates = (artifacts.journal(state, key) for key in preview["local_survivors"])
+            survivor = local_survivor(state, candidates, {run_id}, mode=mode)
         except BackupError:
             raise BackupError("delete-no-verified-survivor") from None
     if preview["remote_copy"]:
-        remote_survivor(state, envelope, available_runs(state), {run_id}, mode=mode)
+        candidates = (artifacts.journal(state, key) for key in preview["remote_survivors"])
+        remote_survivor(state, envelope, candidates, {run_id}, mode=mode)
     manifest = storage.owned_manifest(state, item)
     if not artifacts.deleting(item):
         item["delete_intent"] = {"at": time.time(), "manifest": manifest, "location": location, "request_id": request_id, "survivor": survivor}

@@ -53,6 +53,52 @@ class StorageTests(PrivateFixture):
         for name, path in [('before', before), ('newer', newer)]:
             self.assertEqual(self.store.objects['fixture', self.item(name)['remote']['archive_key']], path.read_bytes())
 
+    def test_summary_keeps_the_last_unmarked_copy_in_each_location(self):
+        self.remote()
+        self.backup('before', 'full-quiesced', 1, deliver=True)
+        self.backup('during', 'full-quiesced', 2, deliver=True, pending=True)
+        self.backup('database', 'database-online', 3, deliver=True, pending=True)
+        value = presentation.overview(self.state, self.envelope)
+        self.assertEqual([row['run_id'] for row in value['runs'] if row.get('pending_migrations')], ['database', 'during'])
+        for key in ('full', 's3_full', 'local', 's3'):
+            self.assertEqual(value['last_good'][key], 'before', key)
+        for key in ('database', 's3_database'):
+            self.assertIsNone(value['last_good'][key], key)
+        waiting = [{'action': 'run', 'arguments': {'mode': 'database-online'}, 'job_wait_since': 1.5}]
+        self.assertTrue(presentation.job_wait_overdue(waiting, self.state.journals(), 90000))
+        self.assertTrue(value['latest_full_pending'])
+        self.assertEqual(value['latest_s3'], 'database')
+        self.backup('after', 'full-quiesced', 4)
+        value = presentation.overview(self.state, self.envelope)
+        self.assertFalse(presentation.job_wait_overdue(waiting, self.state.journals(), 90000))
+        self.assertFalse(value['latest_full_pending'])
+        self.assertEqual(value['last_good']['full'], 'after')
+        self.assertEqual(value['last_good']['s3_full'], 'before')
+
+    def test_manual_delete_never_relies_on_a_marked_survivor(self):
+        self.remote()
+        before, _ = self.backup('before', 'full-quiesced', 1, deliver=True)
+        self.backup('during', 'full-quiesced', 2, deliver=True, pending=True)
+        for location, code in [('local', 'delete-last-backup'), ('s3', 'delete-last-s3-backup')]:
+            with self.subTest(location=location):
+                plan = retention.delete_plan(self.state, self.envelope, 'before', location=location)
+                self.assertEqual(plan['refusal'], code)
+                with self.assertRaisesRegex(BackupError, code):
+                    retention.delete_run(self.state, self.envelope, 'before', location=location)
+        self.assertTrue(before.exists())
+        self.backup('later', 'full-quiesced', 3, deliver=True, pending=True)
+        self.assertTrue(retention.delete_run(self.state, self.envelope, 'during')['deleted'])
+        self.backup('after', 'full-quiesced', 4, deliver=True)
+        self.assertEqual(retention.delete_plan(self.state, self.envelope, 'before')['survivors'], ['after'])
+
+    def test_manual_delete_rechecks_the_unmarked_survivor(self):
+        self.backup('before', 'full-quiesced', 1)
+        damaged, _ = self.backup('damaged', 'full-quiesced', 2)
+        self.backup('during', 'full-quiesced', 3, pending=True)
+        damaged.write_bytes(b'broken')
+        with self.assertRaisesRegex(BackupError, 'delete-no-verified-survivor'):
+            retention.delete_run(self.state, self.envelope, 'before', location='local')
+
     def test_manual_delete_requires_same_type_survivor_at_selected_location(self):
         self.backup('full', 'full-quiesced')
         database, _ = self.backup('database', 'database-online', 2)

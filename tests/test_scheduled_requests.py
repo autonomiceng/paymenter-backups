@@ -95,6 +95,13 @@ class SchedulerTests(PrivateFixture):
         self.assertEqual(launched, [remote_only['request_id']])
         self.assertEqual(remote_only['status'], 'launching')
 
+    def test_full_backup_during_an_update_cannot_cover_a_database_slot(self):
+        request = self.scheduled_database(100)
+        self.backup('during', 'full-quiesced', pending=True)
+        self.coverage('during', 101)
+        requests.reconcile_coverage(self.state)
+        self.assertEqual(read_json(requests.path(self.state, request['request_id']))['status'], 'pending')
+
     def test_failed_unrecovered_or_pre_slot_full_does_not_cover(self):
         request = self.scheduled_database(100)
         self.backup('full', 'full-quiesced')

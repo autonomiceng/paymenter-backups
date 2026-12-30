@@ -9,12 +9,12 @@ import sys
 import time
 
 from . import __version__
-from .artifacts import journal as artifact_journal, stream
+from .artifacts import journal as artifact_journal, stream, unfinished_update
 from .common import MODES, BackupError, State, atomic_json, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
 from .engine import capture, destination, destination_location, export, plan, verifies_remotely, verify
 from .maintenance import recover
-from .presentation import overview, scheduler, unfinished_update
+from .presentation import overview, scheduler
 from .requests import cancel, create, list_requests, terminal_destination_test, tick, worker
 from .native_writer import run as run_native_writer
 from .retention import delete_plan, delete_run, retention

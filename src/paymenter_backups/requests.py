@@ -351,7 +351,7 @@ def _reconcile_coverage(state, envelope, cheap_only):
     from .storage import checked_remote
     fulls = [item for item in state.journals() if item.get("mode") == "full-quiesced"
              and item.get("capture_complete") and item.get("service_recovered")
-             and not item.get("retained_deleted") and not artifacts.deleting(item)
+             and not artifacts.unfinished_update(item) and not item.get("retained_deleted") and not artifacts.deleting(item)
              and item.get("database_coverage") and type(item.get("database_snapshot_lower_bound")) in (int, float)
              and math.isfinite(item["database_snapshot_lower_bound"])]
     epoch = read_json(state.root / 'schedule.json') if (state.root / 'schedule.json').exists() else {}

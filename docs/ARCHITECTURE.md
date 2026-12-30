@@ -126,8 +126,9 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
   policies per type: `local-count` (the default) keeps the same N, `count` its own N,
   `age` every copy younger than its days (from creation, in UTC), which can leave fewer
   than N, and `keep-all` every copy.
-- A delete needs another fully verified backup of that type at that location, and the
-  newest S3 copy of each type is always kept.
+- Cleanup applies these limits separately to backups marked **Database update unfinished**.
+  Manual deletion needs another fully verified, unmarked backup of that type at that
+  location. The newest S3 copy of each type is always kept.
 - Cleanup runs after a successful capture or upload while automatic cleanup is on, or
   on request. It never changes bucket rules or policy and does not delete at an exact
   time. Bucket lifecycle rules can remove copies on their own.

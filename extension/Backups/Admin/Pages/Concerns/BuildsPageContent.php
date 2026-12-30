@@ -117,7 +117,7 @@ trait BuildsPageContent
                 default => 'Last backup failed',
             }) + ['step' => $step];
         }
-        if (!empty($this->lastGood('full-quiesced')['pending_migrations'])) {
+        if (!empty($this->overview()['latest_full_pending'])) {
             return $state('warning', 'Latest full backup mid-update')
                 + ['step' => new HtmlString('<br>After the update, make a new full backup.')];
         }
@@ -408,7 +408,8 @@ trait BuildsPageContent
     {
         $local = null;
         foreach ($this->overview()['runs'] as $run) {
-            if ($run['mode'] === $mode && $run['status'] === 'ready' && $run['local'] && $run['download'] === 'ready' && $run['created_at'] > ($local['created_at'] ?? 0)) { $local = $run; }
+            if ($run['mode'] === $mode && empty($run['pending_migrations']) && $run['status'] === 'ready'
+                && $run['local'] && $run['download'] === 'ready' && $run['created_at'] > ($local['created_at'] ?? 0)) { $local = $run; }
         }
         $copy = fn (?array $run) => $run === null ? self::twoLines('None')
             : self::twoLines($this->moment($run['created_at']), ucfirst($this->ago($run['created_at'])));

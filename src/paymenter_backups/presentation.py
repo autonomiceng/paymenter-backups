@@ -68,11 +68,6 @@ def s3_copy(remote):
     return {"in_s3": usable or remote == "archive-key-unavailable", "s3_usable": usable}
 
 
-def unfinished_update(item):
-    manifest = item.get("manifest")
-    return isinstance(manifest, dict) and manifest.get("pending_migrations") is True
-
-
 def run_entry(state, item, active_runs, envelope=None):
     status = run_status(item, active_runs)
     entry = {"run_id": item["run_id"], "created_at": number(item.get("created_at")),
@@ -84,7 +79,7 @@ def run_entry(state, item, active_runs, envelope=None):
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id")),
              "awaits_upload": False, "in_s3": False, "s3_usable": False, "updates": identifier(item.get("updates"))}
-    if unfinished_update(item):
+    if artifacts.unfinished_update(item):
         entry["pending_migrations"] = True
     remote = item.get("remote") or item.get("delivery_intent") or {}
     from . import remote_artifacts
@@ -342,7 +337,7 @@ def scheduler(state):
 
 def recovered_capture_at(journals):
     return max((item.get("created_at", 0) for item in journals
-                if item.get("capture_complete") and item.get("service_recovered")), default=0)
+                if item.get("capture_complete") and item.get("service_recovered") and not artifacts.unfinished_update(item)), default=0)
 
 
 def job_wait_overdue(requests, journals, now):
@@ -381,12 +376,19 @@ def overview(state, envelope=None, error=None):
     recent = [item for item in ordered if item["status"] not in ACTIVE][:REQUEST_HISTORY]
     pending_s3 = [item for item in journals if item.get("local_complete") and not item.get("remote_delivered") and not item.get("remote_pruned") and not item.get("retained_deleted")]
     verified_remote = {item["run_id"] for item in journals if item.get("remote_verification")}
-    last_good = {"local": next((item["run_id"] for item in runs if item["local"] and item["download"] == "ready"), None),
-                 "s3": next((item["run_id"] for item in runs if item["s3_usable"] and item["run_id"] in verified_remote), None)}
+    # The header warns about the latest full capture, and Delete protects the newest
+    # S3 copy. Neither fact makes a mid-update capture a recovery point.
+    local = {row["run_id"] for row in runs if row["local"] and row["download"] == "ready"}
+    remote = {row["run_id"] for row in runs if row["s3_usable"] and row["run_id"] in verified_remote}
+    verified = [row for row in runs if row["run_id"] in local or row["run_id"] in remote]
+    latest_full_pending = next((bool(row.get("pending_migrations")) for row in verified if row["mode"] == MODES["full"]), False)
+    latest_s3 = next((row["run_id"] for row in verified if row["run_id"] in remote), None)
+    good = [row for row in verified if not row.get("pending_migrations")]
+    last_good = {"local": next((row["run_id"] for row in good if row["run_id"] in local), None),
+                 "s3": next((row["run_id"] for row in good if row["run_id"] in remote), None)}
     for kind, mode in MODES.items():
-        last_good[kind] = next((item['run_id'] for item in runs if item['mode'] == mode and
-                              ((item['local'] and item['download'] == 'ready') or (item['s3_usable'] and item['run_id'] in verified_remote))), None)
-        last_good['s3_' + kind] = next((item['run_id'] for item in runs if item['mode'] == mode and item['s3_usable'] and item['run_id'] in verified_remote), None)
+        last_good[kind] = next((row["run_id"] for row in good if row["mode"] == mode), None)
+        last_good["s3_" + kind] = next((row["run_id"] for row in good if row["mode"] == mode and row["run_id"] in remote), None)
     from .history import TERMINAL
     # A request that finished before the last recovered capture cannot carry a later wait time.
     wait_evidence = iter_evidence(state, actions={'run'}, statuses=set(ACTIVE) | TERMINAL | {'failed'},
@@ -395,7 +397,7 @@ def overview(state, envelope=None, error=None):
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
             "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
             "configuration": configuration(state, envelope, error, readable, work), "runs": runs,
-            "last_good": last_good,
+            "last_good": last_good, "latest_full_pending": latest_full_pending, "latest_s3": latest_s3,
             "recent_runs": [{'run_id': row['id'], 'created_at': row['created_at']} for row in recent_index(state, 'runs') if row['id'] is not None] if state.initialized else [],
             "history_errors": page['errors'], "unreadable": unreadable,
             "job_wait_overdue": job_wait_overdue(wait_evidence, journals, time.time()),

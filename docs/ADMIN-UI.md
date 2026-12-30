@@ -34,6 +34,10 @@ stay folded under a heading that names who can carry them out. Settings is one f
 one Save: Schedule, This server, S3, How many to keep and Advanced. Help starts with what
 to keep outside this server and how to restore; the rest is closed until someone needs it.
 
+A backup marked **Database update unfinished** stays in History for inspection. It
+does not replace the newest verified copy on this server or in S3, clear an overdue
+warning or count as the backup left after a manual deletion.
+
 The status under the title never claims more than the engine has proven. It says "Backed
 up" only when every scheduled type has a verified backup and an S3 copy, neither is overdue,
 and nothing needs attention. When settings are unreadable or the S3 test failed, copies there

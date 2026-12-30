@@ -60,7 +60,7 @@ def check(state, envelope, now=None):
                    and item.get("schedule_since") == since}
         copies = [item for item in journals if (item.get("mode") == mode or item["run_id"] in covered)
                   and item.get("capture_complete") and item.get("service_recovered")
-                  and not artifacts.deleted(item) and not artifacts.deleting(item)]
+                  and not artifacts.unfinished_update(item) and not artifacts.deleted(item) and not artifacts.deleting(item)]
         locations = ["local"] if settings.get("keep_local", True) else []
         if settings["destination"] == "s3":
             locations.append("offsite")

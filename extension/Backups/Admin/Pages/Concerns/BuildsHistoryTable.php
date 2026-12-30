@@ -416,7 +416,7 @@ trait BuildsHistoryTable
     }
 
     /** The engine never deletes the newest copy in S3. */
-    private function newestInS3(string $runId): bool { return ($this->overview()['last_good']['s3'] ?? null) === $runId; }
+    private function newestInS3(string $runId): bool { return ($this->overview()['latest_s3'] ?? null) === $runId; }
 
     /** "Full backup, Dec 28, 2026, 3:00 AM UTC, 154 MiB" under a dialog's title. */
     private function backupLine(array $record): HtmlString

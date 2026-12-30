@@ -27,8 +27,8 @@ the scheduler and its locks is in [installation](INSTALL.md#scheduler-and-job-lo
   backup wins a tie in the same tick.
 - A full backup covers a waiting scheduled database slot at or before its database
   snapshot, but only while a copy of it passes a current check. Coverage is recorded
-  before upload and survives a later delete. Failed, unrecovered or earlier full backups
-  never cover, and manual requests are never covered.
+  before upload and survives a later delete. A full backup that failed, did not recover the
+  shop or caught an unfinished update cannot cover a slot. Manual requests are never covered.
 
 ## Retries
 
