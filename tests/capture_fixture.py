@@ -54,6 +54,7 @@ class Fixture(unittest.TestCase):
         self.base = pathlib.Path(self.temporary.name)
         self.app = self.base / "app"
         (self.app / "storage/framework").mkdir(parents=True)
+        (self.app / "database/migrations").mkdir(parents=True)
         (self.app / ".env").write_text("APP_KEY=fixture-canary-key\nDB_PASSWORD=fixture-canary-password\n")
         (self.app / "artisan").write_text("fixture")
         self.state = State(self.app, self.base / "private")

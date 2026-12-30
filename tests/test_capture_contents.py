@@ -8,6 +8,7 @@ import tarfile
 import unittest
 from unittest.mock import patch
 
+from paymenter_backups import observation
 from paymenter_backups.common import BackupError, identity
 from paymenter_backups.engine import capture, database_updates, external_symlinks, inventory, verify
 from paymenter_backups.maintenance import MARKERS
@@ -192,13 +193,58 @@ class CaptureContentsTests(Fixture):
         self.assertNotEqual(first, self.updates("print('create_users\\ncreate_orders')"))
         # A successful empty query differs from a failed one.
         self.assertEqual(self.updates("pass"), b"")
-        self.assertIsNone(self.updates("print('create_users')\nsys.exit(1)"))
+        with self.assertRaisesRegex(BackupError, "child-failed"):
+            self.updates("print('create_users')\nsys.exit(1)")
         with patch("paymenter_backups.engine.run", side_effect=BackupError("capture-interrupted")), self.assertRaisesRegex(BackupError, "capture-interrupted"):
             self.updates("pass")
 
+    def migration_query(self, failures):
+        attempts = self.base / "queries"
+        self.envelope["tools"]["mysql"] = str(self.script("mysql", f"""
+import pathlib, sys
+if "SELECT migration" in sys.stdin.read():
+    log = pathlib.Path({str(attempts)!r})
+    with log.open("a") as stream:
+        stream.write("x")
+    if len(log.read_text()) <= {failures}:
+        print("2026_01_01_000000_create_users")
+        sys.exit(1)
+else:
+    print("tables\\t0\\nroutines\\t0\\nevents\\t0\\ntriggers\\t0\\nGRANT SELECT")
+"""))
+        return attempts
+
+    def test_retry_uses_only_the_successful_query_to_check_for_pending_updates(self):
+        (self.app / "database/migrations/2026_01_01_000000_create_users.php").touch()
+        attempts = self.migration_query(failures=1)
+        journal = capture(self.state, self.envelope)
+        self.assertEqual(attempts.read_text(), "xx")
+        self.assertTrue(verify(self.state, journal["run_id"], show=True)["pending_migrations"])
+
+    def assert_failed_migration_check(self, code, kind):
+        with self.assertRaisesRegex(BackupError, code):
+            capture(self.state, self.envelope)
+        journal, = self.state.journals()
+        row = run_entry(self.state, journal, set())
+        self.assertEqual((row["status"], row["error"], row["local"]), ("failed", code, False))
+        self.assertNotIn("manifest", journal)
+        checks = observation.check(self.state, self.envelope)["checks"]
+        self.assertIn((kind + ":local", "backup-failed"), [(item["key"], item["reason"]) for item in checks])
+
+    def test_unreadable_migration_table_fails_the_backup_after_one_retry(self):
+        attempts = self.migration_query(failures=2)
+        self.assert_failed_migration_check("migration-query-failed", "full")
+        self.assertEqual(attempts.read_text(), "xx")
+
+    def test_unreadable_migration_directory_also_retries_and_fails_the_backup(self):
+        self.settings["mode"] = "database-online"
+        (self.app / "database/migrations").rmdir()
+        attempts = self.migration_query(failures=0)
+        self.assert_failed_migration_check("migration-files-unreadable", "database")
+        self.assertEqual(attempts.read_text(), "xx")
+
     def test_unfinished_update_keeps_the_backup_and_warns_only_for_missing_core_migrations(self):
         migrations = self.app / "database/migrations"
-        migrations.mkdir(parents=True)
         (migrations / "2026_01_01_000000_create_users.php").touch()
         extension = self.app / "extensions/Others/Example/database/migrations"
         extension.mkdir(parents=True)
@@ -223,7 +269,8 @@ else:
 
     def test_the_updates_are_read_with_the_table_prefix(self):
         asks = "sys.exit('FROM shop_migrations ' not in asked or print('create_users'))"
-        self.assertIsNone(self.updates(asks))
+        with self.assertRaisesRegex(BackupError, "child-failed"):
+            self.updates(asks)
         self.envelope["database"]["prefix"] = "shop_"
         self.assertIsNotNone(self.updates(asks))
 
