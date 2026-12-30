@@ -117,11 +117,15 @@ trait BuildsHistoryTable
             }
             if ($unchecked && !$run['local'] && $run['in_s3']) { [$label, $color, $tone] = Statuses::S3_COPY['unknown']; }
             if ($run['remote'] === 'missing' && !$run['local'] && !$active && ($run['remote_checked_at'] ?? null)) { $detail = new HtmlString('Last checked ' . e($this->moment($run['remote_checked_at'])) . '.'); }
+            $locationNote = $unchecked && $run['local'] && $run['in_s3'] ? Statuses::S3_COPY['unknown'][0] : null;
+            if (!empty($run['pending_migrations']) && $label !== Statuses::UNFINISHED_UPDATE) {
+                $locationNote = $locationNote ? $locationNote . '. ' . Statuses::UNFINISHED_UPDATE : Statuses::UNFINISHED_UPDATE;
+            }
             $origin = $run['request_id'] && isset($scheduled[$run['request_id']]) ? ($scheduled[$run['request_id']] ? 'Schedule' : 'Staff') : null;
             $rows[] = ['__key' => $run['run_id'], 'kind' => 'run', 'request_id' => null, 'created_at' => $run['created_at'],
                 'type' => Messages::type($run['mode']), 'origin' => $origin, 'size' => $run['size'], 'size_label' => Messages::bytes($run['size']), 'status_label' => $label, 'status_color' => $color, 'status_tone' => $tone,
                 'detail' => $this->linkedNote($detail), 'location' => Statuses::location($run),
-                'location_note' => $unchecked && $run['local'] && $run['in_s3'] ? Statuses::S3_COPY['unknown'][0] : null, 'cancel_request' => $cancel, 'failed_task' => $failed,
+                'location_note' => $locationNote, 'cancel_request' => $cancel, 'failed_task' => $failed,
                 'run_id' => $run['run_id'], 'run' => $run, 'cleanup' => in_array($run['run_id'], $skipped, true) ? 'Cleanup skipped' : null];
         }
         foreach ($this->overview()['unreadable'] ?? [] as $record) {

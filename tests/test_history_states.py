@@ -131,6 +131,16 @@ class HistoryStates(unittest.TestCase):
         self.assertEqual(files, ['/srv/before.tar.gz', '--database', '/srv/database.tar.gz'])
         self.assertIn('can\'t tell', said)
 
+    def test_unchecked_s3_copy_keeps_the_recorded_update_warning(self):
+        backup = run('partial', mode='full-quiesced', path='/srv/partial.tar.gz', pending_migrations=True, local=False,
+                     remote='delivered', download='retrieve')
+        other = dict(backup, run_id='other', pending_migrations=False)
+        runs = [backup, other, run('local', mode='full-quiesced', path='/srv/local.tar.gz')]
+        checked, _, _ = self.render(runs, 'local')
+        rows, _, _ = self.render(runs, 'local', s3_unreachable=True)
+        self.assertEqual(rows['partial']['status_label'], rows['other']['status_label'])
+        self.assertIn(checked['partial']['status_label'], rows['partial']['location_note'] or '')
+
     def test_unfinished_update_warns_and_is_not_recommended_for_a_matching_database(self):
         full = dict(mode='full-quiesced', updates='same')
         runs = [run('database', path='/srv/database.tar.gz', updates='same'),

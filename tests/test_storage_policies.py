@@ -39,6 +39,20 @@ class StorageTests(PrivateFixture):
         self.assertEqual(row()['download'], 'ready')
         self.assertFalse(archive.parent.exists())
 
+    def test_cleanup_keeps_the_pre_update_backup_here_and_in_s3(self):
+        self.remote(retention_keep_full=1, s3_retention_policy_full='local-count')
+        before, _ = self.backup('before', 'full-quiesced', 1, deliver=True)
+        partial, _ = self.backup('partial', 'full-quiesced', 2, deliver=True, pending=True)
+        self.assertEqual(retention.retention(self.state, self.envelope)['delete'], [])
+        newer, _ = self.backup('newer', 'full-quiesced', 3, deliver=True, pending=True)
+        # All three copies are past the age limit. Keep a usable survivor in S3 as well.
+        self.settings.update(s3_retention_policy_full='age', s3_retention_days_full=1)
+        result = retention.retention(self.state, self.envelope, execute=True)
+        self.assertEqual(result['removed'], {'local': ['partial'], 's3': ['partial']})
+        self.assertFalse(partial.exists())
+        for name, path in [('before', before), ('newer', newer)]:
+            self.assertEqual(self.store.objects['fixture', self.item(name)['remote']['archive_key']], path.read_bytes())
+
     def test_manual_delete_requires_same_type_survivor_at_selected_location(self):
         self.backup('full', 'full-quiesced')
         database, _ = self.backup('database', 'database-online', 2)

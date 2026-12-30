@@ -13,12 +13,14 @@ final class Statuses
         'scope-changed' => ['Old S3 folder', 'warning', 'warn', 'Old folder'], 'unknown' => ['S3 copy unchecked', 'warning', 'warn', 'Unchecked'],
     ];
 
+    public const UNFINISHED_UPDATE = 'Database update unfinished';
+
     /** [label, Filament color, tone] for a backup row. Unknown words have no tone. */
     public static function runStatus(array $run): array
     {
         if (!$run['local'] && $run['remote'] === 'missing') { return self::S3_COPY['missing']; }
         if ($run['status'] === 'ready' && !empty($run['pending_migrations'])) {
-            return ['Database update unfinished', 'warning', 'warn'];
+            return [self::UNFINISHED_UPDATE, 'warning', 'warn'];
         }
         return match ($run['status']) {
             'ready' => match ($run['download']) {

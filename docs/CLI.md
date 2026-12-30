@@ -162,7 +162,9 @@ To keep seven full backups here and 90 days of full backups in S3:
 {"settings":{"retention_keep_full":7,"s3_retention_policy_full":"age","s3_retention_days_full":90}}
 ```
 
-Use `_database` in place of `_full` for database backups. Failed uploads, damaged
+Use `_database` in place of `_full` for database backups. Here and in S3, cleanup applies
+the same limits separately to backups marked **Database update unfinished**. These never
+replace a backup made before the update. Failed uploads, damaged
 copies and fresh retrievals can go over the count for a while. If S3 bucket rules also
 expire objects, keep at least two complete full backups for longer than the time
 between scheduled full backups.

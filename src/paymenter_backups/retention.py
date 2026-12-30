@@ -146,15 +146,24 @@ def current(state, items):
     return (artifacts.journal(state, item["run_id"]) for item in items)
 
 
-def recorded_mode(state, item):
-    """Only agreement with the owned manifest can establish a retention kind."""
+def recorded_group(state, item):
+    """Keep unknown records out of cleanup. Backups predating the warning belong with unmarked copies."""
     mode = item.get('mode')
     if mode not in MODES.values():
-        return None
+        return None, None
     try:
-        return mode if storage.owned_manifest(state, item).get('mode') == mode else None
+        manifest = storage.owned_manifest(state, item)
     except BackupError:
-        return None
+        return None, None
+    if manifest.get('mode') != mode:
+        return None, None
+    if 'pending_migrations' in manifest and manifest['pending_migrations'] is not True:
+        return None, None
+    return mode, 'pending_migrations' in manifest
+
+
+def recorded_mode(state, item):
+    return recorded_group(state, item)[0]
 
 
 def local_survivor(state, items, excluded, checked=None, mode=None):
@@ -350,20 +359,37 @@ def candidates(state, envelope, items, local_only):
     return local, remote, local_candidates, remote_candidates
 
 
-def _retention(state, envelope, execute, local_only, mode=None, journals=None):
+def _retention(state, envelope, execute, local_only, mode, journals):
+    # Counts, age limits and verified survivors are independent for unfinished updates.
+    # The S3 discovery pointer still spans every kind of backup.
+    available = available_runs(state, journals)
+    groups = {False: [], True: []}
+    for item in available:
+        kind, pending = recorded_group(state, item)
+        if kind == mode:
+            groups[pending].append(item)
+    result = _retain_group(state, envelope, execute, local_only, mode, available, groups[False])
+    if groups[True]:
+        marked = _retain_group(state, envelope, execute, local_only, mode, available, groups[True])
+        for key in ("keep", "local_delete", "remote_delete", "delete", "skipped", "damaged", "protected"):
+            result[key].extend(marked[key])
+        for location in ("local", "s3"):
+            result["removed"][location].extend(marked["removed"][location])
+    return result
+
+
+def _retain_group(state, envelope, execute, local_only, mode, available, group):
     settings = envelope["settings"]
     keep = settings["retention_keep"]
-    available = available_runs(state, journals)
-    latest = latest_remote_run(state, envelope, available, mode)
+    latest = latest_remote_run(state, envelope, group, mode)
     if execute and not local_only:
-        for item in available:
+        for item in group:
             if item['run_id'] == latest and item.get('retention_delete_intent') and not artifacts.deleting(item):
                 item.pop('retention_delete_intent')
                 if (item.get('remote_delete_intent') or {}).get('reason') == 'retention':
                     item.pop('remote_delete_intent')
                 state.save(item)
-    items = [item for item in available if not artifacts.deleting(item) and not item.get("staging_removal_intent")
-             and (mode is None or recorded_mode(state, item) == mode)]
+    items = [item for item in group if not artifacts.deleting(item) and not item.get("staging_removal_intent")]
     skipped = []
     damaged = []
     checked = {}
@@ -425,7 +451,7 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
     if local_candidates:
         for _ in range(keep):
             try:
-                protected_local.add(local_survivor(state, current(state, available), protected_local, checked_local, mode))
+                protected_local.add(local_survivor(state, current(state, group), protected_local, checked_local, mode))
             except BackupError:
                 break
     # Presence observations repair lifecycle-stale discovery. Full archive
@@ -455,7 +481,7 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
             if good_remote and item["run_id"] == good_remote["run_id"]:
                 result["protected"].append({"run_id": item["run_id"], "location": "s3", "code": "retention-last-good-s3-copy"})
                 continue
-            remote_survivor(state, envelope, current(state, available), {item["run_id"]}, checked, mode)
+            remote_survivor(state, envelope, current(state, group), {item["run_id"]}, checked, mode)
             if checked.get(item["run_id"]):
                 raise BackupError(checked[item["run_id"]])
             remove_copy(state, envelope, item, "s3", "retention")
@@ -474,7 +500,7 @@ def _retention(state, envelope, execute, local_only, mode=None, journals=None):
                 result["protected"].append({"run_id": item["run_id"], "location": "local", "code": "retention-last-good-local-copy"})
             continue
         try:
-            local_survivor(state, current(state, available), {item["run_id"]}, checked_local, mode)
+            local_survivor(state, current(state, group), {item["run_id"]}, checked_local, mode)
             # Removing only the local copy of an S3 backup requires current
             # full remote verification; expired pairs can be removed together.
             if settings["destination"] == "s3" and item.get("remote_delivered"):
