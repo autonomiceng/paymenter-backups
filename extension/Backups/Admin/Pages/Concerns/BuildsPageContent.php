@@ -93,7 +93,7 @@ trait BuildsPageContent
         return Head::line($state['label'], $state['color'], $state['step'] ?? null, $state['link'] ?? null);
     }
 
-    /** @return array{label: string, color: string, step?: string, link?: array{string, string}} */
+    /** @return array{label: string, color: string, step?: string|Htmlable, link?: array{string, string}} */
     private function headState(): array
     {
         $state = static fn (string $color, string $label, ?array $link = null) => array_filter(compact('color', 'label', 'link'));
@@ -118,8 +118,8 @@ trait BuildsPageContent
             }) + ['step' => $step];
         }
         if (!empty($this->lastGood('full-quiesced')['pending_migrations'])) {
-            return $state('warning', 'Last full backup caught an unfinished update')
-                + ['step' => 'Finish the Paymenter update, then make a new full backup.'];
+            return $state('warning', 'Latest full backup mid-update')
+                + ['step' => new HtmlString('<br>After the update, make a new full backup.')];
         }
         if ($this->spaceFull()) { return $state('danger', 'Backup space is full'); }
         if ($this->hasItem($this->setupGroups(), 'archive-key-mismatch')) {

@@ -21,7 +21,7 @@ plain copies after use. Never attach them to tickets or commit them to a reposit
 | --- | --- | --- |
 | First-time administrator | How do I set this up? | "Not set up" and one button to Settings. After the first save, Needs attention names each blocker with its next step or the relevant server instructions. Never a count. |
 | Returning administrator | Do we have a good recent backup, and where? | One status under the title, then the newest verified backup of each type on this server and in S3, with its age and the next run. |
-| Administrator on a bad day | How do I get it back? | **Restore steps** on every backup that can be restored: the steps of [RECOVERY.md](RECOVERY.md) with this shop's paths filled in. A database backup is paired only with a full backup that has the same updates. |
+| Administrator on a bad day | How do I get it back? | **Restore steps** follows [RECOVERY.md](RECOVERY.md) with this shop's paths filled in. A backup marked **Database update unfinished** offers **Inspect backup** instead, with steps to make a private copy only. A database backup is paired only with a full backup that has the same updates. |
 | Administrator cleaning up | Can I remove this one safely? | A Delete dialog that says what each choice leaves behind and refuses when it would remove the last verified backup. |
 | Administrator losing the server | Can I still restore from S3? | A recovery key dialog that shows, downloads and confirms the key before encrypted uploads start. |
 
@@ -63,7 +63,7 @@ The choice shows either the contents, destination, start time and any copies cle
 delete, or one warning with the reason and a link to setup. A blocked type has no submit
 button. Submission checks readiness again.
 
-A row offers Restore steps and at most one button for what the backup needs now: Get from
+A row offers Restore steps or Inspect backup and at most one button for what the backup needs now: Get from
 S3, Upload to S3 or Verify. Everything else, Download included, is in its menu.
 
 Dates use the viewer's time zone with the zone written, or UTC without JavaScript. On a
@@ -77,7 +77,7 @@ sheet and row classes; without it the page stays plain Filament.
 
 Write for a hosting administrator who knows backups but not this engine. Use the
 industry words: cron job, maintenance mode, access key ID, secret access key, endpoint,
-path-style address, folder in bucket, recovery key. Fixed action names: Restore steps,
+path-style address, folder in bucket, recovery key. Fixed action names: Restore steps, Inspect backup,
 Upload to S3, Get from S3, Run cleanup, Verify, Create backup.
 
 Each sentence does one job. Never repeat an explanation in a description, helper and
@@ -86,7 +86,7 @@ what to do, and never apologise. A failed backup's Details separate the two: "Wh
 wrong" and "What to do". Name what the person sees ("the site stays online"),
 not internals. Details may show a safe error code labelled "Error code"; stderr and JSON
 never appear. The only private paths shown are the data folder, a record there that can't be read, the
-backup folder and, in Restore steps, the backup file itself. An empty path setting names what is in use in the text
+backup folder and, in Restore steps or Inspect backup, the backup file itself. An empty path setting names what is in use in the text
 under it; a gray placeholder reads as a saved value. Keep every page word in the
 extension's message classes.
 

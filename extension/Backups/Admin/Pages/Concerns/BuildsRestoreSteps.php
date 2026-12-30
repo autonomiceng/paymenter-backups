@@ -6,6 +6,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Text;
 use Filament\Support\Enums\Size;
 use Illuminate\Support\HtmlString;
@@ -22,8 +23,9 @@ trait BuildsRestoreSteps
 
     private function restoreStepsAction(string $name): Action
     {
-        return Action::make($name)->label('Restore steps')->color('gray')
-            ->modalHeading('Restore steps')->modalDescription(fn (array $record) => $this->backupLine($record))
+        $title = static fn (array $record) => !empty($record['run']['pending_migrations']) ? 'Inspect backup' : 'Restore steps';
+        return Action::make($name)->label($title)->color('gray')
+            ->modalHeading($title)->modalDescription(fn (array $record) => $this->backupLine($record))
             ->modalWidth('2xl')->modalAutofocus(false)->modalSubmitAction(false)->modalCancelActionLabel('Close')
             ->schema(fn (array $record) => $this->restoreSteps($record['run']))
             ->extraModalFooterActions([$this->link($name . 'Guide', 'Restore guide', Messages::RESTORE_GUIDE)->openUrlInNewTab()]);
@@ -33,12 +35,13 @@ trait BuildsRestoreSteps
     {
         [$full, $database, $note] = $run['mode'] === 'database-online' ? $this->backupsFor($run) : [$run, null, null];
         $pending = !empty($run['pending_migrations']);
-        $steps = [Text::make('To undo an update, use only the full backup made just before it.')->color('neutral')];
-        if ($pending) {
-            array_unshift($steps, Text::make("The database update was unfinished. Paymenter's files may not work with this database. Keep the copy closed.")->color('warning'));
-        }
-        if ($note !== null) { $steps[] = Text::make($note)->color('neutral'); }
-        if ($full === null) { return $steps; }
+        $intro = $pending ? [
+            Text::make('This backup was made during an update. Don’t use it to reopen the shop.')->color('warning'),
+            Text::make('To undo the update, choose the verified full backup made just before it.')->color('neutral'),
+        ] : [Text::make('To undo an update, use only the full backup made just before it.')->color('neutral')];
+        if ($note !== null) { $intro[] = Text::make($note)->color('neutral'); }
+        if ($full === null) { return $intro; }
+        $steps = [];
         $php = self::shell($this->binary('php', PHP_BINDIR . '/php'));
         $restore = self::shell($this->binary('python', '/usr/bin/python3')) . ' -I ' . self::shell(dirname(__DIR__, 3) . '/runtime/restore.py');
         $copy = self::COPY . '/app';
@@ -77,13 +80,19 @@ trait BuildsRestoreSteps
                         . 'Then set up Backups again: its schedules and S3 uploads are off.')->color('neutral')]),
             ];
         }
-        $steps[] = Sheet::plainRow(Text::make('Restoring on another server? Download ' . ($database ? 'both backups' : 'the backup') . ' and follow the restore guide.'), [
+        $downloads = [
             $this->downloadAction('restoreDownload', $full)->label($database ? 'Download full' : 'Download')->button()->outlined()->size(Size::Small),
-            ...($database ? [$this->downloadAction('restoreDownloadDatabase', $database)->label('Download database')->button()->outlined()->size(Size::Small)] : [])])
-            ->visible($full['download'] === 'ready' || ($database['download'] ?? null) === 'ready');
+            ...($database ? [$this->downloadAction('restoreDownloadDatabase', $database)->label('Download database')->button()->outlined()->size(Size::Small)] : []),
+        ];
+        $steps[] = ($pending ? Actions::make($downloads) : Sheet::plainRow(
+            Text::make('Restoring on another server? Download ' . ($database ? 'both backups' : 'the backup') . ' and follow the restore guide.'), $downloads
+        ))->visible($full['download'] === 'ready' || ($database['download'] ?? null) === 'ready');
+        if ($pending) {
+            $steps = [Section::make('Make a private copy for inspection')->contained(false)->schema($steps)];
+        }
         // The page doesn't update behind a dialog, so these steps follow their own download from S3.
         $runs = array_filter([$full['run_id'], $database['run_id'] ?? null]);
-        return [Group::make($steps)->key('restoreSteps')
+        return [Group::make([...$intro, ...$steps])->key('restoreSteps')
             ->poll(fn () => array_filter($runs, fn ($id) => $this->activeRequest('retrieve', $id) !== null) ? '5s' : null)];
     }
 
