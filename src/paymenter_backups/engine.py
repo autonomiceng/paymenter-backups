@@ -231,7 +231,7 @@ SHOW GRANTS FOR CURRENT_USER;"""
 
 
 def database_updates(envelope, defaults, timeout, register):
-    """One mark for the updates this database had, so the page can tell which files fit it. None when it can't be read."""
+    """Read the migration list once for both the pairing fingerprint and the check against Paymenter's files."""
     query = f"SELECT migration FROM {envelope['database'].get('prefix', '')}migrations ORDER BY migration;"
     try:
         names = run_tool("mysql", [envelope["tools"]["mysql"], "--defaults-file=" + str(defaults), "--batch", "--skip-column-names", "--", envelope["database"]["name"]],
@@ -240,7 +240,20 @@ def database_updates(envelope, defaults, timeout, register):
         if error.code == "capture-interrupted":
             raise
         return None
-    return hashlib.sha256(names).hexdigest() if names else None
+    return names
+
+
+def pending_migrations(app, names):
+    """Only Paymenter's own dated files must appear in the database. Extensions can add other rows."""
+    if names is None:
+        return False
+    applied = set(names.splitlines())
+    try:
+        files = (app / "database/migrations").glob("*.php")
+        return any(os.fsencode(path.stem) not in applied for path in files
+                   if re.match(r"^\d{4}_\d{2}_\d{2}_\d{6}_", path.name) and path.is_file())
+    except OSError:
+        return False
 
 
 def external_symlinks(app):
@@ -488,7 +501,9 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
                 journal["phase"] = "capturing"
                 state.save(journal)
                 database_inventory = inventory(envelope, defaults, remaining(), register)
-                journal["updates"] = database_updates(envelope, defaults, remaining(), register)
+                migrations = database_updates(envelope, defaults, remaining(), register)
+                journal["updates"] = hashlib.sha256(migrations).hexdigest() if migrations else None
+                pending = pending_migrations(state.app, migrations)
                 command = [envelope["tools"]["dump"], "--defaults-file=" + str(defaults),
                            "--single-transaction", "--quick", "--hex-blob", "--skip-comments",
                            "--skip-dump-date", "--", envelope["database"]["name"]]
@@ -557,6 +572,8 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
                         "unstable_paths": unstable if full else [],
                         "external_state": "Host configuration, cron, Redis, external storage and provider actions excluded",
                         "payloads": {path.name: {"sha256": digest(path), "size": path.stat().st_size} for path in payload.iterdir()}}
+            if pending:
+                manifest["pending_migrations"] = True
             atomic_json(payload / "manifest.json", manifest)
             journal["phase"] = "compressing"
             state.save(journal)

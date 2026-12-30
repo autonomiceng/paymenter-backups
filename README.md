@@ -18,7 +18,7 @@ narrower recovery scope. Read [recovery](docs/RECOVERY.md) before relying on eit
 ## Requirements
 
 - Linux, Python 3.10+, and the application's PHP CLI 8.3+.
-- The Paymenter release that [`paymenter.version`](paymenter.version) pins for the native integration tests.
+- Paymenter with MariaDB or MySQL. [`paymenter.version`](paymenter.version) selects the release used in tests. It does not restrict installation.
 - GNU tar, GNU gzip, and a supported MariaDB/MySQL dump client.
 - Only non-UTC schedules need time zone data (`tzdata`). Minimal images such as
   Alpine may need the `tzdata` package installed.

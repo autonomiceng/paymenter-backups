@@ -17,6 +17,9 @@ final class Statuses
     public static function runStatus(array $run): array
     {
         if (!$run['local'] && $run['remote'] === 'missing') { return self::S3_COPY['missing']; }
+        if ($run['status'] === 'ready' && !empty($run['pending_migrations'])) {
+            return ['Database update unfinished', 'warning', 'warn'];
+        }
         return match ($run['status']) {
             'ready' => match ($run['download']) {
                 'ready' => $run['remote'] === 'failed' ? ['Upload failed', 'warning', 'warn'] : ['Verified', 'success', 'ok'],

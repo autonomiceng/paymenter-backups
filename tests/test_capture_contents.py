@@ -12,6 +12,7 @@ from paymenter_backups.common import BackupError, identity
 from paymenter_backups.engine import capture, database_updates, external_symlinks, inventory, verify
 from paymenter_backups.maintenance import MARKERS
 from paymenter_backups.process import run
+from paymenter_backups.presentation import run_entry
 
 from capture_fixture import Fixture
 
@@ -189,11 +190,36 @@ class CaptureContentsTests(Fixture):
         first = self.updates("print('create_users')")
         self.assertEqual(first, self.updates("print('create_users')"))
         self.assertNotEqual(first, self.updates("print('create_users\\ncreate_orders')"))
-        # No mark when it can't tell. The page then says so.
-        self.assertIsNone(self.updates("pass"))
+        # A successful empty query differs from a failed one.
+        self.assertEqual(self.updates("pass"), b"")
         self.assertIsNone(self.updates("print('create_users')\nsys.exit(1)"))
         with patch("paymenter_backups.engine.run", side_effect=BackupError("capture-interrupted")), self.assertRaisesRegex(BackupError, "capture-interrupted"):
             self.updates("pass")
+
+    def test_unfinished_update_keeps_the_backup_and_warns_only_for_missing_core_migrations(self):
+        migrations = self.app / "database/migrations"
+        migrations.mkdir(parents=True)
+        (migrations / "2026_01_01_000000_create_users.php").touch()
+        extension = self.app / "extensions/Others/Example/database/migrations"
+        extension.mkdir(parents=True)
+        (extension / "2026_01_02_000000_extension.php").touch()
+        self.envelope["tools"]["mysql"] = str(self.script("mysql", """
+import sys
+if "SELECT migration" in sys.stdin.read():
+    print("2026_01_01_000000_create_users")
+    print("2026_01_01_000001_another_extension")
+else:
+    print("tables\\t0\\nroutines\\t0\\nevents\\t0\\ntriggers\\t0\\nGRANT SELECT")
+"""))
+        healthy = capture(self.state, self.envelope)
+        self.assertNotIn("pending_migrations", healthy["manifest"])
+        (migrations / "2026_01_03_000000_expand_name.php").touch()
+        for mode in ("full-quiesced", "database-online"):
+            self.settings["mode"] = mode
+            backup = capture(self.state, self.envelope)
+            self.assertEqual(backup["updates"], healthy["updates"])
+            self.assertTrue(verify(self.state, backup["run_id"], show=True)["pending_migrations"])
+            self.assertTrue(run_entry(self.state, backup, set())["pending_migrations"])
 
     def test_the_updates_are_read_with_the_table_prefix(self):
         asks = "sys.exit('FROM shop_migrations ' not in asked or print('create_users'))"

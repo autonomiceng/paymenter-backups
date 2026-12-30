@@ -454,6 +454,10 @@ def restore(args):
         if newest["created_at"] < manifest["created_at"]:
             raise Stop("The database backup is older than the full backup. Use a full backup made before it, or only the full one.")
         print(f"Files from {when(manifest)}. Database from {when(newest)}.", flush=True)
+        pending = manifest.get("pending_migrations") or newest.get("pending_migrations")
+        if pending:
+            print("Warning: The database update was unfinished. Paymenter's files may not work with this database. "
+                  "To go back, use only the full backup made just before the update.", flush=True)
         for path in manifest.get("unstable_paths", [])[:10]:
             print(f"This file changed during the backup and may be incomplete: {path}")
         need_space(scratch, manifest["payloads"]["app.tar"]["size"])
@@ -494,6 +498,9 @@ def restore(args):
             if not target.exists():
                 settings.unlink(missing_ok=True)
             raise Stop(f"{str(error) or 'Stopped.'}\n{database.name} isn't empty any more. Start again with another empty database.") from None
+    if pending:
+        print(f"Restored to {target}\n{holds}\nKeep this copy closed until the database update is complete.")
+        return
     print(HANDOVER.format(target=target, folder=shlex.quote(str(target)), private=private, contents=holds, end=when(newest), secret=secret, user=getpass.getuser(), php=shlex.quote(args.php),
                           next=shlex.join([sys.executable, "-I", os.path.abspath(__file__), "--next", str(target), "--php", args.php]),
                           address=(address or old.get("APP_URL") or "https://YOUR-SHOP").rstrip("/"), guide=GUIDE))

@@ -131,6 +131,19 @@ class HistoryStates(unittest.TestCase):
         self.assertEqual(files, ['/srv/before.tar.gz', '--database', '/srv/database.tar.gz'])
         self.assertIn('can\'t tell', said)
 
+    def test_unfinished_update_warns_and_is_not_recommended_for_a_matching_database(self):
+        full = dict(mode='full-quiesced', updates='same')
+        runs = [run('database', path='/srv/database.tar.gz', updates='same'),
+                run('partial', created_at=900, path='/srv/partial.tar.gz', pending_migrations=True, **full),
+                run('before', created_at=800, path='/srv/before.tar.gz', **full)]
+        rows, _, page = self.render(runs, 'partial')
+        self.assertEqual(rows['partial']['status_color'], 'warning')
+        self.assertEqual(rows['before']['status_color'], 'success')
+        steps = ' '.join(page['steps']['texts'])
+        self.assertIn('/srv/partial.tar.gz', steps)
+        self.assertNotIn('artisan up', steps)
+        self.assertEqual(self.steps(runs)[0], ['/srv/before.tar.gz', '--database', '/srv/database.tar.gz'])
+
     def test_restore_steps_pair_a_database_with_the_full_backup_before_it_and_quote_both(self):
         database = "/srv/shop's $(printf unsafe)/database.tar.gz"
         full = dict(mode='full-quiesced', local=True)

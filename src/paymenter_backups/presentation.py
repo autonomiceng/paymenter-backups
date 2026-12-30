@@ -68,6 +68,11 @@ def s3_copy(remote):
     return {"in_s3": usable or remote == "archive-key-unavailable", "s3_usable": usable}
 
 
+def unfinished_update(item):
+    manifest = item.get("manifest")
+    return isinstance(manifest, dict) and manifest.get("pending_migrations") is True
+
+
 def run_entry(state, item, active_runs, envelope=None):
     status = run_status(item, active_runs)
     entry = {"run_id": item["run_id"], "created_at": number(item.get("created_at")),
@@ -79,6 +84,8 @@ def run_entry(state, item, active_runs, envelope=None):
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id")),
              "awaits_upload": False, "in_s3": False, "s3_usable": False, "updates": identifier(item.get("updates"))}
+    if unfinished_update(item):
+        entry["pending_migrations"] = True
     remote = item.get("remote") or item.get("delivery_intent") or {}
     from . import remote_artifacts
     try:

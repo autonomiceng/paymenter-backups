@@ -166,6 +166,9 @@ def manifest_schema(manifest, run_id, installation):
             "database_inventory", "excluded_paths", "external_state", "payloads", "archive")
     if isinstance(manifest, dict) and "unstable_paths" in manifest:
         keys += ("unstable_paths",)
+    if isinstance(manifest, dict) and "pending_migrations" in manifest:
+        require(manifest["pending_migrations"] is True)
+        keys += ("pending_migrations",)
     exact(manifest, keys)
     require(type(manifest["schema_version"]) is int and manifest["schema_version"] == 1)
     require(manifest["run_id"] == run_id and manifest["installation_uuid"] == installation)

@@ -117,7 +117,7 @@ class RecoveryVerifierTests(unittest.TestCase):
         self.manifest.update(mode="full-quiesced", guarantee="transactional-database-and-live-app-files",
                              excluded_paths=["storage/logs", "storage/framework/cache", "storage/framework/sessions",
                                              "storage/framework/views", "storage/debugbar"],
-                             unstable_paths=["storage/app/invoices/42.pdf"],
+                             unstable_paths=["storage/app/invoices/42.pdf"], pending_migrations=True,
                              payloads={name: hashed(data) for name, data in self.payloads.items()})
         self.publish()
         copied = self.base / "verify_recovery.py"

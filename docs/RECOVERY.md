@@ -27,9 +27,17 @@ yourself, once you have accounted for everything that happened after the backup.
 | The shop is down | The backup folder, by default `/srv/paymenter-backups-private/backups` for a shop in `/srv/paymenter`: `RUN.tar.gz` and `RUN.manifest.json`. |
 | The server is lost | Your bucket, under `FOLDER/INSTALLATION-ID/`. Get all three files of one backup: `RUN.tar.gz.gpg`, `RUN.recovery.json.gpg` and `RUN.manifest.json`. |
 
-You need a **full** backup: a database backup has no Paymenter files. If a newer database
-backup exists, get it too. Keep each `.manifest.json` beside its backup, so the command can
+**To undo an update, restore only the full backup made just before the update.**
+Leave out any newer database backup. Account for later orders and payments before reopening.
+
+For other restores, get a **full backup** and any newer database backup. A database backup
+has no Paymenter files. Keep each `.manifest.json` beside its backup so the command can
 check the whole file. A backup uploaded without encryption is a plain `.tar.gz`.
+
+**Database update unfinished** means Paymenter's files called for a database change that
+hadn't run when the backup was made. The backup is still saved. You can make a closed copy
+to recover records. Keep it closed until the files and database match. Use the current
+restore command and helper below. Older versions can mistake this warning for a damaged backup.
 
 The command is in the extension, at `extensions/Others/Backups/runtime/restore.py`. Without the
 old server, download it with its helper into one folder:

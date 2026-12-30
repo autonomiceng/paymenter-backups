@@ -14,7 +14,7 @@ from .common import MODES, BackupError, State, atomic_json, safe_writer_cause, W
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
 from .engine import capture, destination, destination_location, export, plan, verifies_remotely, verify
 from .maintenance import recover
-from .presentation import overview, scheduler
+from .presentation import overview, scheduler, unfinished_update
 from .requests import cancel, create, list_requests, terminal_destination_test, tick, worker
 from .native_writer import run as run_native_writer
 from .retention import delete_plan, delete_run, retention
@@ -289,6 +289,9 @@ def with_history(state, family, args, records, unreadable):
     return records + page['items'] + unreadable + [dict(error, family=family) for error in page['errors']]
 
 
+UPDATE_WARNING = "The database update was unfinished. To go back, use only the full backup made just before the update."
+
+
 def dispatch(args):
     clean_environment()
     args.app = str(pathlib.Path(args.app).resolve())
@@ -374,7 +377,11 @@ def dispatch(args):
         unreadable = []
         journals = state.journals(unreadable=unreadable)
         if command == "list":
-            return with_history(state, 'runs', args, journals, unreadable)
+            records = with_history(state, 'runs', args, journals, unreadable)
+            for item in records:
+                if unfinished_update(item):
+                    item["warning"] = UPDATE_WARNING
+            return records
         return {"installation_uuid": state.uuid, "initialized": state.initialized, "runs": journals, "unreadable": unreadable,
                 "unresolved": [item["run_id"] for item in journals if not item.get("service_recovered") and not item.get("recovery_acknowledged")],
                 "maintenance": (state.app / "storage/framework/down").exists(), "requests": list_requests(state, history=False, unreadable=unreadable)}
@@ -469,6 +476,8 @@ def dispatch(args):
             return plan(state, envelope)
         journal = capture(state, envelope, envelope_loader=lambda: load(args))
         result = {"run_id": journal["run_id"], "local_complete": True, "archive_path": journal["archive_path"]}
+        if unfinished_update(journal):
+            result["warning"] = UPDATE_WARNING
         envelope = load(args)
         if envelope["settings"]["destination"] == "s3":
             result.update(deliver(state, envelope, journal["run_id"], envelope_loader=lambda: load(args)))

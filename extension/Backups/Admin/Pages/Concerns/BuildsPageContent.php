@@ -117,6 +117,10 @@ trait BuildsPageContent
                 default => 'Last backup failed',
             }) + ['step' => $step];
         }
+        if (!empty($this->lastGood('full-quiesced')['pending_migrations'])) {
+            return $state('warning', 'Last full backup caught an unfinished update')
+                + ['step' => 'Finish the Paymenter update, then make a new full backup.'];
+        }
         if ($this->spaceFull()) { return $state('danger', 'Backup space is full'); }
         if ($this->hasItem($this->setupGroups(), 'archive-key-mismatch')) {
             return $state('warning', 'Recovery key mismatch', ['Check fingerprint', static::getUrl(['tab' => 'backups']) . '#compare-recovery-key']);
