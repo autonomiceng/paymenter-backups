@@ -165,6 +165,8 @@ final class Codes
         'external-symlink-target' => 'Broken or external link in Paymenter. Check where the link should lead without moving live files. Full backups need every link to resolve inside Paymenter. Back up shared files separately.',
         'unsupported-db-objects' => 'The database has views, triggers, routines, events or non-InnoDB tables. These backups support InnoDB tables only.',
         'unsupported-database' => 'The database name is missing. Set DB_DATABASE in Paymenter\'s .env to the name of the shop database.',
+        'migration-query-failed' => 'The backup couldn’t read the database update history. Check that Paymenter’s database user can read the migrations table.',
+        'migration-files-unreadable' => 'The backup couldn’t check the database update files. Check that the site user can read database/migrations in the Paymenter folder.',
         'database-inventory-failed' => 'The database couldn\'t be inspected. Check the database user\'s permissions.',
         'database-changed-during-capture' => 'The database changed during the backup. Pause other programs that write to the database before the next full backup.',
         'capture-timeout' => 'The backup took longer than the backup time limit. Raise it under Advanced, Time limits.',

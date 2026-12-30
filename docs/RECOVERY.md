@@ -39,6 +39,9 @@ hadn't run when the backup was made. The backup is still saved. You can make a c
 to recover records. Keep it closed until the files and database match. Use the current
 restore command and helper below. Older versions can mistake this warning for a damaged backup.
 
+If Backups can’t read the migrations table or the `database/migrations` folder, it tries the
+check once more. If the check still fails, the backup fails and the usual failure alert applies.
+
 The command is in the extension, at `extensions/Others/Backups/runtime/restore.py`. Without the
 old server, download it with its helper into one folder:
 

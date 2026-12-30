@@ -233,27 +233,33 @@ SHOW GRANTS FOR CURRENT_USER;"""
 def database_updates(envelope, defaults, timeout, register):
     """Read the migration list once for both the pairing fingerprint and the check against Paymenter's files."""
     query = f"SELECT migration FROM {envelope['database'].get('prefix', '')}migrations ORDER BY migration;"
-    try:
-        names = run_tool("mysql", [envelope["tools"]["mysql"], "--defaults-file=" + str(defaults), "--batch", "--skip-column-names", "--", envelope["database"]["name"]],
-                         timeout, input_bytes=query.encode(), register=register)
-    except BackupError as error:
-        if error.code == "capture-interrupted":
-            raise
-        return None
-    return names
+    return run_tool("mysql", [envelope["tools"]["mysql"], "--defaults-file=" + str(defaults), "--batch", "--skip-column-names", "--", envelope["database"]["name"]],
+                    timeout, input_bytes=query.encode(), register=register)
 
 
 def pending_migrations(app, names):
     """Only Paymenter's own dated files must appear in the database. Extensions can add other rows."""
-    if names is None:
-        return False
     applied = set(names.splitlines())
-    try:
-        files = (app / "database/migrations").glob("*.php")
-        return any(os.fsencode(path.stem) not in applied for path in files
-                   if re.match(r"^\d{4}_\d{2}_\d{2}_\d{6}_", path.name) and path.is_file())
-    except OSError:
-        return False
+    # glob can return an empty list when the directory can't be read.
+    with os.scandir(app / "database/migrations") as files:
+        return any(os.fsencode(entry.name.removesuffix(".php")) not in applied for entry in files
+                   if re.fullmatch(r"\d{4}_\d{2}_\d{2}_\d{6}_.*\.php", entry.name) and stat.S_ISREG(entry.stat().st_mode))
+
+
+def check_database_updates(app, envelope, defaults, remaining, register):
+    """Retry the read once within the capture deadline. Never publish an unchecked copy."""
+    for _ in range(2):
+        failure = "migration-query-failed"
+        try:
+            names = database_updates(envelope, defaults, remaining(), register)
+            failure = "migration-files-unreadable"
+            return names, pending_migrations(app, names)
+        except BackupError as error:
+            if not error.code.startswith("child-"):
+                raise
+        except OSError:
+            pass
+    raise BackupError(failure)
 
 
 def external_symlinks(app):
@@ -501,9 +507,8 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
                 journal["phase"] = "capturing"
                 state.save(journal)
                 database_inventory = inventory(envelope, defaults, remaining(), register)
-                migrations = database_updates(envelope, defaults, remaining(), register)
+                migrations, pending = check_database_updates(state.app, envelope, defaults, remaining, register)
                 journal["updates"] = hashlib.sha256(migrations).hexdigest() if migrations else None
-                pending = pending_migrations(state.app, migrations)
                 command = [envelope["tools"]["dump"], "--defaults-file=" + str(defaults),
                            "--single-transaction", "--quick", "--hex-blob", "--skip-comments",
                            "--skip-dump-date", "--", envelope["database"]["name"]]
