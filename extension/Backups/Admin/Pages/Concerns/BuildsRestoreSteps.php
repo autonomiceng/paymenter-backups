@@ -23,7 +23,7 @@ trait BuildsRestoreSteps
 
     private function restoreStepsAction(string $name): Action
     {
-        $title = static fn (array $record) => !empty($record['run']['pending_migrations']) ? 'Inspect backup' : 'Restore steps';
+        $title = static fn (array $record) => !empty($record['warning']) ? 'Inspect backup' : 'Restore steps';
         return Action::make($name)->label($title)->color('gray')
             ->modalHeading($title)->modalDescription(fn (array $record) => $this->backupLine($record))
             ->modalWidth('2xl')->modalAutofocus(false)->modalSubmitAction(false)->modalCancelActionLabel('Close')
