@@ -138,23 +138,36 @@ happened once the shop broke:
 
 **If you sell domains with paymenter-domains**
 
-1. **Before recording any payment**, open **Domains > Settings > Registrars**. On each account
-   where **Registrar requests** is on, switch it off and choose **Turn off**. Recording a payment
-   can send the same renewal again and cost you twice.
-2. At each registrar, check orders and pending transfers from shortly before the copy ends
-   through now. Include work already under way. Compare them with **Domains > Registrar requests**
-   in the copy. Leave matches alone.
-3. If a registration or transfer finished and both the domain and its request are missing, open
-   **Import domains** on that account. Choose **Import**, verify the customer, then **Review import**
-   and **Import domain**. Check the invoice and payment separately. Import doesn't bring them back.
-4. Has the registrar renewed a domain or filled an order the copy still shows as unpaid,
-   waiting or missing? There's no safe button to record it. **Don't record that payment, even
-   on a shared invoice.** Leave requests off and ask the Domains maintainer about any mismatch.
-   Keep the shop closed until it's settled. Refunds can still run with requests off.
-5. Once everything is accounted for, you can reopen for hosting at step 6 with requests off.
-   After the worker runs, check one account at a time. Choose **Turn on** only if requests were
-   on before and every waiting request still needs to go to that registrar. If you can't turn
-   them on, ask your site administrator to check the copy's cache and session settings.
+1. **Before recording any payment**, open **Domains > Settings > Registrars**. A payment can
+   send the same renewal again and cost you twice. Open **Registrar requests** on every account,
+   even paused ones showing **Off**. Choose **Turn off** wherever offered and note those accounts.
+   If you can't confirm all will stay off, keep the shop closed and ask your site administrator.
+2. Check each registrar's orders and pending transfers from shortly before the copy ends through
+   now. Include work already under way. Search by domain in **Domains > Registrar requests**.
+   Match the account, request type, status and any new expiry. Leave matches alone. Check every
+   unfinished request against the registrar too, even older ones marked **Not sent**. If unsure
+   whether one went through or could still complete, keep the shop closed and ask the registrar.
+3. Import a completed registration or transfer only if the domain and request are both missing.
+   Verify the sale and customer. On the account, choose **Import domains**, then **Import**.
+   Choose **Review import**, check expiry and renewal settings, then choose **Import domain**.
+   If blocked, ask your site administrator to check import settings and permissions. Import
+   reuses a service or creates an order and annual service without buying the domain again.
+   The original request, invoice and payment are still missing if the backup lacked them.
+4. **Keep the shop closed and requests off** if a completed renewal is missing or a completed
+   order still shows as waiting. This also applies to missing or incorrect invoices or payments,
+   even after import. **Record nothing on the affected invoice, even if it includes hosting.**
+   There's no safe button for this. Ask the Domains maintainer to help settle the records.
+5. Check transfers waiting for an auth code. Check pending refunds with your payment provider.
+   Even with requests off, the worker can close overdue transfers and issue refunds. Customers
+   can still pay some renewal invoices. Keep the shop closed if anything doesn't match.
+6. Before starting the worker, have your site administrator set up shared cache and shared
+   sessions for this copy alone. The file settings prevent turning requests back on.
+   Have them set the queue retry time to at least 900 seconds.
+7. Finish the checks below, including `--next`. Once everything is settled, reopen for hosting
+   at [part 3, step 6](#3-make-it-the-shop) with requests off. After the worker runs, recheck
+   **Registrar requests** for each account you noted, one at a time. Confirm that every request
+   that could go out is still needed and was never sent. Only then choose **Turn on**.
+   If refused, review **System checks** on that account with your site administrator.
 
 **Adding what is missing can bill or email someone too.** In Paymenter, a new order makes an invoice, and
 a payment can renew a service or make an extension send its request, such as a domain registration. So
