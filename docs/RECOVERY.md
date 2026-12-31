@@ -131,10 +131,30 @@ happened once the shop broke:
 | Compare | Where the truth is |
 |---|---|
 | Payments and refunds | Your payment provider. In the copy's Invoice Transactions, match the transaction ID, the amount and the status, and check the invoice's balance: one from just before the copy ends may be in it already. Paid at the provider but not Succeeded in the copy isn't accounted for yet. Don't add it a second time: the shop stays closed until that is settled. |
-| Domains: registrations, renewals and transfers | Your registrar |
+| Domains: registrations, renewals and transfers | Your registrar. If you use paymenter-domains, follow the steps below before recording any payment. |
 | Services set up, suspended or ended | The servers they run on |
 | Orders, new customers and invoices | The emails the shop sent. Compare the newest invoice number too: the copy counts on from its own, and can give a new invoice a number a customer already has. |
 | Cancellations, automatic payment turned off, account credit | No provider knows about these. Look in your emails, including those about tickets. If you have no record, ask the customer before their service is due. |
+
+**If you sell domains with paymenter-domains**
+
+1. **Before recording any payment**, open **Domains > Settings > Registrars**. On each account
+   where **Registrar requests** is on, switch it off and choose **Turn off**. Recording a payment
+   can send the same renewal again and cost you twice.
+2. At each registrar, check orders and pending transfers from shortly before the copy ends
+   through now. Include work already under way. Compare them with **Domains > Registrar requests**
+   in the copy. Leave matches alone.
+3. If a registration or transfer finished and both the domain and its request are missing, open
+   **Import domains** on that account. Choose **Import**, verify the customer, then **Review import**
+   and **Import domain**. Check the invoice and payment separately. Import doesn't bring them back.
+4. Has the registrar renewed a domain or filled an order the copy still shows as unpaid,
+   waiting or missing? There's no safe button to record it. **Don't record that payment, even
+   on a shared invoice.** Leave requests off and ask the Domains maintainer about any mismatch.
+   Keep the shop closed until it's settled. Refunds can still run with requests off.
+5. Once everything is accounted for, you can reopen for hosting at step 6 with requests off.
+   After the worker runs, check one account at a time. Choose **Turn on** only if requests were
+   on before and every waiting request still needs to go to that registrar. If you can't turn
+   them on, ask your site administrator to check the copy's cache and session settings.
 
 **Adding what is missing can bill or email someone too.** In Paymenter, a new order makes an invoice, and
 a payment can renew a service or make an extension send its request, such as a domain registration. So
