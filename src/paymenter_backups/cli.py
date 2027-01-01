@@ -379,7 +379,7 @@ def dispatch(args):
         if command == "list":
             records = with_history(state, 'runs', args, journals, unreadable)
             for item in records:
-                if recorded_kind(state, item)[1]:
+                if "run_id" in item and recorded_kind(state, item)[1]:  # A record that can't be read has only its id.
                     item["warning"] = UPDATE_WARNING
             return records
         return {"installation_uuid": state.uuid, "initialized": state.initialized, "runs": journals, "unreadable": unreadable,
