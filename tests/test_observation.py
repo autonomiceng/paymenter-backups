@@ -60,12 +60,12 @@ class ObservationTests(PrivateFixture):
         self.backup('after', 'full-quiesced', at, deliver=True)
         self.assertIsNone(self.check(at + 60)['full:offsite']['reason'])
 
-    def test_an_interrupted_deletion_in_s3_leaves_the_copy_here_counted(self):
+    def test_a_stopped_cleanup_in_s3_leaves_only_the_copy_here_counted(self):
         self.remote()
         made = self.start + 3 * 3600
         self.backup('database', created_at=made, deliver=True)
         item = self.item('database')
-        self.state.save(item | {'delete_intent': {'at': made, 'manifest': item['manifest'], 'location': 's3'}})
+        self.state.save(item | {'remote_delete_intent': {'at': made, 'manifest': item['manifest'], 'reason': 'retention'}})
         checks = self.check(made + 60)
         self.assertIsNone(checks['database:local']['reason'])
         self.assertEqual(checks['database:offsite']['reason'], 'backup-overdue')

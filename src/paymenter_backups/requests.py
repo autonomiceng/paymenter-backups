@@ -351,7 +351,6 @@ def _reconcile_coverage(state, envelope, cheap_only):
     from .storage import checked_remote
     fulls = [item for item in state.journals() if item.get("mode") == "full-quiesced"
              and item.get("capture_complete") and item.get("service_recovered")
-             and any(artifacts.recoverable(state, item, location) for location in ("local", "s3"))
              and item.get("database_coverage") and type(item.get("database_snapshot_lower_bound")) in (int, float)
              and math.isfinite(item["database_snapshot_lower_bound"])]
     epoch = read_json(state.root / 'schedule.json') if (state.root / 'schedule.json').exists() else {}
@@ -371,21 +370,16 @@ def _reconcile_coverage(state, envelope, cheap_only):
                 run_id = run["run_id"]
                 if run_id not in proofs:
                     proofs[run_id] = False
-                    try:
-                        if cheap_only:
-                            with artifacts.open_archive(state, run_id, run) as artifact:
-                                proofs[run_id] = (artifact.manifest.get("mode") == "full-quiesced"
-                                                  and artifacts.verification_current(artifact))
-                        else:
-                            manifest = verify(state, run_id, show=True)
-                            proofs[run_id] = manifest.get("mode") == "full-quiesced"
-                    except BackupError:
-                        pass
-                    if not proofs[run_id] and not cheap_only and envelope is not None and run.get("remote_delivered"):
-                        try:
-                            proofs[run_id] = checked_remote(state, envelope, run, record=True).get("mode") == "full-quiesced"
-                        except BackupError:
-                            pass
+                    if artifacts.recoverable(state, run, "local"):
+                        with contextlib.suppress(BackupError):
+                            if cheap_only:
+                                with artifacts.open_archive(state, run_id, run) as artifact:
+                                    proofs[run_id] = artifacts.verification_current(artifact)
+                            else:
+                                proofs[run_id] = bool(verify(state, run_id))
+                    if not proofs[run_id] and not cheap_only and envelope is not None and artifacts.recoverable(state, run, "s3"):
+                        with contextlib.suppress(BackupError):
+                            proofs[run_id] = bool(checked_remote(state, envelope, run, record=True))
                 if proofs[run_id]:
                     covering = run
                     break

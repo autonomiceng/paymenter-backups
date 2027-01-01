@@ -86,7 +86,7 @@ class PrivateFixture(unittest.TestCase):
                     'excluded_paths': [], 'external_state': 'excluded',
                     'payloads': {name: {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)} for name, data in payloads.items()}}
         if pending:
-            manifest['pending_migrations'] = True
+            manifest['pending_migrations'] = pending
         archive = directory / (run_id + '.tar.gz')
         with tarfile.open(archive, 'w:gz') as output:
             for name, data in list(payloads.items()) + [('manifest.json', json.dumps(manifest).encode())]:

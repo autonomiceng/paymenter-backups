@@ -2,14 +2,15 @@
 decrypt check of its S3 copy. Capture, retention, delete, Get and the cleanup after a backup act on the settings saved
 while they waited,
 and Get needs the key recorded for the copy."""
+import contextlib
 import copy
 import fcntl
 import importlib.util
 import json
 from unittest.mock import patch
 
-from paymenter_backups import artifacts, cli, encryption, engine, presentation, retention, retrieval, storage
-from paymenter_backups.common import BackupError
+from paymenter_backups import artifacts, cli, encryption, engine, presentation, requests, retention, retrieval, storage
+from paymenter_backups.common import BackupError, read_json
 
 import test_encryption
 from private_fixture import ROOT, PrivateFixture
@@ -108,47 +109,79 @@ class StorageTests(PrivateFixture):
             return False
         return not manifest.get('pending_migrations')
 
-    def test_overview_deletion_and_restore_agree_on_each_copy(self):
-        removal = {'at': 3, 'reason': 'retention', 'request_id': None}
+    def stop_deletion(self, location):
+        """Delete fails before it removes the first file."""
+        if location == 's3':
+            self.backup('later', 'full-quiesced', 3, deliver=True, pending=True)  # The newest S3 copy can't be deleted.
+            self.store.fail_delete_key = self.item('case')['remote']['manifest_key']
+        with patch.object(artifacts, 'remove_owned', side_effect=OSError), self.assertRaises(BackupError):
+            retention.delete_run(self.state, self.envelope, 'case', location=location)
+        self.store.fail_delete_key = None
+
+    def stop_cleanup(self, key):
+        self.change(**{key: {'at': 3, 'reason': 'retention', 'request_id': None, 'manifest': self.item('case')['manifest']}})
+
+    def check_counted(self, usable):
+        """The newest counted copy in each place is one the page can download or get now."""
+        value = presentation.overview(self.state, self.envelope)
+        rows = {row['run_id']: row for row in value['runs']}
+        for location, use in zip(('local', 's3'), usable):
+            newest = value['last_good'][location]
+            self.assertEqual(newest, 'case' if use else 'older', location)
+            self.assertIn(rows[newest]['download'], ('ready', 'retrieve'), location)
+
+    def test_overview_deletion_coverage_and_restore_agree_on_each_copy(self):
         old = ('manifest', 'capture_complete')  # What the first version left out of its records.
+        def missing_here(then, argument):
+            then(argument)
+            (self.state.root / 'backups/case.tar.gz').unlink()
         cases = {
             'complete': ({}, lambda: None, (True, True)),
             'old without marker': ({}, lambda: self.change(*old), (True, True)),
             'unfinished update': ({'pending': True}, lambda: None, (False, False)),
             'unfinished update known only from its files': ({'pending': True}, lambda: self.change(*old), (False, False)),
-            'unknown marker': ({}, lambda: self.change(manifest=self.item('case')['manifest'] | {'pending_migrations': 'yes'}), (False, False)),
-            'interrupted capture': ({'deliver': False}, lambda: self.change(*old, 'finished_at', phase='compressing', local_complete=False), (False, False)),
-            'interrupted cleanup here': ({}, lambda: self.change(local_delete_intent=removal | {'manifest': self.item('case')['manifest']}), (False, True)),
-            'interrupted deletion in S3': ({}, lambda: self.change(
-                delete_intent=removal | {'manifest': self.item('case')['manifest'], 'location': 's3'}), (True, False)),
+            'unknown update marker': ({'pending': 'yes'}, lambda: None, (False, False)),
+            'another type on record': ({}, lambda: self.change(mode='database-online'), (False, False)),
+            'interrupted capture': ({'deliver': False}, lambda: self.change(*old, phase='compressing', local_complete=False), (False, False)),
+            'stopped cleanup here': ({}, lambda: self.stop_cleanup('local_delete_intent'), (False, True)),
+            'stopped deletion here': ({}, lambda: self.stop_deletion('local'), (False, False)),
+            'stopped deletion in S3': ({}, lambda: self.stop_deletion('s3'), (False, False)),
+            'missing here, stopped deletion in S3': ({}, lambda: missing_here(self.stop_deletion, 's3'), (False, False)),
+            'missing here, stopped cleanup in S3': ({}, lambda: missing_here(self.stop_cleanup, 'remote_delete_intent'), (False, False)),
             'missing file': ({}, self.lose_both_files, (False, False)),
             'remote only': ({}, lambda: retention.delete_run(self.state, self.envelope, 'case', location='local'), (False, True)),
         }
         for name, (options, prepare, usable) in cases.items():
-            for action in ('delete', 'cleanup'):
+            for action in ('delete', 'cleanup', 'schedule'):
                 with self.subTest(name, action=action):
                     self.setUp()
                     self.remote(retention_keep_full=1, s3_retention_policy_full='local-count')
                     self.backup('older', 'full-quiesced', 1, deliver=True)
-                    self.backup('case', 'full-quiesced', 2, **({'deliver': True} | options))
-                    self.change(finished_at=2)
+                    # An older version could save and upload a marker this one refuses.
+                    with patch.object(artifacts, 'validate_manifest') if options.get('pending') == 'yes' else contextlib.nullcontext():
+                        self.backup('case', 'full-quiesced', 2, **({'deliver': True} | options))
+                    self.change(database_snapshot_lower_bound=101, database_coverage={'verified_at': 102})
                     prepare()
-                    def newest():
-                        return presentation.overview(self.state, self.envelope)['last_good']
-                    counted = newest()
-                    self.assertEqual((counted['local'], counted['s3']), tuple('case' if use else 'older' for use in usable))
+                    self.check_counted(usable)
                     for location, use in zip(('local', 's3'), usable):
                         if use or 'update' in name or name == 'missing file':
                             self.assertEqual(self.restores(location), use, location)
-                        if action == 'delete' and use:
-                            retention.delete_run(self.state, self.envelope, 'older', location=location)
-                        elif action == 'delete':
-                            with self.assertRaises(BackupError):
-                                retention.delete_run(self.state, self.envelope, 'older', location=location)
+                    if action == 'schedule':
+                        slot = requests.create(self.state, arguments={'mode': 'database-online'}, slot='database:slot-100', scheduled_metadata={
+                            'schedule_kind': 'database', 'slot_at': 100, 'schedule_fingerprint': 'test', 'schedule_since': 0})
+                        requests.reconcile_coverage(self.state, self.envelope)
+                        # The first version recorded nothing that could cover a slot.
+                        covered = any(usable) and not name.startswith('old')
+                        self.assertEqual(read_json(requests.path(self.state, slot['request_id']))['status'], 'satisfied' if covered else 'pending')
+                        continue
                     if action == 'cleanup':
                         retention.retention(self.state, self.envelope, execute=True)
-                    left = newest()
-                    self.assertTrue(left['local'] and left['s3'], left)
+                    for location, use, held in zip(('local', 's3'), usable, ('local_complete', 'remote_delivered')):
+                        if action == 'delete':
+                            with contextlib.nullcontext() if use else self.assertRaises(BackupError):
+                                retention.delete_run(self.state, self.envelope, 'older', location=location)
+                        self.assertEqual(self.item('older')[held], not use, location)
+                    self.check_counted(usable)
 
     def test_manual_delete_never_relies_on_a_marked_survivor(self):
         self.remote()
