@@ -13,18 +13,13 @@ import pathlib
 import re
 import stat
 
-from .common import BackupError, private_file, read_json
+from .common import MODES, BackupError, private_file, read_json
 
 ARCHIVE_SUFFIX = ".tar.gz"
 MANIFEST_SUFFIX = ".manifest.json"
 MANIFEST_LIMIT = 1024 * 1024
 CHUNK = 1024 * 1024
 HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
-
-
-def unfinished_update(item):
-    manifest = item.get("manifest")
-    return isinstance(manifest, dict) and manifest.get("pending_migrations") is True
 
 
 def journal(state, run_id):
@@ -221,6 +216,8 @@ def validate_manifest(state, item, manifest):
                  and type(archive["size"]) is int and archive["size"] > 0)
         payloads = manifest["payloads"]
         valid = valid and isinstance(payloads, dict) and bool(payloads)
+        # Capture writes this marker only as true. restore.py refuses any other value too.
+        valid = valid and manifest.get("pending_migrations", True) is True
         valid = valid and all(isinstance(name, str) and name in ("database.sql", "app.tar")
                               and isinstance(value, dict) and isinstance(value.get("sha256"), str)
                               and HEX_DIGEST.fullmatch(value["sha256"]) is not None
@@ -235,12 +232,59 @@ def validate_manifest(state, item, manifest):
     return manifest
 
 
+def owned_manifest(state, item):
+    manifest = item.get("manifest")
+    if not isinstance(manifest, dict):
+        intent = item.get("delete_intent") or item.get("retention_delete_intent") or {}
+        manifest = intent.get("manifest")
+    if not isinstance(manifest, dict):
+        manifest = read_manifest(state, item, locations(state, item))
+    validate_manifest(state, item, manifest)
+    return manifest
+
+
 def deleting(item):
     return bool(item.get("delete_intent") and not item["delete_intent"].get("completed"))
 
 
 def deleted(item):
     return bool(item.get("retained_deleted") or (deleting(item) and item["delete_intent"].get("location", "all") in ("local", "all")))
+
+
+def recorded_kind(state, item):
+    """(type, made during an unfinished update), as the backup's own manifest says. The type is None if it can't be trusted.
+
+    Copies here and in S3 share that manifest. One without the marker counts as finished. Older versions didn't always
+    record a failed check, so that isn't proof, but refusing every old backup would be worse.
+    """
+    try:
+        manifest = owned_manifest(state, item)
+    except BackupError:
+        return None, False
+    mode = manifest.get("mode")
+    return mode if mode in MODES.values() and mode == item.get("mode") else None, "pending_migrations" in manifest
+
+
+def kept(item, location):
+    """A complete copy is recorded at "local" or "s3", and nothing has begun to remove it.
+
+    An unfinished Delete rules out the other place too: until it ends, the page offers neither Get nor Restore steps,
+    and finishing it could remove a file that Get just brought back. Cleanup rules out only the place it is removing.
+    A temporary copy counts until it is gone: its S3 copy is proven before its removal begins.
+    """
+    present, removal = {"local": ("local_complete", "local_delete_intent"), "s3": ("remote_delivered", "remote_delete_intent")}[location]
+    return bool(item.get(present)) and not item.get(removal) and not item.get("retained_deleted") and not deleting(item)
+
+
+def recoverable(state, item, location):
+    """The one rule for which copies can bring the shop back, so a deletion never relies on one the page doesn't count.
+
+    After an unfinished update Paymenter's files don't fit the database, so that backup is only for inspection.
+    This reads records, not the copy, so ask it about the same place as the proof that follows. A count adds the last
+    saved check, and a deletion checks the copy again.
+    """
+    mode, unfinished = recorded_kind(state, item)
+    return mode is not None and not unfinished and kept(item, location)
 
 
 class Artifact:

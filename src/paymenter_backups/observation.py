@@ -59,15 +59,14 @@ def check(state, envelope, now=None):
                    and item.get("schedule_kind") == "database" and item.get("status") == "satisfied"
                    and item.get("schedule_since") == since}
         copies = [item for item in journals if (item.get("mode") == mode or item["run_id"] in covered)
-                  and item.get("capture_complete") and item.get("service_recovered")
-                  and not artifacts.unfinished_update(item) and not artifacts.deleted(item) and not artifacts.deleting(item)]
+                  and item.get("capture_complete") and item.get("service_recovered")]
         locations = ["local"] if settings.get("keep_local", True) else []
         if settings["destination"] == "s3":
             locations.append("offsite")
         for location in locations:
-            available = [item for item in copies if (
+            available = [item for item in copies if artifacts.recoverable(state, item, "local" if location == "local" else "s3") and (
                 local_available(state, item) if location == "local" else
-                item.get("remote_delivered") and scope_matches(state, envelope, item)
+                scope_matches(state, envelope, item)
                 and (item.get("remote_observation") or {}).get("status") not in ("missing", "damaged", "unknown"))]
             latest = max((item.get("database_snapshot_lower_bound", item["created_at"])
                           if kind == "database" else item["created_at"] for item in available), default=0)

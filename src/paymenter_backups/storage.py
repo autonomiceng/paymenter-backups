@@ -125,17 +125,6 @@ def scope_matches(state, envelope, item):
     return remote_artifacts.owned(remote, scope, item["run_id"])
 
 
-def owned_manifest(state, item):
-    manifest = item.get("manifest")
-    if not isinstance(manifest, dict):
-        intent = item.get("delete_intent") or item.get("retention_delete_intent") or {}
-        manifest = intent.get("manifest")
-    if not isinstance(manifest, dict):
-        manifest = artifacts.read_manifest(state, item, artifacts.locations(state, item))
-    artifacts.validate_manifest(state, item, manifest)
-    return manifest
-
-
 def found(status):
     """Whether a check's result says the S3 copy is there: read in full ("delivered") or seen by its sizes ("present")."""
     return status in ("delivered", "present")
@@ -163,7 +152,7 @@ def observe_remote(state, envelope, item):
         objects = {remote["archive_key"]: remote["archive_ciphertext"], remote["recovery_key"]: remote["recovery_ciphertext"],
                    remote["manifest_key"]: remote["descriptor_digest"]}
     else:
-        manifest = owned_manifest(state, item)
+        manifest = artifacts.owned_manifest(state, item)
         objects = {remote["archive_key"]: manifest["archive"],
                    remote["manifest_key"]: remote_artifacts.digest(json_bytes(manifest))}
     s3 = client(envelope)
@@ -244,7 +233,7 @@ def checked_remote(state, envelope, item, record=False, save=None):
     encrypted = remote_artifacts.format_of(remote) == encryption.FORMAT
     if not scope_matches(state, envelope, item):
         raise BackupError("remote-scope-changed")
-    manifest = owned_manifest(state, item)
+    manifest = artifacts.owned_manifest(state, item)
     try:
         s3 = client(envelope)
         with (remote_artifacts.open_encrypted(state, envelope, item, s3, remote, manifest) if encrypted
@@ -384,7 +373,7 @@ def deliver_payload(state, envelope, run_id):
         remote_artifacts.multipart_format(item['multipart']) if item.get('multipart') else
         encryption.FORMAT if encryption.enabled(envelope) else remote_artifacts.PLAINTEXT)
     if format == encryption.FORMAT:
-        manifest = owned_manifest(state, item) if item.get('remote_delivered') else verify(state, run_id, show=True)
+        manifest = artifacts.owned_manifest(state, item) if item.get('remote_delivered') else verify(state, run_id, show=True)
         item = artifacts.journal(state, run_id)
         try:
             return remote_artifacts.deliver(state, envelope, item, manifest)

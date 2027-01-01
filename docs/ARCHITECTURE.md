@@ -120,6 +120,16 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 
 ## Cleanup
 
+- One rule, `artifacts.recoverable`, says whether the copy at one place can bring the shop
+  back: its manifest is valid and names the recorded type, no update was unfinished, and
+  nothing has begun to remove it. The overview, the overdue alert, schedule coverage and
+  manual deletion ask it about each place before their own proof there. A count needs the
+  last saved check. A deletion checks the copy again.
+- An unfinished Delete rules out both copies of that backup, because the page offers
+  neither Get from S3 nor Restore steps until the Delete ends. A stopped cleanup rules out only the copy it was removing.
+- A manifest without the update marker counts. Most are from before the check or passed it,
+  but older versions didn't always record a failed check. Any value but `true` makes the
+  manifest invalid, for the engine and for `restore.py`.
 - Cleanup groups backups by the type their manifest records. An unknown or mismatched
   type is never deleted and never counts as a survivor.
 - This server keeps the newest verified N of each type, N being the local count. S3

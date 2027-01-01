@@ -80,9 +80,13 @@ class PrivateFixture(unittest.TestCase):
             payloads['app.tar'] = inner.getvalue()
         manifest = {'schema_version': 1, 'installation_uuid': self.state.uuid, 'run_id': run_id,
                     'mode': mode, 'created_at': created_at,
+                    'guarantee': 'transactional-database-and-live-app-files' if mode == 'full-quiesced' else 'transactional-database-only',
+                    'database_inventory': {'state': 'visible-zero', 'counts': dict.fromkeys(('tables', 'routines', 'events', 'triggers'), 0),
+                                           'current_user_grants': ['GRANT'], 'grants_redaction': 'omitted', 'scope': 'visible'},
+                    'excluded_paths': [], 'external_state': 'excluded',
                     'payloads': {name: {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)} for name, data in payloads.items()}}
         if pending:
-            manifest['pending_migrations'] = True
+            manifest['pending_migrations'] = pending
         archive = directory / (run_id + '.tar.gz')
         with tarfile.open(archive, 'w:gz') as output:
             for name, data in list(payloads.items()) + [('manifest.json', json.dumps(manifest).encode())]:

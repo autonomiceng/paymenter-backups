@@ -79,7 +79,7 @@ def run_entry(state, item, active_runs, envelope=None):
              "verification_error": code((item.get("verification_error") or {}).get("code")),
              "deleted_at": None, "deletion_reason": None, "request_id": identifier(item.get("request_id")),
              "awaits_upload": False, "in_s3": False, "s3_usable": False, "updates": identifier(item.get("updates"))}
-    if artifacts.unfinished_update(item):
+    if artifacts.recorded_kind(state, item)[1]:
         entry["pending_migrations"] = True
     remote = item.get("remote") or item.get("delivery_intent") or {}
     from . import remote_artifacts
@@ -335,15 +335,15 @@ def scheduler(state):
         return {"last_tick_at": None, "scheduled_tick_at": None}
 
 
-def recovered_capture_at(journals):
+def recovered_capture_at(state, journals):
     return max((item.get("created_at", 0) for item in journals
-                if item.get("capture_complete") and item.get("service_recovered") and not artifacts.unfinished_update(item)), default=0)
+                if item.get("capture_complete") and item.get("service_recovered") and not artifacts.recorded_kind(state, item)[1]), default=0)
 
 
-def job_wait_overdue(requests, journals, now):
+def job_wait_overdue(state, requests, journals, now):
     # Keep the first contention time across superseded hourly slots. A successful
     # full checkpoint also resolves the missing database snapshot.
-    latest = recovered_capture_at(journals)
+    latest = recovered_capture_at(state, journals)
     return any(item.get("action") == "run" and item.get("arguments", {}).get("mode") == "database-online"
                and (item.get("status") != "cancelled" or item.get("error") == "schedule-superseded")
                and latest < item.get("job_wait_since", now) <= now - 86400
@@ -383,16 +383,18 @@ def overview(state, envelope=None, error=None):
     verified = [row for row in runs if row["run_id"] in local or row["run_id"] in remote]
     latest_full_pending = next((bool(row.get("pending_migrations")) for row in verified if row["mode"] == MODES["full"]), False)
     latest_s3 = next((row["run_id"] for row in verified if row["run_id"] in remote), None)
-    good = [row for row in verified if not row.get("pending_migrations")]
-    last_good = {"local": next((row["run_id"] for row in good if row["run_id"] in local), None),
-                 "s3": next((row["run_id"] for row in good if row["run_id"] in remote), None)}
-    for kind, mode in MODES.items():
-        last_good[kind] = next((row["run_id"] for row in good if row["mode"] == mode), None)
-        last_good["s3_" + kind] = next((row["run_id"] for row in good if row["mode"] == mode and row["run_id"] in remote), None)
+    local &= {item["run_id"] for item in journals if artifacts.recoverable(state, item, "local")}
+    remote &= {item["run_id"] for item in journals if artifacts.recoverable(state, item, "s3")}
+    last_good = {}
+    for prefix, good in (("", local | remote), ("local_", local), ("s3_", remote)):
+        for kind, mode in MODES.items():
+            last_good[prefix + kind] = next((row["run_id"] for row in verified if row["mode"] == mode and row["run_id"] in good), None)
+    for location, good in (("local", local), ("s3", remote)):
+        last_good[location] = next((row["run_id"] for row in verified if row["run_id"] in good), None)
     from .history import TERMINAL
     # A request that finished before the last recovered capture cannot carry a later wait time.
     wait_evidence = iter_evidence(state, actions={'run'}, statuses=set(ACTIVE) | TERMINAL | {'failed'},
-                                  terminal_after=recovered_capture_at(journals), work=work) if state.initialized else ()
+                                  terminal_after=recovered_capture_at(state, journals), work=work) if state.initialized else ()
     return {"schema_version": 1, "generated_at": time.time(), "initialized": state.initialized,
             "installation_uuid": state.uuid, "maintenance": (state.app / "storage/framework/down").exists(),
             "scheduler": scheduler(state) if state.initialized else {"last_tick_at": None, "scheduled_tick_at": None},
@@ -400,7 +402,7 @@ def overview(state, envelope=None, error=None):
             "last_good": last_good, "latest_full_pending": latest_full_pending, "latest_s3": latest_s3,
             "recent_runs": [{'run_id': row['id'], 'created_at': row['created_at']} for row in recent_index(state, 'runs') if row['id'] is not None] if state.initialized else [],
             "history_errors": page['errors'], "unreadable": unreadable,
-            "job_wait_overdue": job_wait_overdue(wait_evidence, journals, time.time()),
+            "job_wait_overdue": job_wait_overdue(state, wait_evidence, journals, time.time()),
             "database_job_coordination": database_job_coordination(state),
             "s3_pending": {"count": len(pending_s3) if envelope and envelope["settings"]["destination"] == "s3" else 0,
                            "oldest_at": min((number(item.get("created_at")) or 0 for item in pending_s3), default=None) if envelope and envelope["settings"]["destination"] == "s3" else None},

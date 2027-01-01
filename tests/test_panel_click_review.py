@@ -259,7 +259,7 @@ class ClickReview(unittest.TestCase):
     def test_settings_failure_keeps_local_date_and_qualifies_the_s3_receipt(self):
         run = dict(run_id='copy', mode='database-online', status='ready', local=True, remote='present',
                    download='ready', created_at=1000)
-        summary = self.page('copies', runs=[run], overview={'last_good': {'s3_database': 'copy'},
+        summary = self.page('copies', runs=[run], overview={'last_good': {'local_database': 'copy', 's3_database': 'copy'},
                             'configuration': {'available': False, 'valid': False, 'error': 'credentials-unreadable'}})
         self.assertIn('<time', summary['server'])
         self.assertIn('Unchecked', summary['s3'])

@@ -406,11 +406,7 @@ trait BuildsPageContent
 
     private function newestRow(string $mode): array
     {
-        $local = null;
-        foreach ($this->overview()['runs'] as $run) {
-            if ($run['mode'] === $mode && empty($run['pending_migrations']) && $run['status'] === 'ready'
-                && $run['local'] && $run['download'] === 'ready' && $run['created_at'] > ($local['created_at'] ?? 0)) { $local = $run; }
-        }
+        $local = $this->lastGood($mode, 'local_');
         $copy = fn (?array $run) => $run === null ? self::twoLines('None')
             : self::twoLines($this->moment($run['created_at']), ucfirst($this->ago($run['created_at'])));
         $remote = $this->lastGood($mode, 's3_');
@@ -470,7 +466,7 @@ trait BuildsPageContent
         return $this->configuration()['schedules'][self::KINDS[$mode]] ?? ['frequency' => 'off', 'next_at' => null];
     }
 
-    /** Newest backup of a mode with a proven copy, or with one in S3 for 's3_'. The engine decides. */
+    /** Newest backup of a mode with a proven copy, or with one here for 'local_' or in S3 for 's3_'. The engine decides. */
     private function lastGood(string $mode, string $where = ''): ?array { return $this->run($this->overview()['last_good'][$where . self::KINDS[$mode]] ?? null); }
 
     /** Twice its interval and an hour: long enough for a retry, too long to call the shop backed up. */
