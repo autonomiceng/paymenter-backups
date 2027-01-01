@@ -4,14 +4,19 @@ while they waited,
 and Get needs the key recorded for the copy."""
 import copy
 import fcntl
+import importlib.util
 import json
 from unittest.mock import patch
 
-from paymenter_backups import cli, encryption, engine, presentation, retention, retrieval, storage
+from paymenter_backups import artifacts, cli, encryption, engine, presentation, retention, retrieval, storage
 from paymenter_backups.common import BackupError
 
 import test_encryption
-from private_fixture import PrivateFixture
+from private_fixture import ROOT, PrivateFixture
+
+SPEC = importlib.util.spec_from_file_location('standalone_restore', ROOT / 'extension/Backups/runtime/restore.py')
+restore = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(restore)
 
 
 class StorageTests(PrivateFixture):
@@ -65,15 +70,85 @@ class StorageTests(PrivateFixture):
         for key in ('database', 's3_database'):
             self.assertIsNone(value['last_good'][key], key)
         waiting = [{'action': 'run', 'arguments': {'mode': 'database-online'}, 'job_wait_since': 1.5}]
-        self.assertTrue(presentation.job_wait_overdue(waiting, self.state.journals(), 90000))
+        self.assertTrue(presentation.job_wait_overdue(self.state, waiting, self.state.journals(), 90000))
         self.assertTrue(value['latest_full_pending'])
         self.assertEqual(value['latest_s3'], 'database')
         self.backup('after', 'full-quiesced', 4)
         value = presentation.overview(self.state, self.envelope)
-        self.assertFalse(presentation.job_wait_overdue(waiting, self.state.journals(), 90000))
+        self.assertFalse(presentation.job_wait_overdue(self.state, waiting, self.state.journals(), 90000))
         self.assertFalse(value['latest_full_pending'])
         self.assertEqual(value['last_good']['full'], 'after')
         self.assertEqual(value['last_good']['s3_full'], 'before')
+
+    def change(self, *absent, **changes):
+        item = self.item('case') | changes
+        for key in absent:
+            item.pop(key, None)
+        self.state.save(item)
+
+    def lose_both_files(self):
+        item = self.item('case')
+        (self.state.root / 'backups/case.tar.gz').unlink()
+        del self.store.objects['fixture', item['remote']['archive_key']]
+        storage.observe_remote(self.state, self.envelope, item)
+
+    def restores(self, location):
+        """What restore.py says about the files alone: they can become the shop again."""
+        folder = self.state.root / 'backups'
+        if location == 's3':
+            folder = self.base / 'downloaded'
+            folder.mkdir(exist_ok=True)
+            for suffix in ('.tar.gz', '.manifest.json'):
+                data = self.store.objects.get(('fixture', storage.prefix(self.state, self.envelope) + 'case' + suffix))
+                if data is not None:
+                    (folder / ('case' + suffix)).write_bytes(data)
+        try:
+            manifest = restore.checked(folder / 'case.tar.gz', self.base, {})[1]
+        except restore.Stop:
+            return False
+        return not manifest.get('pending_migrations')
+
+    def test_overview_deletion_and_restore_agree_on_each_copy(self):
+        removal = {'at': 3, 'reason': 'retention', 'request_id': None}
+        old = ('manifest', 'capture_complete')  # What the first version left out of its records.
+        cases = {
+            'complete': ({}, lambda: None, (True, True)),
+            'old without marker': ({}, lambda: self.change(*old), (True, True)),
+            'unfinished update': ({'pending': True}, lambda: None, (False, False)),
+            'unfinished update known only from its files': ({'pending': True}, lambda: self.change(*old), (False, False)),
+            'unknown marker': ({}, lambda: self.change(manifest=self.item('case')['manifest'] | {'pending_migrations': 'yes'}), (False, False)),
+            'interrupted capture': ({'deliver': False}, lambda: self.change(*old, 'finished_at', phase='compressing', local_complete=False), (False, False)),
+            'interrupted cleanup here': ({}, lambda: self.change(local_delete_intent=removal | {'manifest': self.item('case')['manifest']}), (False, True)),
+            'interrupted deletion in S3': ({}, lambda: self.change(
+                delete_intent=removal | {'manifest': self.item('case')['manifest'], 'location': 's3'}), (True, False)),
+            'missing file': ({}, self.lose_both_files, (False, False)),
+            'remote only': ({}, lambda: retention.delete_run(self.state, self.envelope, 'case', location='local'), (False, True)),
+        }
+        for name, (options, prepare, usable) in cases.items():
+            for action in ('delete', 'cleanup'):
+                with self.subTest(name, action=action):
+                    self.setUp()
+                    self.remote(retention_keep_full=1, s3_retention_policy_full='local-count')
+                    self.backup('older', 'full-quiesced', 1, deliver=True)
+                    self.backup('case', 'full-quiesced', 2, **({'deliver': True} | options))
+                    self.change(finished_at=2)
+                    prepare()
+                    def newest():
+                        return presentation.overview(self.state, self.envelope)['last_good']
+                    counted = newest()
+                    self.assertEqual((counted['local'], counted['s3']), tuple('case' if use else 'older' for use in usable))
+                    for location, use in zip(('local', 's3'), usable):
+                        if use or 'update' in name or name == 'missing file':
+                            self.assertEqual(self.restores(location), use, location)
+                        if action == 'delete' and use:
+                            retention.delete_run(self.state, self.envelope, 'older', location=location)
+                        elif action == 'delete':
+                            with self.assertRaises(BackupError):
+                                retention.delete_run(self.state, self.envelope, 'older', location=location)
+                    if action == 'cleanup':
+                        retention.retention(self.state, self.envelope, execute=True)
+                    left = newest()
+                    self.assertTrue(left['local'] and left['s3'], left)
 
     def test_manual_delete_never_relies_on_a_marked_survivor(self):
         self.remote()
@@ -215,7 +290,7 @@ class StorageTests(PrivateFixture):
         current = copy.deepcopy(self.envelope)
         for operation, arguments in ((retention.delete_run, ('missing',)), (retrieval.retrieve, ('missing',))):
             with self.subTest(operation=operation.__name__):
-                with patch.object(storage, 'owned_manifest') as proof:
+                with patch.object(artifacts, 'owned_manifest') as proof:
                     with self.assertRaisesRegex(RuntimeError, 'current configuration refused'):
                         operation(self.state, self.envelope, *arguments,
                                   envelope_loader=lambda: (_ for _ in ()).throw(RuntimeError('current configuration refused')))

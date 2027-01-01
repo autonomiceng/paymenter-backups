@@ -150,7 +150,7 @@ class Encryption(unittest.TestCase):
             retention.remove_copy(self.state, self.envelope, current, 's3', 'delete')
         self.assertEqual(self.s3.objects, original)
         with self.assertRaisesRegex(BackupError, 'delete-no-verified-s3-survivor'):
-            retention.remote_survivor(self.state, self.envelope, [current], set())
+            retention.remote_survivor(self.state, self.envelope, [current], set(), (current['mode'], False))
         self.assertEqual(self.s3.objects, original)
 
     def test_rotation_pending_retry_uses_original_key(self):

@@ -47,7 +47,7 @@ def staging_removal(state, envelope, item, remote_proven=False):
         raise BackupError('staging-removal-remote-proof-required')
     if not remote_proven:
         storage.checked_remote(state, envelope, item, record=True)
-    manifest = storage.owned_manifest(state, item)
+    manifest = artifacts.owned_manifest(state, item)
     intent = item.get('staging_removal_intent')
     # Verify present files before creating an intent; an absent file only counts
     # as a resumed unlink when a previous durable intent established ownership.
@@ -74,11 +74,11 @@ def staging_removal(state, envelope, item, remote_proven=False):
         raise
 
 
-def latest_remote_run(state, envelope, complete, mode=None):
+def latest_remote_run(state, envelope, complete):
     """Newest run delivered under the configured bucket and installation prefix."""
     if envelope["settings"]["destination"] != "s3":
         return None
-    return next((item["run_id"] for item in complete if item.get("remote_delivered") and mode in (None, item.get("mode"))
+    return next((item["run_id"] for item in complete if item.get("remote_delivered")
                  and storage.scope_matches(state, envelope, item)
                  and (item.get("remote_observation") or {}).get("status") not in ("missing", "damaged")), None)
 
@@ -146,32 +146,15 @@ def current(state, items):
     return (artifacts.journal(state, item["run_id"]) for item in items)
 
 
-def recorded_group(state, item):
-    """Keep unknown records out of cleanup. Backups predating the warning belong with unmarked copies."""
-    mode = item.get('mode')
-    if mode not in MODES.values():
-        return None, None
-    try:
-        manifest = storage.owned_manifest(state, item)
-    except BackupError:
-        return None, None
-    if manifest.get('mode') != mode:
-        return None, None
-    if 'pending_migrations' in manifest and manifest['pending_migrations'] is not True:
-        return None, None
-    return mode, 'pending_migrations' in manifest
+def survivors(state, items, kind, location):
+    """Copies that may justify removing another one of this kind. Each still needs a full check."""
+    return (item for item in items if artifacts.recorded_kind(state, item) == kind and artifacts.kept(item, location))
 
 
-def recorded_mode(state, item):
-    return recorded_group(state, item)[0]
-
-
-def local_survivor(state, items, excluded, checked=None, mode=None):
-    if mode is not None:
-        items = (item for item in items if recorded_mode(state, item) == mode)
+def local_survivor(state, items, excluded, kind, checked=None):
     checked = {} if checked is None else checked
-    for item in items:
-        if item["run_id"] in excluded or not item.get("local_complete") or artifacts.deleting(item) or item.get("local_delete_intent"):
+    for item in survivors(state, items, kind, "local"):
+        if item["run_id"] in excluded:
             continue
         try:
             key = item["run_id"]
@@ -190,14 +173,10 @@ def local_survivor(state, items, excluded, checked=None, mode=None):
     raise BackupError("delete-no-verified-local-survivor")
 
 
-def remote_survivor(state, envelope, items, excluded, checked=None, mode=None):
-    if mode is not None:
-        items = (item for item in items if recorded_mode(state, item) == mode)
+def remote_survivor(state, envelope, items, excluded, kind, checked=None):
     checked = {} if checked is None else checked
-    for item in items:
-        if item["run_id"] in excluded or not item.get("remote_delivered") or artifacts.deleting(item) or item.get("remote_delete_intent"):
-            continue
-        if not storage.scope_matches(state, envelope, item):
+    for item in survivors(state, items, kind, "s3"):
+        if item["run_id"] in excluded or not storage.scope_matches(state, envelope, item):
             continue
         try:
             check_remote_once(state, envelope, item, checked)
@@ -294,7 +273,7 @@ def remove_remote(state, envelope, item, manifest, reason, request_id):
 
 def remove_copy(state, envelope, item, location, reason, request_id=None):
     """Journal before removal. Return False if an upload needs the local copy."""
-    manifest = storage.owned_manifest(state, item)
+    manifest = artifacts.owned_manifest(state, item)
     key = "local_delete_intent" if location == "local" else "remote_delete_intent"
     if location == "s3":
         remove_remote(state, envelope, item, manifest, reason, request_id)
@@ -365,12 +344,12 @@ def _retention(state, envelope, execute, local_only, mode, journals):
     available = available_runs(state, journals)
     groups = {False: [], True: []}
     for item in available:
-        kind, pending = recorded_group(state, item)
-        if kind == mode:
-            groups[pending].append(item)
-    result = _retain_group(state, envelope, execute, local_only, mode, available, groups[False])
+        recorded, unfinished = artifacts.recorded_kind(state, item)
+        if recorded == mode:
+            groups[unfinished].append(item)
+    result = _retain_group(state, envelope, execute, local_only, (mode, False), available, groups[False])
     if groups[True]:
-        marked = _retain_group(state, envelope, execute, local_only, mode, available, groups[True])
+        marked = _retain_group(state, envelope, execute, local_only, (mode, True), available, groups[True])
         for key in ("keep", "local_delete", "remote_delete", "delete", "skipped", "damaged", "protected"):
             result[key].extend(marked[key])
         for location in ("local", "s3"):
@@ -378,10 +357,10 @@ def _retention(state, envelope, execute, local_only, mode, journals):
     return result
 
 
-def _retain_group(state, envelope, execute, local_only, mode, available, group):
+def _retain_group(state, envelope, execute, local_only, kind, available, group):
     settings = envelope["settings"]
     keep = settings["retention_keep"]
-    latest = latest_remote_run(state, envelope, group, mode)
+    latest = latest_remote_run(state, envelope, group)
     if execute and not local_only:
         for item in group:
             if item['run_id'] == latest and item.get('retention_delete_intent') and not artifacts.deleting(item):
@@ -451,7 +430,7 @@ def _retain_group(state, envelope, execute, local_only, mode, available, group):
     if local_candidates:
         for _ in range(keep):
             try:
-                protected_local.add(local_survivor(state, current(state, group), protected_local, checked_local, mode))
+                protected_local.add(local_survivor(state, current(state, group), protected_local, kind, checked_local))
             except BackupError:
                 break
     # Presence observations repair lifecycle-stale discovery. Full archive
@@ -481,7 +460,7 @@ def _retain_group(state, envelope, execute, local_only, mode, available, group):
             if good_remote and item["run_id"] == good_remote["run_id"]:
                 result["protected"].append({"run_id": item["run_id"], "location": "s3", "code": "retention-last-good-s3-copy"})
                 continue
-            remote_survivor(state, envelope, current(state, group), {item["run_id"]}, checked, mode)
+            remote_survivor(state, envelope, current(state, group), {item["run_id"]}, kind, checked)
             if checked.get(item["run_id"]):
                 raise BackupError(checked[item["run_id"]])
             remove_copy(state, envelope, item, "s3", "retention")
@@ -500,7 +479,7 @@ def _retain_group(state, envelope, execute, local_only, mode, available, group):
                 result["protected"].append({"run_id": item["run_id"], "location": "local", "code": "retention-last-good-local-copy"})
             continue
         try:
-            local_survivor(state, current(state, group), {item["run_id"]}, checked_local, mode)
+            local_survivor(state, current(state, group), {item["run_id"]}, kind, checked_local)
             # Removing only the local copy of an S3 backup requires current
             # full remote verification; expired pairs can be removed together.
             if settings["destination"] == "s3" and item.get("remote_delivered"):
@@ -564,7 +543,7 @@ def _apply(state, envelope, execute, local_only, journals=None):
         for item in available_runs(state, journals):
             if not item.get('local_complete') or not item.get('remote_delivered') or item.get('local_download_until', 0) > time.time():
                 continue
-            if recorded_mode(state, item) is None:
+            if artifacts.recorded_kind(state, item)[0] is None:
                 continue
             if execute:
                 try:
@@ -590,7 +569,7 @@ def _apply(state, envelope, execute, local_only, journals=None):
                   removed={location: list(dict.fromkeys((staging if execute and location == 'local' else []) + [run for part in results.values() for run in part['removed'][location]])) for location in ('local', 's3')},
                   execute_required=not execute)
     for item in available_runs(state, journals):
-        if recorded_mode(state, item) is None:
+        if artifacts.recorded_kind(state, item)[0] is None:
             result['skipped'].append({'run_id': item['run_id'], 'location': None, 'code': 'retention-mode-unknown'})
     return result
 
@@ -599,18 +578,12 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
     if location not in ("local", "s3", "all"):
         raise BackupError("delete-location-invalid")
     item = artifacts.journal(state, run_id)
-    if recorded_mode(state, item) is None:
+    if artifacts.recorded_kind(state, item)[0] is None:
         return {"run_id": run_id, "refusal": "delete-mode-unknown", "execute_required": True}
-    # The newest S3 object stays protected even if marked. Only unmarked
-    # backups of the same type can justify removing another copy.
-    items = []
-    survivors = []
-    for other in available_runs(state):
-        mode, pending = recorded_group(state, other)
-        if mode == item["mode"]:
-            items.append(other)
-            if not pending and other["run_id"] != run_id:
-                survivors.append(other)
+    # The newest S3 object stays protected even if marked. Only a recoverable
+    # backup of the same type can justify removing another copy.
+    items = [other for other in available_runs(state) if artifacts.recorded_kind(state, other)[0] == item["mode"]]
+    others = [other for other in items if other["run_id"] != run_id]
     target_local = location in ("local", "all") and bool(item.get("local_complete") or item.get("local_delete_intent"))
     target_remote = location in ("s3", "all") and bool(item.get("remote_delivered") or item.get("remote_delete_intent") or item.get("delivery_intent"))
     refusal = "artifact-deleted" if item.get("retained_deleted") else None
@@ -621,10 +594,8 @@ def delete_plan(state, envelope, run_id, request_id=None, location="all"):
         remote = {"bucket": (item.get("remote") or item.get("delivery_intent") or {}).get("bucket"), "in_configured_scope": storage.scope_matches(state, envelope, item)}
         if not refusal and not remote["in_configured_scope"]:
             refusal = "delete-remote-scope-changed"
-    locals_ = [other["run_id"] for other in survivors if other.get("local_complete")
-               and not other.get("local_delete_intent") and not other.get("verification_error") and not artifacts.deleting(other)]
-    remotes = [other["run_id"] for other in survivors if other.get("remote_delivered")
-               and not other.get("remote_delete_intent") and storage.scope_matches(state, envelope, other) and not artifacts.deleting(other)]
+    locals_ = [other["run_id"] for other in others if artifacts.recoverable(state, other, "local") and not other.get("verification_error")]
+    remotes = [other["run_id"] for other in others if artifacts.recoverable(state, other, "s3") and storage.scope_matches(state, envelope, other)]
     if not refusal and target_local and not locals_:
         refusal = "delete-last-backup"
     if not refusal and target_remote and not remotes:
@@ -665,17 +636,17 @@ def _delete_run(state, envelope, run_id, request_id, location):
     if preview["refusal"]:
         raise BackupError(preview["refusal"])
     survivor = None
-    mode = item.get("mode")
+    kind = (item["mode"], False)
     if preview["local_copy"]:
         try:
             candidates = (artifacts.journal(state, key) for key in preview["local_survivors"])
-            survivor = local_survivor(state, candidates, {run_id}, mode=mode)
+            survivor = local_survivor(state, candidates, {run_id}, kind)
         except BackupError:
             raise BackupError("delete-no-verified-survivor") from None
     if preview["remote_copy"]:
         candidates = (artifacts.journal(state, key) for key in preview["remote_survivors"])
-        remote_survivor(state, envelope, candidates, {run_id}, mode=mode)
-    manifest = storage.owned_manifest(state, item)
+        remote_survivor(state, envelope, candidates, {run_id}, kind)
+    manifest = artifacts.owned_manifest(state, item)
     if not artifacts.deleting(item):
         item["delete_intent"] = {"at": time.time(), "manifest": manifest, "location": location, "request_id": request_id, "survivor": survivor}
         state.save(item)

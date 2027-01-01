@@ -9,7 +9,7 @@ import sys
 import time
 
 from . import __version__
-from .artifacts import journal as artifact_journal, stream, unfinished_update
+from .artifacts import journal as artifact_journal, recorded_kind, stream
 from .common import MODES, BackupError, State, atomic_json, safe_writer_cause, WRITER_CAUSE_CODES
 from .config import DEFAULTS, bridge, load, load_policy, normalize, redact, validate, validate_database_context, validate_framework_context
 from .engine import capture, destination, destination_location, export, plan, verifies_remotely, verify
@@ -379,7 +379,7 @@ def dispatch(args):
         if command == "list":
             records = with_history(state, 'runs', args, journals, unreadable)
             for item in records:
-                if unfinished_update(item):
+                if recorded_kind(state, item)[1]:
                     item["warning"] = UPDATE_WARNING
             return records
         return {"installation_uuid": state.uuid, "initialized": state.initialized, "runs": journals, "unreadable": unreadable,
@@ -476,7 +476,7 @@ def dispatch(args):
             return plan(state, envelope)
         journal = capture(state, envelope, envelope_loader=lambda: load(args))
         result = {"run_id": journal["run_id"], "local_complete": True, "archive_path": journal["archive_path"]}
-        if unfinished_update(journal):
+        if recorded_kind(state, journal)[1]:
             result["warning"] = UPDATE_WARNING
         envelope = load(args)
         if envelope["settings"]["destination"] == "s3":
