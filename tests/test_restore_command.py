@@ -16,6 +16,7 @@ import unittest
 
 from paymenter_backups import engine
 from paymenter_backups.common import State
+import capture_fixture
 from test_recovery_verifier import encoded, hashed
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -185,6 +186,30 @@ class RestoreCommandTests(unittest.TestCase):
                 self.assert_nothing_left()
         self.assertEqual(self.statements(), "")
         self.assertEqual(self.run_command(self.full, "--database", database)[0], 0)
+
+    def test_captured_backups_restore_together_only_without_an_update_between_them(self):
+        shop = capture_fixture.Fixture()
+        self.addCleanup(shop.doCleanups)
+        shop.setUp()
+        with tarfile.open(fileobj=io.BytesIO(self.app_tar())) as files:
+            files.extractall(shop.app, filter="fully_trusted")
+        (shop.app / "public/storage").unlink()  # It points outside the shop, which a capture refuses.
+
+        def captured(mode, *updates):
+            rows = ",".join(f"({number},'2026_01_01_{update}',1)" for number, update in enumerate(updates))
+            shop.script("dump", f"print('-- synthetic SQL')\nprint({f'INSERT INTO `migrations` VALUES {rows};'!r})")
+            shop.settings["mode"] = mode
+            return engine.capture(shop.state, shop.envelope)["archive_path"]
+
+        full = captured("full-quiesced", "create_users")
+        fits, updated = captured("database-online", "create_users"), captured("database-online", "create_users", "add_total")
+        code, _, errors = self.run_command(full, "--database", updated)
+        self.assertEqual(code, 1)
+        self.assertIn("between these two backups", errors)
+        self.assert_nothing_left()
+        self.assertEqual(self.statements(), "")
+        code, _, errors = self.run_command(full, "--database", fits)
+        self.assertEqual((code, errors), (0, ""))
 
     def test_a_backup_of_a_restored_shop_can_be_restored(self):
         self.assertEqual(self.run_command(self.full)[0], 0)

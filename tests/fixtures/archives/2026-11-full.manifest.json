@@ -1,0 +1,45 @@
+{
+  "archive": {
+    "sha256": "1e8f52340b41096000b4bf62690a1d64a7c554a14feec2e42d1d21ed14715743",
+    "size": 1457
+  },
+  "created_at": 1798878302.684714,
+  "database_inventory": {
+    "counts": {
+      "events": 0,
+      "routines": 0,
+      "tables": 0,
+      "triggers": 0
+    },
+    "current_user_grants": [
+      "GRANT SELECT ON fixture.* TO fixture"
+    ],
+    "grants_redaction": "Authentication clauses are omitted; privilege clauses recorded.",
+    "scope": "Zero visible under recorded current-user grants; hidden objects are unknown. Routines and events are not exported; native trigger default retained.",
+    "state": "visible-zero"
+  },
+  "excluded_paths": [
+    "storage/logs",
+    "storage/framework/cache",
+    "storage/framework/sessions",
+    "storage/framework/views",
+    "storage/debugbar"
+  ],
+  "external_state": "Host configuration, cron, Redis, external storage and provider actions excluded",
+  "guarantee": "transactional-database-and-live-app-files",
+  "installation_uuid": "a0642e80-3242-48df-9afd-118edc71aaf2",
+  "mode": "full-quiesced",
+  "payloads": {
+    "app.tar": {
+      "sha256": "5b0c81486a79aa4af9e422612a3dc3ca2544cccd729ac3b66949be4a9812548b",
+      "size": 20480
+    },
+    "database.sql": {
+      "sha256": "d6aee87ed514cea89a1285c7140919f3e8cc742a29587aeaeaa075f8d0f6ac6c",
+      "size": 45
+    }
+  },
+  "run_id": "20270102T082502Z-ed7d633e5de9",
+  "schema_version": 1,
+  "unstable_paths": []
+}

@@ -1,0 +1,41 @@
+{
+  "archive": {
+    "sha256": "573b56a919a2c1eda772ac2e10f9cb1ff916e8112bafc5102f637f6a58112593",
+    "size": 1313
+  },
+  "created_at": 1798878301.2685714,
+  "database_inventory": {
+    "counts": {
+      "events": 0,
+      "routines": 0,
+      "tables": 0,
+      "triggers": 0
+    },
+    "current_user_grants": [
+      "GRANT SELECT ON fixture.* TO fixture"
+    ],
+    "grants_redaction": "Authentication clauses are omitted; privilege clauses recorded.",
+    "scope": "Zero visible under recorded current-user grants; hidden objects are unknown. Routines and events are not exported; native trigger default retained.",
+    "state": "visible-zero"
+  },
+  "excluded_paths": [
+    "storage/framework/down",
+    "storage/framework/maintenance.php"
+  ],
+  "external_state": "Host configuration, cron, Redis, external storage and provider actions excluded",
+  "guarantee": "database-and-full-app-checkpoint",
+  "installation_uuid": "fc2f4f04-dfc1-4dfc-b39b-ee15c6c38503",
+  "mode": "full-quiesced",
+  "payloads": {
+    "app.tar": {
+      "sha256": "da9be088137f11d6bad4128881b4f2bdf4f9688a383ec9f642390a554d135ae3",
+      "size": 10240
+    },
+    "database.sql": {
+      "sha256": "d6aee87ed514cea89a1285c7140919f3e8cc742a29587aeaeaa075f8d0f6ac6c",
+      "size": 45
+    }
+  },
+  "run_id": "20270102T082501Z-16037dc0d5e8",
+  "schema_version": 1
+}

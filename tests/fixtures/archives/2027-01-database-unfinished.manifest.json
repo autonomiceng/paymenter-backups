@@ -1,0 +1,36 @@
+{
+  "archive": {
+    "sha256": "675a464f662af9293e5edebf5c27a60f1b89736d16dfc3133ba8a5689a7db546",
+    "size": 812
+  },
+  "created_at": 1798878304.685979,
+  "database_inventory": {
+    "counts": {
+      "events": 0,
+      "routines": 0,
+      "tables": 0,
+      "triggers": 0
+    },
+    "current_user_grants": [
+      "GRANT SELECT ON fixture.* TO fixture"
+    ],
+    "grants_redaction": "Authentication clauses are omitted; privilege clauses recorded.",
+    "scope": "Zero visible under recorded current-user grants; hidden objects are unknown. Routines and events are not exported; native trigger default retained.",
+    "state": "visible-zero"
+  },
+  "excluded_paths": [],
+  "external_state": "Host configuration, cron, Redis, external storage and provider actions excluded",
+  "guarantee": "transactional-database-only",
+  "installation_uuid": "3dde1c7c-a841-4d8b-a5fd-30ecabc1ead0",
+  "mode": "database-online",
+  "payloads": {
+    "database.sql": {
+      "sha256": "d6aee87ed514cea89a1285c7140919f3e8cc742a29587aeaeaa075f8d0f6ac6c",
+      "size": 45
+    }
+  },
+  "pending_migrations": true,
+  "run_id": "20270102T082504Z-adb83d851dde",
+  "schema_version": 1,
+  "unstable_paths": []
+}
