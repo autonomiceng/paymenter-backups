@@ -1,4 +1,5 @@
 """An application with fake PHP and database tools, one job lock and a billing guard, for capture tests."""
+import importlib.util
 import json
 import os
 import pathlib
@@ -16,6 +17,10 @@ from paymenter_backups.common import State, atomic_json, identity
 from paymenter_backups.config import DEFAULTS, billing_fingerprint, normalize
 from paymenter_backups.maintenance import MARKERS
 
+# The command somebody restores with on a server without Backups. It shares no code with the engine.
+SPEC = importlib.util.spec_from_file_location("standalone_restore", pathlib.Path(__file__).resolve().parents[1] / "extension/Backups/runtime/restore.py")
+restore = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(restore)
 
 EMPTY_SYSTEMCTL = str(pathlib.Path(__file__).resolve().parent / 'fixtures' / 'empty-systemctl')
 

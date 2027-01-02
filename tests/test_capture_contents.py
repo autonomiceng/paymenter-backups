@@ -15,10 +15,17 @@ from paymenter_backups.maintenance import MARKERS
 from paymenter_backups.process import run
 from paymenter_backups.presentation import run_entry
 
-from capture_fixture import Fixture
+from capture_fixture import Fixture, restore
 
 
 class CaptureContentsTests(Fixture):
+    def tearDown(self):
+        """Whatever a test here captured must also pass the standalone restore check, which has its own rules."""
+        for journal in self.state.journals():
+            if journal.get("local_complete"):
+                self.assertEqual(restore.checked(journal["archive_path"], self.base, {})[1],
+                                 {key: value for key, value in journal["manifest"].items() if key != "archive"})
+
     def test_full_capture_real_tar_roundtrip_preserves_secrets_and_symlink(self):
         (self.app / "native-link").symlink_to(".env")
         journal = capture(self.state, self.envelope)

@@ -100,6 +100,9 @@ rules in [ADMIN-UI.md](ADMIN-UI.md), settings and their defaults in [CLI.md](CLI
 - After capture the site and the job locks are released first; compression, checks and
   upload follow. Only fully checked, fsynced archives are published. Failed journals
   stay as evidence; their temporary payloads are removed.
+- `restore.py` and `verify_recovery.py` check a backup by their own rules and import nothing
+  from the engine. A change to what capture writes must change them too, and keep the archives
+  in `tests/fixtures/archives` readable. Add one there for each new manifest shape.
 
 ## S3
 

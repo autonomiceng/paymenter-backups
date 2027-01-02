@@ -583,7 +583,8 @@ def capture(state, envelope, scheduled=False, request_id=None, envelope_loader=N
             journal["phase"] = "compressing"
             state.save(journal)
             temporary = output / ("." + run_id + ".tar.gz.partial")
-            run_output_tool(state, settings, "tar", [envelope["tools"]["tar"], "--use-compress-program=" + shlex.quote(envelope["tools"].get("gzip", "/usr/bin/gzip")), "-cf", str(temporary), "-C", str(payload), "."],
+            # verify_recovery.py reads only this format, and a server's tar can have another default.
+            run_output_tool(state, settings, "tar", [envelope["tools"]["tar"], "--format=gnu", "--use-compress-program=" + shlex.quote(envelope["tools"].get("gzip", "/usr/bin/gzip")), "-cf", str(temporary), "-C", str(payload), "."],
                 settings["capture_timeout"] * 2, temporary, register=register)
             with open(temporary, "rb") as stream:
                 os.fsync(stream.fileno())
