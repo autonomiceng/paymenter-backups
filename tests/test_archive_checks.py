@@ -46,6 +46,17 @@ class ArchiveCheckTests(Fixture):
                 validate_manifest(types.SimpleNamespace(uuid=manifest["installation_uuid"]), manifest, manifest)
                 check_archive(archive, manifest)
 
+    def test_a_server_whose_tar_writes_another_format_still_makes_readable_backups(self):
+        # The engine ignores TAR_OPTIONS, so this stands in for a tar built with that default.
+        tar = self.base / "posix-tar"
+        tar.write_text('#!/bin/sh\nTAR_OPTIONS=--format=posix exec /usr/bin/tar "$@"\n')
+        tar.chmod(0o700)
+        self.envelope["tools"]["tar"] = str(tar)
+        for mode in ("full-quiesced", "database-online"):
+            with self.subTest(mode):
+                self.settings["mode"] = mode
+                restore.checked(capture(self.state, self.envelope)["archive_path"], self.base, {})
+
     def test_encrypted_captures_pass_the_standalone_check_and_mixed_files_are_refused(self):
         test_encryption.reuse_key_hashes(self)
         key, s3 = test_encryption.key_record(), test_encryption.MemoryS3()
